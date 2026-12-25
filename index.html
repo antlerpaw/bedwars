@@ -301,7 +301,7 @@ Phone Bedrock controls: first person, eye button switches view, left joystick or
 <script type="module">
 import * as THREE from './vendor/three.module.js';
 import { MODES, modeById } from './modes.js';
-import { roomCode, matchGroup, assignSlots, COLORS, QUALITY_LEVELS, initialQuality, nextQuality, attackDamage, shouldRespawn, isTerrainCell, resolvePlacementTarget, scaffoldTarget, portraitBlocked, RESPAWN_SECONDS, SWORD_TIERS, ARMOR_TIERS, BLOCK_TYPES, breakTime, blastBreaks, ITEM_SHOP, SWORD_PRICES, ARMOR_PRICES, TOOL_PRICES, TEAM_UPGRADES, FORGE_NAMES, FORGE_MULTIPLIERS, EVENT_SCHEDULE, nextEvent, formatClock, generatorInterval, createInventory, addItem, canFit, countItem, removeItem,
+import { roomCode, matchGroup, assignSlots, COLORS, QUALITY_LEVELS, initialQuality, nextQuality, attackDamage, mitigatedDamage, applyDeathRules, shouldRespawn, isTerrainCell, resolvePlacementTarget, scaffoldTarget, portraitBlocked, RESPAWN_SECONDS, RESPAWN_INVULN_SECONDS, RESOURCE_IDS, SWORD_TIERS, ARMOR_TIERS, BLOCK_TYPES, breakTime, blastBreaks, ITEM_SHOP, SWORD_PRICES, ARMOR_PRICES, TOOL_PRICES, TEAM_UPGRADES, FORGE_NAMES, FORGE_MULTIPLIERS, EVENT_SCHEDULE, nextEvent, formatClock, generatorInterval, GENERATOR_CAPS, createInventory, addItem, canFit, countItem, removeItem,
   clickSlot, shiftClick, gatherStack, dropSelected as pawDropSelected,
   selectedStack, makeStack, matchRecipe, craftFromGrid, createItemEntity,
   fillRecipeGrid, availableRecipeSets, takeCraftOutput as pawTakeCraftOutput,
@@ -329,7 +329,7 @@ let net=null, isHost=false, started=false;
 let keys={}, yaw=0, pitch=.12, camDist=8, viewMode=0, hand=null, handCube=null, handSword=null, handSwing=0, handKey='';
 // viewMode 0 FPP, 1 TPP back, 2 TPP front (F5)
 let joyVec={x:0,y:0}, sprintTouch=false, sneakTouch=false, dpadMode=false;
-let genT=0;
+let ironGenT=0, goldGenT=0;
 // Real Minecraft inventory, no preset slots: wooden sword in hotbar slot 1,
 // leather armor worn, every other slot empty. Resources, blocks and
 // consumables are actual stacks in slots, generators drop item entities.
@@ -397,7 +397,11 @@ const gearTier=id=>gearStack(id)?.stack.tier??0;
 // Armor is one chestplate item: only it belongs in the chest slot, and
 // only a real armor stack there counts for protection.
 const armorTier=()=>{ const st=inventory.slots[ARMOR_START+1];
-  return st&&st.id==='armor'?(st.tier??0):0; };
+  return st&&st.id==='armor'?(st.tier??0):-1; }; // -1: no armor worn, no protection
+// Best armor owned anywhere, worn or in storage. Shop upgrades and
+// death normalization use this, damage uses only the worn set above.
+const ownedArmorTier=()=>inventory.slots.reduce((best,st)=>
+  st&&st.id==='armor'?Math.max(best,st.tier??0):best,-1);
 const canPlaceInArmor=(stack,idx)=>!!stack&&stack.id==='armor'&&idx===1;
 const resAmount=res=>countItem(inventory,res);
 const upgrades={sharp:0,prot:0,haste:0,forge:0,healpool:0,trap:0};
@@ -484,7 +488,7 @@ ICONS.shield='<svg viewBox="0 0 32 32"><path d="M7 4 H25 V16 C25 23 20 27 16 29 
 function iconFor(stack){ return stack?(ICONS[stack.id]||ICONS.wool):''; }
 
 // ---------- item entities in the world ----------
-// Generators, broken blocks, death and Q drops all spawn real item
+// Generators, broken blocks and Q drops spawn real item
 // entities: they fall, bob, spin, merge within 0.75 block, wait out the
 // Minecraft pickup delay (0.5s dropped, 2s thrown), despawn after
 // 5 minutes and only the part that fits enters the inventory.
@@ -834,6 +838,20 @@ async function startGame(code){
       if(d.type==='hit'&&me){ if(d.target===selfId) damage(me,d.dmg,d.from);
         else if(isHost){ const t=players.get(d.target); if(t&&t.bot) damage(t,d.dmg,d.from); } }
       if(d.type==='bed') breakBed(d.team,false);
+      if(d.type==='loot'&&d.target===selfId&&me&&d.resources){
+        // Killer gets the victim resources. Counts are clamped, any
+        // part that does not fit drops at your feet.
+        const got=[];
+        for(const r of RESOURCE_IDS){
+          const n=Math.min(2304,Math.max(0,Math.floor(d.resources[r]||0)));
+          if(!n) continue;
+          const left=addItem(inventory,r,n,{defs:ITEM_DEFS});
+          if(left>0) spawnItemEntity(makeStack(r,left),me.pos.x,me.pos.y+.3,me.pos.z,
+            {delay:PICKUP_DELAY_DROP,vy:2});
+          got.push(n+' '+r);
+        }
+        if(got.length){ feed('Kill loot: '+got.join(', ')); updateHud(); }
+      }
     });
     net={selfId,
       sendStates:list=>chan.send({type:'states',list}),
@@ -841,7 +859,8 @@ async function startGame(code){
       sendBreak:d=>chan.send({type:'break',...d}),
       sendBoom:d=>chan.send({type:'boom',...d}),
       sendHit:d=>chan.send({type:'hit',...d}),
-      sendBed:d=>chan.send({type:'bed',...d})};
+      sendBed:d=>chan.send({type:'bed',...d}),
+      sendLoot:d=>chan.send({type:'loot',...d})};
     const hello=()=>chan.send({type:'hello',nick:$('nick').value,id:selfId});
     setTimeout(hello,800); helloTimer=setInterval(()=>{ if(!begun) hello(); },3000);
     setTimeout(begin,9000);
@@ -1258,14 +1277,14 @@ function setupMatch(humanIds,selfId){
     const [x,,z]=islandPos(i,slots.length);
     const islGroup=makeIsland(x,z,5.5,s.color,false);
     const bedMesh=makeBed(x,z-3,s.color);
-    beds[s.team]={team:s.team,color:s.color,hp:mode.bedHp,alive:mode.bedHp>0,
-      mesh:bedMesh,x,z:z-3,islandX:x,islandZ:z,spawn:[x,1,z+2.4],hitCd:0,shake:0,
+    beds[s.team]={team:s.team,color:s.color,hp:mode.bedHp>0?1:0,alive:mode.bedHp>0, // exposed bed breaks in one mining action
+      mesh:bedMesh,x,z:z-3,islandX:x,islandZ:z,spawn:[x,1,z+2.4],shake:0,
       npcs:(islGroup.userData.npcs||[]).map(n=>({x:x+n.dx,z:z+n.dz,tab:n.tab,label:n.label}))};
     makeGenerator(x,z+4.35,0xffd60a,'iron'); // forge generator behind spawn
     const p={id:s.human||('bot'+s.team),team:s.team,color:s.color,bot:s.bot,
       nick:s.human===selfId?$('nick').value:(s.bot?('bot '+s.color):'player '+s.color),
       pos:new THREE.Vector3(x,1,z+2.4),vel:new THREE.Vector3(),hp:20,alive:true,deadT:0,eliminated:false,
-      mesh:makeAvatar(s.color),aiT:Math.random()*2,target:null,stage:0,atkCd:0,invuln:0,faceYaw:0,
+      mesh:makeAvatar(s.color),aiT:Math.random()*2,target:null,stage:0,atkCd:0,invuln:0,faceYaw:0,respawnOnce:false,
       role:s.bot?(['rusher','mid','defender'][s.team%3]):'human',armorTier:s.bot&&s.team%3===2?1:0,slowUntil:0};
     players.set(p.id,p);
     if(s.human===selfId) me=p;
@@ -1460,25 +1479,29 @@ function eatApple(){
   blip(880,.12,'sine',.05); msg('🍎 +10 HP'); updateHud();
 }
 function breakBed(team,broadcast=true,by=null){
-  const bed=beds[team]; if(!bed||!bed.alive||bed.hitCd>0) return false;
-  bed.hitCd=.5; bed.hp--; bed.shake=.35;
+  const bed=beds[team]; if(!bed||!bed.alive) return false;
+  // One mining action breaks an exposed bed, like Hypixel. The work
+  // is digging through the defense blocks around it first.
+  bed.hp=0; bed.alive=false; bed.shake=.35;
+  bed.mesh.rotation.z=.55; bed.mesh.position.y=-.25;
   burst(bed.x,1.1,bed.z,COLORHEX[bed.color],16,3.4);
   blip(210,.14,'sawtooth',.06);
-  if(bed.hp>0){ msg(bed.color+' bed hit! '+bed.hp+' hp left'); }
-  else{
-    bed.alive=false; bed.mesh.rotation.z=.55; bed.mesh.position.y=-.25;
-    msg('💥 '+bed.color+' bed destroyed! No more respawn for '+bed.color+'.');
-    feed('BED DESTRUCTION > '+bed.color+' bed was destroyed'+(by?' by '+by:'')+'!');
-    if(broadcast&&net) net.sendBed({team});
-  }
+  if(me&&team===me.team&&!me.alive&&me.respawnOnce)
+    msg('💥 Your bed was destroyed while you were dead. You respawn once, next death is final.');
+  else msg('💥 '+bed.color+' bed destroyed! No more respawn for '+bed.color+'.');
+  feed('BED DESTRUCTION > '+bed.color+' bed was destroyed'+(by?' by '+by:'')+'!');
+  if(broadcast&&net) net.sendBed({team});
   updateHud();
   return true;
 }
-function damage(p,dmg,from){
+function damage(p,dmg,from,opts={}){
   if(!p.alive||p.invuln>0) return;
-  let real=Math.max(1,dmg-(p===me?armorTier()+upgrades.prot:(p.armorTier||0)));
+  // Percentage armor and protection, not flat subtraction. Fall
+  // damage bypasses armor points but Protection still applies.
+  let real=mitigatedDamage(dmg,p===me?armorTier():(p.armorTier??0),
+    p===me?upgrades.prot:0,opts);
   if(p===me&&inventory.slots[OFFHAND_SLOT]?.id==='shield'&&placing())
-    real=Math.max(1,Math.ceil(real/2)); // shield blocking
+    real/=2; // shield blocking
   p.hp-=real; p.invuln=.3;
   if(from){ p.lastHitBy=from; p.lastHitAt=performance.now(); }
   burst(p.pos.x,p.pos.y+.6,p.pos.z,0xff5555,8,2.6);
@@ -1492,36 +1515,37 @@ function damage(p,dmg,from){
 function kill(p,from){
   const bed=beds[p.team];
   const killerId=from||(p.lastHitAt&&performance.now()-p.lastHitAt<10000?p.lastHitBy:null);
-  const killer=killerId?players.get(killerId):null;
+  const killer=killerId&&killerId!==p.id?players.get(killerId):null;
   if(p===me) $('shop').classList.add('hidden');
   burst(p.pos.x,p.pos.y+.5,p.pos.z,COLORHEX[p.color],18,3.6);
   p.alive=false; p.mesh.visible=false; p.vel.set(0,0,0);
   const voidKill=!killer&&p.pos.y<-10;
+  // Died while the bed lived: respawn once even if it breaks during
+  // the countdown. Died with no bed: final kill.
+  p.respawnOnce=!!(bed&&bed.alive);
   if(p===me){
-    // Hypixel death with real items: resources, blocks and consumables
-    // drop as item entities where you died (the void keeps them), sword
-    // and tools downgrade one tier in their slots, armor and shears are
-    // permanent. Respawn keeps whatever inventory remains.
-    closeShop(); if(invOpen) closeInventory();
-    const dropAt=(st)=>{
-      if(voidKill||!st) return;
-      spawnItemEntity(st,p.pos.x,p.pos.y+.3,p.pos.z,{delay:PICKUP_DELAY_DROP,
-        vx:(Math.random()-.5)*3,vy:3,vz:(Math.random()-.5)*3});
-    };
-    for(let i=0;i<inventory.slots.length;i++){
-      const st=inventory.slots[i];
-      if(!st) continue;
-      if(st.id==='sword'){ st.tier=Math.max(1,(st.tier??1)-1); }
-      else if(st.id==='pick'||st.id==='axe'){
-        st.tier=(st.tier??1)-1;
-        if(st.tier<1) inventory.slots[i]=null;
-      }
-      else if(st.id==='shears'||st.id==='armor'){ /* permanent, kept */ }
-      else { dropAt(st); inventory.slots[i]=null; }
+    // Hypixel death rules: bought sword lost back to wooden, tier I
+    // tools permanent, higher tools drop one tier, armor and shears
+    // permanent, resources go to the killer or vanish, blocks and
+    // consumables are lost. Nothing drops as an item entity.
+    closeShop();
+    const extras=[...craftGrid.filter(Boolean),...(heldCursor?[heldCursor]:[])];
+    craftGrid=Array(9).fill(null); heldCursor=null;
+    if(invOpen) closeInventory(); // grid and cursor already collected above
+    const loot=applyDeathRules(inventory.slots,extras,ARMOR_START+1);
+    const lootText=RESOURCE_IDS.filter(r=>loot[r]>0)
+      .map(r=>loot[r]+' '+r).join(', ');
+    if(lootText&&killer&&!killer.bot&&net&&killer.id!==me.id){
+      net.sendLoot({target:killer.id,from:me.id,resources:loot});
+      feed(killer.nick+' got your resources: '+lootText);
+    }else if(lootText&&killer){
+      feed(killer.nick+' got your resources: '+lootText); // bots have no inventory, loot vanishes
+    }else if(lootText){
+      feed('Your resources vanished: '+lootText);
     }
-    // offhand is slot 40, already covered by the slots loop above
+    // offhand is slot 40, already covered by applyDeathRules
   }
-  if(bed&&bed.alive){
+  if(p.respawnOnce){
     p.deadT=RESPAWN_SECONDS;
     feed(p.nick+(voidKill?' fell into the void':killer?' was killed by '+killer.nick:' died'));
     msg(p===me?'You died. Respawning in '+RESPAWN_SECONDS+'s, your bed still lives.':p.nick+' died, respawn in '+RESPAWN_SECONDS+'s.');
@@ -1540,13 +1564,15 @@ function kill(p,from){
 }
 function respawn(p){
   const bed=beds[p.team]; if(!bed) return;
-  if(!shouldRespawn(bed.alive,p.deadT)){ p.eliminated=true; p.deadT=0; p.alive=false; p.mesh.visible=false;
-    msg('☠️ FINAL KILL! '+p.nick+' eliminated, bed gone during respawn.');
+  if(!shouldRespawn(bed.alive,p.deadT,p.respawnOnce)){ p.eliminated=true; p.deadT=0; p.alive=false; p.mesh.visible=false;
+    msg('☠️ FINAL KILL! '+p.nick+' eliminated, no bed at death.');
     if(p===me) msg('You are out, your bed is gone. Camera follows the survivors.');
     updateHud(); return; }
-  p.hp=20; p.alive=true; p.deadT=0; p.invuln=1;
+  const bedGone=!bed.alive;
+  p.hp=20; p.alive=true; p.deadT=0; p.invuln=RESPAWN_INVULN_SECONDS; p.respawnOnce=false;
   p.pos.set(...bed.spawn); p.vel.set(0,0,0); p.mesh.visible=true;
-  if(p===me){ yaw=Math.atan2(-p.pos.x,-p.pos.z); msg('Respawned. Defend the bed!'); }
+  if(p===me){ yaw=Math.atan2(-p.pos.x,-p.pos.z);
+    msg(bedGone?'Respawned once, bed gone. Next death is final.':'Respawned. Defend the bed!'); }
   burst(p.pos.x,p.pos.y+.5,p.pos.z,0xffffff,12,2.4);
   updateHud();
 }
@@ -1555,8 +1581,8 @@ function explodeAt(x,y,z,broadcast=true,power=3){
   blip(70,.4,'sawtooth',.09);
   for(const [k,b] of [...blocks])
     if(Math.hypot(b.x-x,b.y-y,b.z-z)<(power>=3?2.6:2.1)&&blastBreaks(b.type||'wool',power)) removeBlock(k,broadcast);
-  for(const bed of beds)
-    if(bed&&bed.alive&&Math.hypot(bed.x-x,1-y,bed.z-z)<3.4&&!bedDefended(bed)){ bed.hitCd=0; breakBed(bed.team,broadcast); }
+  // Explosions break defense blocks, they never damage the bed
+  // directly. An exposed bed still needs one mining action.
   for(const p of players.values()){
     if(!p.alive) continue;
     const d=p.pos.distanceTo(new THREE.Vector3(x,y,z));
@@ -1656,9 +1682,9 @@ function attack(){
   }
   if(best){
     const kbActive=!!st&&st.id==='kb';
-    const dmg=kbActive?2:(st&&st.id==='sword'?attackDamage(st.tier??1)+upgrades.sharp:1);
+    const dmg=st&&st.id==='sword'?attackDamage(st.tier??1,upgrades.sharp):1; // fist and kb stick hit for 1
     best.kbBoost=kbActive;
-    if(!net||isHost||(!best.bot&&best===me)) damage(best,dmg,me.id);
+    if(!net||best.bot) damage(best,dmg,me.id);
     else net.sendHit({target:best.id,dmg,from:me.id}); // host applies bot hits, victim applies own
     blip(220,.08,'square',.05);
     msg('Hit '+best.nick+' for '+dmg+(st?' with '+stackName(st):' with fist'));
@@ -1668,7 +1694,7 @@ function attack(){
   for(const bed of beds){
     if(bed&&bed.alive&&bed.team!==me.team&&
        Math.hypot(bed.x-me.pos.x,bed.z-me.pos.z)<3.8&&facing(bed.x,bed.z)){
-      if(bedDefended(bed)){ msg('Break the bed defense first, or drop TNT on it.'); return; }
+      if(bedDefended(bed)){ msg('Break the bed defense first. TNT breaks blocks, not the bed.'); return; }
       breakBed(bed.team,true,me.nick); return;
     }
   }
@@ -1681,19 +1707,19 @@ const RES_ICON={iron:'⛏',gold:'🪙',emerald:'💎',diamond:'🔷'};
 function pay(cost,res){ return removeItem(inventory,res,cost)===cost; }
 function itemPrice(item){
   if(item.id==='sword') return SWORD_PRICES[Math.max(1,gearTier('sword'))]||null;
-  if(item.id==='armor') return ARMOR_PRICES[armorTier()]||null;
+  if(item.id==='armor') return ARMOR_PRICES[Math.max(0,ownedArmorTier())]||null;
   if(item.id==='pick') return TOOL_PRICES[gearTier('pick')]||null;
   if(item.id==='axe') return TOOL_PRICES[gearTier('axe')]||null;
   return {cost:item.cost,res:item.res};
 }
 function itemMaxed(item){
-  return (item.id==='sword'&&gearTier('sword')>=4)||(item.id==='armor'&&armorTier()>=3)||
+  return (item.id==='sword'&&gearTier('sword')>=4)||(item.id==='armor'&&ownedArmorTier()>=3)||
     (item.id==='shears'&&!!gearStack('shears'))||(item.id==='pick'&&gearTier('pick')>=4)||
     (item.id==='axe'&&gearTier('axe')>=4)||(item.id==='kb'&&!!gearStack('kb'));
 }
 function itemLabel(item){
   if(item.id==='sword') return gearTier('sword')>=4?'Diamond Sword':(SWORD_TIERS[Math.max(1,gearTier('sword'))]||'Sword');
-  if(item.id==='armor') return armorTier()>=3?'Diamond Armor':(ARMOR_TIERS[armorTier()+1]||'Armor')+' (permanent)';
+  if(item.id==='armor') return ownedArmorTier()>=3?'Diamond Armor':(ARMOR_TIERS[Math.max(0,ownedArmorTier())+1]||'Armor')+' (permanent)';
   if(item.id==='pick') return 'Pickaxe tier '+(gearTier('pick')+1);
   if(item.id==='axe') return 'Axe tier '+(gearTier('axe')+1);
   return item.name;
@@ -1705,12 +1731,12 @@ const ITEM_DESC={
  endstone:'Tough bed defense. Needs a pickaxe.',
  wood:'Bed defense layer. Axe breaks it.',
  obsidian:'Hardest defense. Diamond pickaxe work.',
- sword:'Next sword tier. Drops one tier on death.',
+ sword:'Next sword tier. Bought swords are lost on death, back to wooden.',
  kb:'Huge knockback. Select it in your hotbar to use it.',
  armor:'Permanent armor, kept on death.',
  shears:'Permanent. Cuts wool fast.',
- pick:'Next pickaxe tier for digging defenses.',
- axe:'Next axe tier for wood defenses.',
+ pick:'Next pickaxe tier. Tier I is permanent, higher tiers drop one tier on death.',
+ axe:'Next axe tier. Tier I is permanent, higher tiers drop one tier on death.',
  heal:'Golden apple. Heals you in a fight.',
  fireball:'Launch it. Blows up soft blocks and players.',
  tnt:'Drop it on a bed defense. Boom.',
@@ -1775,12 +1801,13 @@ function buyItem(id){
     if(g) g.stack.tier=Math.min(4,(g.stack.tier??1)+1);
     else addItem(inventory,'sword',1,{defs:ITEM_DEFS,tier:1});
   }else if(id==='armor'){
-    const next=Math.min(3,armorTier()+1);
+    const next=Math.min(3,Math.max(0,ownedArmorTier())+1);
     const sitting=inventory.slots[ARMOR_START+1];
     if(sitting&&sitting.id!=='armor'){
       const left=addStack(sitting);
       if(left>0) dropStackInWorld({...sitting,count:left},PICKUP_DELAY_DROP);
     }
+    inventory.slots.forEach((st,i)=>{ if(st&&st.id==='armor') inventory.slots[i]=null; });
     inventory.slots[ARMOR_START+1]=makeStack('armor',1,next);
   }else if(id==='pick'||id==='axe'){
     const g=gearStack(id);
@@ -1904,8 +1931,8 @@ function updateHud(){
   const hearts='❤️'.repeat(Math.max(0,Math.ceil(me.hp/2)));
   const ev=nextEvent(matchT);
   const fx=[effects.speedUntil>matchT?'speed':'',effects.jumpUntil>matchT?'jump':'',effects.invisUntil>matchT?'invis':''].filter(Boolean).join(' ');
-  const topHtml='🛏️ '+me.nick+' ('+me.color+') '+hearts+' '+Math.max(0,me.hp)+'/20 Bed '+
-    (bed&&bed.alive?bed.hp+' hp':'GONE')+' · '+(inventory.slots[ARMOR_START+1]?['Leather','Chain','Iron','Diamond'][armorTier()]:'No armor')+(upgrades.prot?' Prot '+upgrades.prot:'')+
+  const topHtml='🛏️ '+me.nick+' ('+me.color+') '+hearts+' '+Math.max(0,Math.ceil(me.hp))+'/20 Bed '+
+    (bed&&bed.alive?'alive':'GONE')+' · '+(armorTier()>=0?['Leather','Chain','Iron','Diamond'][armorTier()]:'No armor')+(upgrades.prot?' Prot '+upgrades.prot:'')+
     (upgrades.sharp?' · Sharp':'')+(fx?' · '+fx:'')+' · '+fpsNow+'fps '+QUALITY_LEVELS[quality].name+
     '<br>'+(ev?('⏱ '+ev.label+' in '+formatClock(ev.t-matchT)):'⏱ Game end')+
     '<br>'+[...players.values()].map(p=>(p.eliminated?'✖':beds[p.team]&&beds[p.team].alive?'🛏️':'⚠️')+' '+p.color+' '+p.nick).join(' · ');
@@ -2129,16 +2156,14 @@ function applyRemote(d){
     p={id:d.id,team:d.team,color:d.color,bot:false,nick:d.nick,
       pos:new THREE.Vector3(d.x,d.y,d.z),vel:new THREE.Vector3(),hp:d.hp,alive:d.alive,
       deadT:0,eliminated:!d.alive&&d.bedAlive===false,mesh:makeAvatar(d.color),
-      aiT:0,target:null,stage:0,atkCd:0,invuln:0,faceYaw:0};
+      aiT:0,target:null,stage:0,atkCd:0,invuln:0,faceYaw:0,respawnOnce:false,armorTier:0};
     players.set(d.id,p);
   }
   p.pos.set(d.x,d.y,d.z); p.hp=d.hp; p.alive=d.alive; p.nick=d.nick;
   if(typeof d.deadT==='number') p.deadT=d.deadT;
   if(typeof d.eliminated==='boolean') p.eliminated=d.eliminated;
   p.mesh.visible=d.alive;
-  if(d.bedAlive===false&&beds[d.team]&&beds[d.team].alive){
-    beds[d.team].hp=1; beds[d.team].hitCd=0; breakBed(d.team,false);
-  }
+  if(d.bedAlive===false&&beds[d.team]&&beds[d.team].alive) breakBed(d.team,false);
 }
 // ---------- bots ----------
 function botTick(p,dt){
@@ -2149,8 +2174,8 @@ function botTick(p,dt){
     if(q.alive&&q.team!==p.team&&p.pos.distanceTo(q.pos)<2.5){
       p.faceYaw=Math.atan2(q.pos.x-p.pos.x,q.pos.z-p.pos.z);
       if(p.atkCd<=0){ p.atkCd=.8+Math.random()*.5; p.mesh.userData.swing=1;
-        if(q===me||q.bot||!net) damage(q,p.role==='defender'?5:4,p.id);
-        else net.sendHit({target:q.id,dmg:p.role==='defender'?5:4,from:p.id}); }
+        if(q===me||q.bot||!net) damage(q,attackDamage(1),p.id);
+        else net.sendHit({target:q.id,dmg:attackDamage(1),from:p.id}); }
       return;
     }
   }
@@ -2224,7 +2249,7 @@ function applyEvent(ev){
   if(ev.id==='emerald2') emTier=1;
   if(ev.id==='emerald3') emTier=2;
   if(ev.id==='beds'){
-    for(const bed of beds) if(bed&&bed.alive){ bed.hp=1; bed.hitCd=0; breakBed(bed.team,true,'Bed Destruction'); }
+    for(const bed of beds) if(bed&&bed.alive) breakBed(bed.team,true,'Bed Destruction');
   }
   if(ev.id==='sudden'&&!dragon){
     const g=new THREE.Group();
@@ -2260,7 +2285,7 @@ function animate(){
   for(const [id,tt] of tapTrack)
     if(!tt.moved&&!tt.held&&performance.now()-tt.t>360){ tt.held=true; setPlacing('tap'+id,true); }
   if(frameNo%30===0) updateLockHint();
-  for(const bed of beds) if(bed){ bed.hitCd-=dt;
+  for(const bed of beds) if(bed){
     if(bed.shake>0){ bed.shake-=dt; bed.mesh.rotation.z=Math.sin(frameNo*2.2)*.05*bed.shake*3; }
     else if(bed.alive) bed.mesh.rotation.z=0;
   }
@@ -2302,43 +2327,59 @@ function animate(){
     const myBed=beds[me.team];
     const home=myBed&&Math.hypot(me.pos.x-myBed.islandX,me.pos.z-myBed.islandZ)<8;
     // Generators spawn item entities in the world, never auto counters.
-    // Walk over them to pick them up. Piles cap like Hypixel generators.
+    // Walk over them to pick them up. Hypixel solo/doubles rates and
+    // pile caps: iron 1s cap 48, gold 6s cap 16, diamond 30/23/12s
+    // cap 4, emerald 65/50/35s cap 2. Mode gen and Forge multipliers
+    // scale the home forge, mode gen scales the contested generators.
     const pileAt=(id,x,z,cap)=>itemEntities
       .filter(e=>e.id===id&&Math.hypot(e.pos.x-x,e.pos.z-z)<2.2)
       .reduce((n,e)=>n+e.count,0)>=cap;
     const forgeX=myBed?myBed.islandX:0, forgeZ=myBed?myBed.islandZ+4.35:0;
-    genT+=dt*mode.gen*FORGE_MULTIPLIERS[upgrades.forge];
-    if(genT>0.55){
-      genT=0;
-      if(myBed&&!pileAt('iron',forgeX,forgeZ,64))
+    const forgeRate=mode.gen*FORGE_MULTIPLIERS[upgrades.forge];
+    ironGenT+=dt*forgeRate;
+    if(ironGenT>=generatorInterval('iron')){
+      if(myBed&&!pileAt('iron',forgeX,forgeZ,GENERATOR_CAPS.iron)){
+        ironGenT=0;
         spawnItemEntity(makeStack('iron',1),forgeX+(Math.random()-.5)*.8,.7,forgeZ+(Math.random()-.5)*.8,
           {delay:PICKUP_DELAY_DROP,vy:1.2});
-      if(myBed&&Math.random()<.24&&!pileAt('gold',forgeX,forgeZ,32))
+      }else ironGenT=generatorInterval('iron'); // capped pile holds a ready spawn
+    }
+    goldGenT+=dt*forgeRate;
+    if(goldGenT>=generatorInterval('gold')){
+      if(myBed&&!pileAt('gold',forgeX,forgeZ,GENERATOR_CAPS.gold)){
+        goldGenT=0;
         spawnItemEntity(makeStack('gold',1),forgeX+(Math.random()-.5)*.8,.7,forgeZ+(Math.random()-.5)*.8,
           {delay:PICKUP_DELAY_DROP,vy:1.2});
+      }else goldGenT=generatorInterval('gold');
     }
     if(upgrades.forge>=3&&myBed){
       forgeEmeraldT+=dt;
-      if(forgeEmeraldT>(upgrades.forge>=4?12:20)){ forgeEmeraldT=0;
-        if(!pileAt('emerald',forgeX,forgeZ,16)){
+      const forgeEmeraldInterval=generatorInterval('forgeEmerald')/(upgrades.forge>=4?3:1);
+      if(forgeEmeraldT>=forgeEmeraldInterval){
+        if(!pileAt('emerald',forgeX,forgeZ,GENERATOR_CAPS.forgeEmerald)){
+          forgeEmeraldT=0;
           spawnItemEntity(makeStack('emerald',1),forgeX,.8,forgeZ,{delay:PICKUP_DELAY_DROP,vy:1.4});
           msg('💎 Emerald Forge dropped an emerald at your forge');
-        } }
+        }else forgeEmeraldT=forgeEmeraldInterval; }
     }
     diaGenT+=dt;
-    if(diaGenT>generatorInterval('diamond',diaTier)/mode.gen){
-      diaGenT=0;
+    if(diaGenT>=generatorInterval('diamond',diaTier)/mode.gen){
+      let spawned=false;
       for(const g of diamondGens)
-        if(!pileAt('diamond',g.x,g.z,16))
+        if(!pileAt('diamond',g.x,g.z,GENERATOR_CAPS.diamond)){
+          spawned=true;
           spawnItemEntity(makeStack('diamond',1),g.x+(Math.random()-.5)*.8,.7,g.z+(Math.random()-.5)*.8,
             {delay:PICKUP_DELAY_DROP,vy:1.2});
+        }
+      diaGenT=spawned?0:generatorInterval('diamond',diaTier)/mode.gen;
     }
     emGenT+=dt;
-    if(emGenT>generatorInterval('emerald',emTier)/mode.gen){
-      emGenT=0;
-      if(!pileAt('emerald',0,0,16))
+    if(emGenT>=generatorInterval('emerald',emTier)/mode.gen){
+      if(!pileAt('emerald',0,0,GENERATOR_CAPS.emerald)){
+        emGenT=0;
         spawnItemEntity(makeStack('emerald',1),(Math.random()-.5)*1.2,.7,(Math.random()-.5)*1.2,
           {delay:PICKUP_DELAY_DROP,vy:1.2});
+      }else emGenT=generatorInterval('emerald',emTier)/mode.gen;
     }
     if(upgrades.healpool&&home&&me.alive&&me.hp<20){
       healPoolT+=dt;
@@ -2425,7 +2466,7 @@ function animate(){
       me.vel.x*=.82; me.vel.z*=.82;
       const top=groundTop(me.pos.x,me.pos.z);
       if(top>-50&&me.pos.y<=top+1&&me.vel.y<=0){
-        if(me.vel.y<-15&&!grounded) damage(me,Math.floor((-me.vel.y-13)/2),null); // fall damage
+        if(me.vel.y<-15&&!grounded) damage(me,Math.floor((-me.vel.y-13)/2),null,{bypassArmor:true}); // fall damage
         me.pos.y=top+1; me.vel.y=0; grounded=true; coyote=.13;
       }else{
         grounded=false; coyote-=dt;
@@ -2446,7 +2487,7 @@ function animate(){
       p.invuln-=dt;
       if(!p.alive&&p.deadT>0&&(p===me||p.bot||!net)){
         p.deadT-=dt;
-        if(p===me&&p.deadT>0) msg('Respawning in '+Math.ceil(p.deadT)+'s, bed alive.');
+        if(p===me&&p.deadT>0) msg('Respawning in '+Math.ceil(p.deadT)+'s'+(beds[p.team]&&beds[p.team].alive?', bed alive.':', bed gone, this is your last life.'));
         if(p.deadT<=0) respawn(p);
       }
       const u=p.mesh.userData;

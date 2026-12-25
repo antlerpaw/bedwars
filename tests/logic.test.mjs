@@ -36,10 +36,14 @@ assert.ok(html.includes('btnJump') && html.includes('btnAtk') && html.includes('
 assert.ok(html.includes('id="hotbar"'), 'minecraft style hotbar exists');
 assert.ok(html.includes('computeGhost'), 'block placement ghost preview exists');
 assert.ok(html.includes('orientation:landscape'), 'landscape controller layout exists');
-assert.equal(attackDamage(1), 5, 'base sword damage');
-assert.ok(attackDamage(1) * 4 >= 20, 'four base hits kill a full hp player');
+assert.equal(attackDamage(1), 5, 'wooden sword damage');
+assert.deepEqual([1,2,3,4].map(t => attackDamage(t)), [5,6,7,8], 'Hypixel sword damage table');
+assert.equal(attackDamage(1, 1), 6.25, 'Sharpness I adds 1.25');
+assert.equal(attackDamage(4, 1), 9.25, 'diamond sword with sharpness');
 assert.equal(shouldRespawn(true, 0), true, 'bed alive respawns');
-assert.equal(shouldRespawn(false, 0), false, 'bed destroyed during countdown means final kill');
+assert.equal(shouldRespawn(false, 0), false, 'no bed at death means final kill');
+assert.equal(shouldRespawn(false, 0, true), true, 'bed breaks while dead, respawn once');
+assert.equal(shouldRespawn(false, 2, true), false, 'respawn once still waits out the timer');
 assert.equal(shouldRespawn(true, 2), false, 'timer not finished yet');
 assert.ok(html.includes('typingTarget'), 'space and WASD work in nick and room code fields');
 assert.ok(/addEventListener\('keyup',e=>\{\n  const k=e\.key\.toLowerCase\(\); keys\[k\]=false;/.test(html), 'keyup always clears stuck keys (#402)');
@@ -88,8 +92,9 @@ assert.ok(html.includes('let joyVec={x:0,y:0}, sprintTouch=false'), 'joystick st
 console.log('bedwars tests passed');
 
 // Hypixel Bed Wars model
-import { RESPAWN_SECONDS, SWORD_TIERS, ARMOR_TIERS, BLOCK_TYPES, breakTime, blastBreaks, ITEM_SHOP, SWORD_PRICES, ARMOR_PRICES, TEAM_UPGRADES, FORGE_MULTIPLIERS, EVENT_SCHEDULE, nextEvent, formatClock, generatorInterval } from '../logic.mjs';
+import { RESPAWN_SECONDS, RESPAWN_INVULN_SECONDS, RESOURCE_IDS, applyDeathRules, ARMOR_POINTS, mitigatedDamage, SWORD_TIERS, ARMOR_TIERS, BLOCK_TYPES, breakTime, blastBreaks, ITEM_SHOP, SWORD_PRICES, ARMOR_PRICES, TEAM_UPGRADES, FORGE_MULTIPLIERS, EVENT_SCHEDULE, nextEvent, formatClock, generatorInterval, GENERATOR_CAPS } from '../logic.mjs';
 assert.equal(RESPAWN_SECONDS, 5, 'Hypixel respawn is 5 seconds');
+assert.equal(RESPAWN_INVULN_SECONDS, 1.5, 'respawn invulnerability is 1.5 seconds');
 assert.deepEqual(SWORD_TIERS, ['Wooden Sword', 'Stone Sword', 'Iron Sword', 'Diamond Sword']);
 assert.equal(ARMOR_TIERS[3], 'Diamond Armor');
 const shopItem = id => ITEM_SHOP.find(i => i.id === id);
@@ -101,7 +106,8 @@ assert.deepEqual([shopItem('obsidian').cost, shopItem('obsidian').res], [4, 'eme
 assert.deepEqual(SWORD_PRICES[1], { cost: 10, res: 'iron' }, 'stone sword 10 iron');
 assert.deepEqual(SWORD_PRICES[2], { cost: 7, res: 'gold' }, 'iron sword 7 gold');
 assert.deepEqual(SWORD_PRICES[3], { cost: 4, res: 'emerald' }, 'diamond sword 4 emeralds');
-assert.deepEqual(ARMOR_PRICES, [{ cost: 40, res: 'iron' }, { cost: 12, res: 'gold' }, { cost: 6, res: 'emerald' }], 'chain, iron, diamond armor prices');
+assert.deepEqual(ARMOR_PRICES, [{ cost: 24, res: 'iron' }, { cost: 12, res: 'gold' }, { cost: 6, res: 'emerald' }], 'chain 24 iron solo/doubles, iron, diamond armor prices');
+assert.deepEqual([shopItem('armor').cost, shopItem('armor').res], [24, 'iron'], 'chain armor shop slot 24 iron');
 const upgrade = id => TEAM_UPGRADES.find(u => u.id === id);
 assert.deepEqual(upgrade('sharp').costs, [4], 'sharpness 4 diamonds');
 assert.deepEqual(upgrade('forge').costs, [2, 4, 6, 8], 'forge tiers 2 4 6 8 diamonds');
@@ -119,9 +125,64 @@ assert.equal(nextEvent(0).id, 'diamond2');
 assert.equal(nextEvent(749).id, 'beds');
 assert.equal(nextEvent(2000), null);
 assert.equal(formatClock(65), '1:05');
-assert.ok(generatorInterval('diamond', 2) < generatorInterval('diamond', 0), 'diamond gens speed up');
-assert.ok(generatorInterval('emerald', 2) < generatorInterval('emerald', 0), 'emerald gens speed up');
+assert.deepEqual([0,1,2].map(t => generatorInterval('diamond', t)), [30,23,12], 'diamond generator 30/23/12 seconds');
+assert.deepEqual([0,1,2].map(t => generatorInterval('emerald', t)), [65,50,35], 'emerald generator slower at 65/50/35 seconds');
+assert.equal(generatorInterval('iron'), 1, 'forge iron every second');
+assert.equal(generatorInterval('gold'), 6, 'forge gold every 6 seconds');
+assert.equal(generatorInterval('forgeEmerald'), 60, 'emerald forge once a minute');
+assert.deepEqual(GENERATOR_CAPS, { iron: 48, gold: 16, diamond: 4, emerald: 2, forgeEmerald: 3 }, 'generator pile caps');
 console.log('hypixel model tests passed');
+
+// Hypixel death rules, respawn kit and percentage combat
+{
+  const slots = Array(41).fill(null);
+  slots[0] = { id: 'sword', count: 1, tier: 4 };
+  slots[1] = { id: 'pick', count: 1, tier: 1 };
+  slots[2] = { id: 'axe', count: 1, tier: 4 };
+  slots[3] = { id: 'shears', count: 1 };
+  slots[9] = { id: 'armor', count: 1, tier: 2 };
+  slots[10] = { id: 'wool', count: 64 };
+  slots[11] = { id: 'heal', count: 3 };
+  slots[12] = { id: 'kb', count: 1 };
+  slots[13] = { id: 'pearl', count: 2 };
+  slots[14] = { id: 'iron', count: 30 };
+  slots[15] = { id: 'iron', count: 20 };
+  slots[16] = { id: 'gold', count: 7 };
+  slots[17] = { id: 'diamond', count: 2 };
+  slots[18] = { id: 'emerald', count: 1 };
+  slots[40] = { id: 'shield', count: 1 };
+  const loot = applyDeathRules(slots, [], 37);
+  assert.deepEqual(loot, { iron: 50, gold: 7, diamond: 2, emerald: 1 }, 'resources go to the killer');
+  assert.equal(slots[0].tier, 1, 'bought diamond sword lost back to wooden');
+  assert.equal(slots[1].tier, 1, 'tier I pickaxe is permanent');
+  assert.equal(slots[2].tier, 3, 'diamond axe drops one tier');
+  assert.equal(slots[3].id, 'shears', 'shears are permanent');
+  assert.deepEqual(slots[37], { id: 'armor', count: 1, tier: 2 }, 'best armor worn again, permanent');
+  for (const i of [9,10,11,12,13,14,15,16,17,18,40])
+    assert.equal(slots[i], null, 'blocks, consumables and resources do not drop, slot ' + i);
+  // Crafting grid and cursor stacks follow the same rules
+  const slots2 = Array(41).fill(null);
+  const loot2 = applyDeathRules(slots2,
+    [{ id: 'emerald', count: 3 }, { id: 'pick', count: 1, tier: 2 },
+     { id: 'wool', count: 16 }], 37);
+  assert.equal(loot2.emerald, 3, 'cursor and grid resources reach the killer');
+  assert.equal(slots2.find(st => st && st.id === 'pick').tier, 1, 'tier II tool drops to permanent tier I');
+  assert.equal(slots2.find(st => st && st.id === 'sword').tier, 1, 'respawn kit gives a wooden sword');
+  assert.deepEqual(slots2[37], { id: 'armor', count: 1, tier: 0 }, 'respawn kit gives leather armor');
+  assert.ok(!slots2.some(st => st && st.id === 'wool'), 'grid blocks are lost, not dropped');
+  assert.deepEqual(RESOURCE_IDS, ['iron','gold','diamond','emerald']);
+  const close = (a, b, label) => assert.ok(Math.abs(a - b) < 1e-9, label + ': ' + a);
+  assert.deepEqual(ARMOR_POINTS, [7,9,11,13], 'leather, chain, iron, diamond armor points');
+  close(mitigatedDamage(5, 0), 3.6, 'leather blocks 28 percent');
+  close(mitigatedDamage(5, 1), 3.2, 'chain blocks 36 percent');
+  close(mitigatedDamage(5, 2), 2.8, 'iron blocks 44 percent');
+  close(mitigatedDamage(5, 3), 2.4, 'diamond blocks 52 percent');
+  close(mitigatedDamage(5, 0, 1), 3.024, 'Protection I on four pieces blocks 16 percent of the rest');
+  close(mitigatedDamage(5, 3, 4), 0.864, 'diamond plus Protection IV');
+  close(mitigatedDamage(5, 3, 0, { bypassArmor: true }), 5, 'fall damage bypasses armor points');
+  close(mitigatedDamage(5, -1), 5, 'no armor worn, no reduction');
+}
+console.log('hypixel death and combat tests passed');
 
 // Hypixel gameplay wiring in the page
 assert.ok(html.includes('diamondGens') && html.includes('side islands'), 'diamond generator islands between bases');
@@ -133,6 +194,18 @@ assert.ok(html.includes('applyEvent') && html.includes('Sudden Death dragon'), '
 assert.ok(html.includes('RESPAWN_SECONDS'), 'respawn uses the Hypixel 5 second timer');
 assert.ok(html.includes("me.vel.y=effects.jumpUntil>matchT?11.5:8.4; jumpBuffer=0;"), 'jump line not swallowed by a comment');
 assert.ok(html.includes("k>='1'&&k<='9'"), 'nine slot hotbar keys');
+assert.ok(html.includes('applyDeathRules(inventory.slots,extras,ARMOR_START+1)'), 'death rules wired, grid and cursor included');
+assert.ok(html.includes('resources go to the killer or vanish'), 'resources to killer or vanish, never drop');
+assert.ok(!html.includes('drop as item entities where you died'), 'death loot no longer drops on the ground');
+assert.ok(html.includes('sendLoot') && html.includes("d.type==='loot'"), 'killer loot sent to a human killer');
+assert.ok(html.includes('respawnOnce') && html.includes('You respawn once, next death is final'), 'respawn once if the bed breaks while dead');
+assert.ok(html.includes('p.invuln=RESPAWN_INVULN_SECONDS'), '1.5 second respawn invulnerability wired');
+assert.ok(html.includes('One mining action breaks an exposed bed'), 'exposed bed breaks in one mining action');
+assert.ok(html.includes('Explosions break defense blocks, they never damage the bed'), 'explosions do not damage the bed directly');
+assert.ok(!html.includes('bedDefended(bed)){ bed.hitCd'), 'no explosion bed damage loop left');
+assert.ok(html.includes('GENERATOR_CAPS.diamond') && html.includes('GENERATOR_CAPS.emerald'), 'generator caps wired');
+assert.ok(html.includes('mitigatedDamage(dmg'), 'percentage armor and protection wired');
+assert.ok(html.includes('attackDamage(st.tier??1,upgrades.sharp)'), 'sword table plus sharpness wired');
 console.log('hypixel wiring tests passed');
 
 // Minecraft inventory UI and Hypixel base

@@ -47,11 +47,31 @@ export function portraitBlocked({ coarse = false, width = 0, height = 0 } = {}) 
   return coarse === true && height > width;
 }
 export function canRespawn(bedAlive) { return bedAlive === true; }
-// Melee damage by sword level. Level 1 kills a 20 hp player in 4 hits.
-export function attackDamage(swordLevel) { return 3 + Math.max(1, swordLevel) * 2; }
-// Respawn is decided when the timer ends, not when the player died:
-// a bed destroyed during the countdown means final elimination.
-export function shouldRespawn(bedAlive, deadT) { return bedAlive === true && deadT <= 0; }
+// Hypixel sword damage before armor: wooden 5, stone 6, iron 7,
+// diamond 8. Sharpened Swords is Sharpness I, +1.25 in Minecraft 1.8.
+export const SHARPNESS_DAMAGE = 1.25;
+export function attackDamage(swordLevel, sharpness = 0) {
+  const tier = Math.min(4, Math.max(1, swordLevel || 1));
+  return 4 + tier + (sharpness ? SHARPNESS_DAMAGE : 0);
+}
+// Hypixel armor is a leather helmet and chestplate plus upgraded
+// leggings and boots. Armor points: full leather 7, chain leggings
+// and boots 9, iron 11, diamond 13. Each point blocks 4 percent.
+// Reinforced Armor puts Protection on all four pieces, so each level
+// is 4 EPF and blocks another 16 percent of what gets through.
+export const ARMOR_POINTS = [7, 9, 11, 13];
+export function mitigatedDamage(raw, armorTier = 0, protection = 0, { bypassArmor = false } = {}) {
+  if (!(raw > 0)) return 0;
+  const points = bypassArmor || armorTier < 0 ? 0 :
+    ARMOR_POINTS[Math.min(3, Math.max(0, armorTier || 0))];
+  const epf = Math.min(20, Math.max(0, protection || 0) * 4);
+  return raw * (1 - points * 0.04) * (1 - epf * 0.04);
+}
+// A player who died while the bed lived respawns once even if the bed
+// breaks during the 5 second countdown. The next death is final.
+export function shouldRespawn(bedAlive, deadT, bedAliveAtDeath = false) {
+  return deadT <= 0 && (bedAlive === true || bedAliveAtDeath === true);
+}
 export function winner(aliveTeams) { return aliveTeams.length === 1 ? aliveTeams[0] : null; }
 
 // Island grass slab occupies the cell layer centered at y=-0.5 (top at y=0).
@@ -83,11 +103,61 @@ export function scaffoldTarget({ x, z, yaw, feetY, islands, occupied }) {
 }
 
 // ---------- Hypixel Bed Wars model ----------
-// Prices and structure follow Hypixel solo/doubles Bed Wars, scaled in time
-// for a short web match. Item shop takes iron, gold and emeralds. Diamonds
-// only buy team upgrades. Armor and shears are permanent, swords and tools
-// drop one tier on death, resources are lost on death.
+// Prices and structure follow Hypixel solo/doubles Bed Wars. Item shop
+// takes iron, gold and emeralds. Diamonds only buy team upgrades. On
+// death a bought sword is lost back to wooden, tier I tools are
+// permanent, higher tools drop one tier, armor and shears are
+// permanent, resources go to the killer or vanish, and blocks and
+// consumables are lost. Nothing drops as an item entity on death.
 export const RESPAWN_SECONDS = 5;
+export const RESPAWN_INVULN_SECONDS = 1.5;
+export const RESOURCE_IDS = ['iron', 'gold', 'diamond', 'emerald'];
+// Apply Hypixel death rules in place to an inventory slots array.
+// extraStacks are the crafting grid and cursor stack, so they follow
+// the same rules instead of dropping. Returns the resource loot for
+// the killer; with no killer the caller lets it vanish. Kept gear is
+// normalized to one sword, one pickaxe, one axe, one shears and the
+// best armor set worn in the chestplate slot, like a Hypixel respawn.
+export function applyDeathRules(slots, extraStacks = [], armorSlotIndex = 37) {
+  const loot = Object.fromEntries(RESOURCE_IDS.map(id => [id, 0]));
+  const combined = [...slots, ...extraStacks.filter(Boolean)];
+  const bestIndex = id => {
+    let best = -1;
+    combined.forEach((st, i) => {
+      if (st && st.id === id && (best < 0 || (st.tier ?? 0) > (combined[best].tier ?? 0))) best = i;
+    });
+    return best;
+  };
+  const keep = new Set(['sword', 'pick', 'axe', 'shears', 'armor']
+    .map(bestIndex).filter(i => i >= 0));
+  const kept = [];
+  combined.forEach((st, i) => {
+    if (!st) return;
+    if (RESOURCE_IDS.includes(st.id)) { loot[st.id] += Math.max(0, st.count || 0); return; }
+    if (!keep.has(i)) return; // blocks, consumables and duplicates are lost
+    const gear = { ...st, count: 1 };
+    if (gear.id === 'sword') gear.tier = 1; // bought sword lost, wooden sword back
+    if (gear.id === 'pick' || gear.id === 'axe')
+      gear.tier = Math.max(1, (gear.tier ?? 1) - 1); // tier I permanent, higher drops a tier
+    kept.push({ gear, from: i });
+  });
+  for (let i = 0; i < slots.length; i++) slots[i] = null;
+  const armor = kept.find(k => k.gear.id === 'armor');
+  slots[armorSlotIndex] = armor ? armor.gear : { id: 'armor', count: 1, tier: 0 };
+  for (const { gear, from } of kept) {
+    if (gear.id === 'armor') continue;
+    if (from < slots.length && from !== armorSlotIndex && !slots[from]) slots[from] = gear;
+    else {
+      const empty = slots.findIndex((st, i) => !st && i !== armorSlotIndex);
+      if (empty >= 0) slots[empty] = gear;
+    }
+  }
+  if (!kept.some(k => k.gear.id === 'sword')) {
+    const empty = slots.findIndex((st, i) => !st && i !== armorSlotIndex);
+    if (empty >= 0) slots[empty] = { id: 'sword', count: 1, tier: 1 };
+  }
+  return loot;
+}
 export const SWORD_TIERS = ['Wooden Sword', 'Stone Sword', 'Iron Sword', 'Diamond Sword'];
 export const ARMOR_TIERS = ['Leather Armor', 'Chainmail Armor', 'Iron Armor', 'Diamond Armor'];
 export const BLOCK_TYPES = {
@@ -121,7 +191,7 @@ export const ITEM_SHOP = [
   { id: 'obsidian', cat: 'Blocks',  name: 'Obsidian x4',        cost: 4,  res: 'emerald', amount: 4 },
   { id: 'sword',    cat: 'Melee',   name: 'Sword Upgrade',      cost: 10, res: 'iron' },
   { id: 'kb',       cat: 'Melee',   name: 'Knockback Stick',    cost: 5,  res: 'gold' },
-  { id: 'armor',    cat: 'Armor',   name: 'Armor Upgrade',      cost: 40, res: 'iron' },
+  { id: 'armor',    cat: 'Armor',   name: 'Armor Upgrade',      cost: 24, res: 'iron' },
   { id: 'shears',   cat: 'Tools',   name: 'Permanent Shears',   cost: 20, res: 'iron' },
   { id: 'pick',     cat: 'Tools',   name: 'Pickaxe Upgrade',    cost: 10, res: 'iron' },
   { id: 'axe',      cat: 'Tools',   name: 'Axe Upgrade',        cost: 10, res: 'iron' },
@@ -135,7 +205,7 @@ export const ITEM_SHOP = [
 ];
 // Sword and armor prices change per tier, exactly like the Hypixel shop.
 export const SWORD_PRICES = [null, { cost: 10, res: 'iron' }, { cost: 7, res: 'gold' }, { cost: 4, res: 'emerald' }];
-export const ARMOR_PRICES = [{ cost: 40, res: 'iron' }, { cost: 12, res: 'gold' }, { cost: 6, res: 'emerald' }];
+export const ARMOR_PRICES = [{ cost: 24, res: 'iron' }, { cost: 12, res: 'gold' }, { cost: 6, res: 'emerald' }]; // chain 24 iron solo/doubles
 export const TOOL_PRICES = [{ cost: 10, res: 'iron' }, { cost: 10, res: 'iron' }, { cost: 3, res: 'gold' }, { cost: 6, res: 'gold' }];
 // Diamond team upgrades, solo/doubles prices.
 export const TEAM_UPGRADES = [
@@ -166,11 +236,20 @@ export function formatClock(seconds) {
   const s = Math.max(0, Math.ceil(seconds));
   return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
 }
-// Seconds between drops at a contested generator, by event tier.
-export function generatorInterval(kind, tier) {
-  if (kind === 'diamond') return [7, 5, 3.5][Math.min(2, tier)] || 7;
-  return [9, 6.5, 4.5][Math.min(2, tier)] || 9; // emerald, middle
+// Hypixel solo/doubles generator pacing. Diamond tiers are 30, 23 and
+// 12 seconds, emerald tiers are slower at 65, 50 and 35 seconds. The
+// home forge drops iron every second and gold every 6 seconds before
+// Forge multipliers, and an Emerald Forge adds an emerald a minute.
+export function generatorInterval(kind, tier = 0) {
+  const t = Math.min(2, Math.max(0, tier || 0));
+  if (kind === 'diamond') return [30, 23, 12][t];
+  if (kind === 'emerald') return [65, 50, 35][t];
+  if (kind === 'gold') return 6;
+  if (kind === 'forgeEmerald') return 60;
+  return 1; // iron
 }
+// A full generator stops spawning until someone collects the pile.
+export const GENERATOR_CAPS = { iron: 48, gold: 16, diamond: 4, emerald: 2, forgeEmerald: 3 };
 
 
 // Minecraft inventory, crafting and item entity core lives in the shared

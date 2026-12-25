@@ -4,7 +4,7 @@ Web 3D Bedwars by Antler & Paw Labs. Play: https://antlerpaw.github.io/bedwars/
 
 Built on the [PawCraft framework](https://github.com/antlerpaw/pawcraft), the shared Minecraft clone core for Antler & Paw games. The vendored `pawcraft.js` in this repo is a byte-identical copy of the canonical PawCraft 0.1.0 core, synced with the framework tools, never forked per game.
 
-Hypixel style Bed Wars. Protect your bed, first rush your neighbour, bridge to diamond islands for team upgrades and to the middle for emeralds, break enemy beds through their defense, respawn in 5 seconds only while your bed lives.
+Hypixel style Bed Wars. Protect your bed, first rush your neighbour, bridge to diamond islands for team upgrades and to the middle for emeralds, break enemy beds through their defense, respawn in 5 seconds while your bed lives, or once if it breaks while you are dead.
 
 ## Multiplayer and matchmaking
 
@@ -41,10 +41,12 @@ Two Hypixel shops in a real Minecraft inventory UI: centered gray #c6c6c6 bevele
 
 Mechanics sources, copied 1:1 from the Minecraft wiki: [Stack](https://minecraft.fandom.com/wiki/Stack) for inventory layout, stack limits and slot click rules, [Crafting Table](https://minecraft.fandom.com/wiki/Crafting_Table) for 2x2 and 3x3 shaped and shapeless crafting, and [Item (entity)](https://minecraft.fandom.com/wiki/Item_(entity)) for pickup delay, merging, despawn and the pickup box.
 
-- Item Shop, paid in iron, gold and emeralds, solo and doubles prices: wool x16 for 4 iron, hardened clay, blast-proof glass, end stone, oak planks and obsidian bed defense blocks; stone sword 10 iron, iron sword 7 gold, diamond sword 4 emeralds, knockback stick; permanent chainmail armor 40 iron, iron armor 12 gold, diamond armor 6 emeralds; permanent shears and pickaxe and axe tiers for digging through bed defenses; golden apple, fireball, TNT, ender pearl, speed, jump and invisibility potions.
+- Item Shop, paid in iron, gold and emeralds, solo and doubles prices: wool x16 for 4 iron, hardened clay, blast-proof glass, end stone, oak planks and obsidian bed defense blocks; stone sword 10 iron, iron sword 7 gold, diamond sword 4 emeralds, knockback stick; permanent chainmail armor 24 iron, iron armor 12 gold, diamond armor 6 emeralds; permanent shears and pickaxe and axe tiers for digging through bed defenses; golden apple, fireball, TNT, ender pearl, speed, jump and invisibility potions.
 - Team Upgrades, paid in diamonds from the 4 diamond generator islands between bases: Sharpened Swords, Reinforced Armor I to IV, Maniac Miner haste, Forge tiers up to Molten Forge with emeralds at home, Heal Pool and It's a trap.
-- Economy: iron and gold at your home forge, diamonds on side islands, emeralds in the middle. Timed events in Hypixel order, compressed for a web match: Diamond Generators II and III, Emerald Generators II and III, Bed Destruction, Sudden Death dragon, Game End. The scoreboard shows the next event and every team bed status.
-- Death drops your resources, blocks and consumables as item entities where you died (a void death loses them), sword and tools downgrade one tier in their slots, armor and shears are permanent, and respawn keeps the remaining inventory. Respawn takes 5 seconds while your bed lives. Kill feed and BED DESTRUCTION messages run like Hypixel chat.
+- Economy: iron and gold at your home forge, diamonds on side islands, emeralds in the middle, at Hypixel solo and doubles rates and pile caps: iron every 1 second cap 48, gold every 6 seconds cap 16, diamonds every 30, 23 and 12 seconds by generator tier cap 4, emeralds slower at 65, 50 and 35 seconds cap 2, and an Emerald Forge emerald every 60 seconds cap 3. Forge upgrades and handcrafted mode generator multipliers scale those base rates. Timed events in Hypixel order, compressed for a web match: Diamond Generators II and III, Emerald Generators II and III, Bed Destruction, Sudden Death dragon, Game End. The scoreboard shows the next event and every team bed status.
+- Combat: swords hit for 5, 6, 7 and 8 by tier, Sharpened Swords adds Sharpness I for +1.25, and armor blocks a percentage, not a flat number. Leather, chain, iron and diamond sets are 7, 9, 11 and 13 armor points (leather helmet and chestplate plus upgraded leggings and boots), each point blocks 4 percent, and each Reinforced Armor level blocks another 16 percent of what gets through. Fall damage bypasses armor points, Protection still applies.
+- Beds: one mining action breaks an exposed bed. TNT, fireballs and the dragon break defense blocks and hurt players, they never damage the bed directly, so the last step is always digging in and mining the bed.
+- Death: a bought sword is lost and you respawn with a wooden sword, tier I pickaxe and axe are permanent, higher tool tiers drop one tier, armor and shears are permanent, your iron, gold, diamonds and emeralds go to your killer or vanish if nobody killed you, and blocks and consumables are lost. Nothing drops as an item entity on death, including crafting grid and cursor stacks. Respawn takes 5 seconds, with 1.5 seconds of invulnerability. If your bed breaks while you are dead you still respawn once, and the next death is final. Kill feed and BED DESTRUCTION messages run like Hypixel chat.
 - Bots play roles: a rusher first rushes the nearest bed, a mid bot bridges for emeralds, a defender builds a wool or clay bed defense, guards it, rebuilds it and digs through your defense block by block. TNT and fireballs respect blast-proof glass and obsidian.
 
 ## Graphics
@@ -52,6 +54,24 @@ Mechanics sources, copied 1:1 from the Minecraft wiki: [Stack](https://minecraft
 All assets are hand drawn in code, no AI generated graphics: procedural canvas textures for grass, dirt, stone, planks, leaves, sand and team wool, gradient sky dome with sun, drifting blocky clouds and stars on night modes, layered islands with trees and flowers, detailed beds with pillows and banners, generator crystals, avatars with antlers and swords, particles, block pop-in and real time shadows that auto quality can disable on weak phones.
 
 ## News
+
+- 2026-12-25: Hypixel 1:1 slice, death, bed, generators and combat.
+  Death now follows Hypixel: a bought sword is lost back to wooden,
+  tier I tools are permanent, higher tools drop one tier, armor and
+  shears are permanent, resources go to the killer or vanish instead
+  of dropping on the ground, and blocks and consumables are lost. If
+  your bed breaks while you are dead you respawn once, with 1.5
+  seconds of respawn invulnerability. An exposed bed breaks in one
+  mining action and explosions never damage the bed directly, only
+  its defense blocks. Chainmail armor costs 24 iron like solo and
+  doubles. Generators use Hypixel rates and caps: iron 1s cap 48,
+  gold 6s cap 16, diamond 30, 23 and 12s cap 4, emerald 65, 50 and
+  35s cap 2. Swords hit for 5, 6, 7 and 8, Sharpness I adds 1.25,
+  and armor plus Protection block a percentage of damage. Honest
+  limits: bots still have no inventory or economy, so resources
+  lost to a bot killer vanish and killing a bot pays no loot, event
+  timers stay compressed, and handcrafted modes still scale
+  generator rates and shop prices around the Hypixel base numbers.
 
 - 2026-12-25: Minecraft Wiki crafting audit. The inventory now looks like
   Java: armor column, player preview, offhand under the preview, recipe
@@ -98,8 +118,8 @@ All assets are hand drawn in code, no AI generated graphics: procedural canvas t
 | Rush Hour | [play](https://antlerpaw.github.io/bedwars/?mode=rush-hour) | Generators spit iron fast and bots rush your bed in the first minute. |
 | Iron Drought | [play](https://antlerpaw.github.io/bedwars/?mode=iron-drought) | Slow generators. Every block counts, every bridge is a decision. |
 | Emerald Fever | [play](https://antlerpaw.github.io/bedwars/?mode=emerald-fever) | Middle emeralds rain down. Control the center or die poor. |
-| Glass Beds | [play](https://antlerpaw.github.io/bedwars/?mode=glass-beds) | Beds break in one hit. Defend like your respawn depends on it, because it does. |
-| Fortress | [play](https://antlerpaw.github.io/bedwars/?mode=fortress) | Chunky beds with six hit points. Sieges, not snipes. |
+| Glass Beds | [play](https://antlerpaw.github.io/bedwars/?mode=glass-beds) | Exposed beds break in one hit. Defend like your respawn depends on it, because it does. |
+| Fortress | [play](https://antlerpaw.github.io/bedwars/?mode=fortress) | Clay bed defenses. Sieges through the layers, not snipes. |
 | Bot Swarm | [play](https://antlerpaw.github.io/bedwars/?mode=swarm) | Seven bots, tiny islands, chaos from every direction. |
 | Bed Duel | [play](https://antlerpaw.github.io/bedwars/?mode=duel) | You against one bot. Pure bridge, bed and blade. |
 | Night Shift | [play](https://antlerpaw.github.io/bedwars/?mode=night-shift) | Dark sky, glowing beds, quiet bridges. |
@@ -113,11 +133,11 @@ All assets are hand drawn in code, no AI generated graphics: procedural canvas t
 | Deer Crossing | [play](https://antlerpaw.github.io/bedwars/?mode=deer-crossing) | Antlers over every bed. The herd defends its sleep. |
 | Velvet Leash | [play](https://antlerpaw.github.io/bedwars/?mode=velvet-leash) | A certain leash ties every bridge together. Handle with care. |
 | Intern Shift | [play](https://antlerpaw.github.io/bedwars/?mode=intern-shift) | frankenstein-jr left the generators on turbo. Good luck. |
-| DAO Vote | [play](https://antlerpaw.github.io/bedwars/?mode=dao-vote) | Two of three beds must fall. Majority rules, respawn obeys. |
+| DAO Vote | [play](https://antlerpaw.github.io/bedwars/?mode=dao-vote) | Majority rules, respawn obeys. Exposed beds fall in one hit. |
 | Final Stand | [play](https://antlerpaw.github.io/bedwars/?mode=final-stand) | No bed for you. One life, three bots, make it count. |
 | Treasure Islands | [play](https://antlerpaw.github.io/bedwars/?mode=treasure-islands) | Rich middle, rich bots, poor excuses. |
 | Bridge Wars | [play](https://antlerpaw.github.io/bedwars/?mode=bridge-wars) | Bots bridge early and often. Cut them off mid air. |
-| GOTY Grind | [play](https://antlerpaw.github.io/bedwars/?mode=goty-grind) | The long road. Six bots, tough beds, full shop. |
+| GOTY Grind | [play](https://antlerpaw.github.io/bedwars/?mode=goty-grind) | The long road. Six bots, clay bed defenses, full shop. |
 
 ## Development
 
