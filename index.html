@@ -1419,8 +1419,7 @@ addEventListener('keydown',e=>{
   if(e.key==='Escape'&&!$('shop').classList.contains('hidden')) closeShop();
 });
 addEventListener('keyup',e=>{
-  if(typingTarget(e)) return;
-  const k=e.key.toLowerCase(); keys[k]=false;
+  const k=e.key.toLowerCase(); keys[k]=false; // always clear, even if focus moved into a field mid-press (#402)
   if(k==='f') setPlacing('key',false);
   if(k==='e') setAttacking('key',false);
 });
