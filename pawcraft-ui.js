@@ -8,6 +8,7 @@ import {
   OFFHAND_SLOT, clickSlot, shiftClick, gatherStack, addItem, selectSlot,
   cycleHotbar, matchRecipe, makeStack, fillRecipeGrid, availableRecipeSets,
   takeCraftOutput, moveStackToGrid, dragDistribute, swapSlots, swapWithOffhand, recipeLayout,
+  equipmentSlotFor,
 } from './pawcraft.js';
 
 const FALLBACK_CSS = `
@@ -193,22 +194,21 @@ export function createInventoryUI({
   function inventoryCell(index, label) {
     const cell = slotEl(() => inventory.slots[index], (e) => {
       const stack = inventory.slots[index];
-      if (e.shiftKey && stack && armorSlotFor && index < ARMOR_START &&
-          armorSlotFor(stack.id) >= 0 && !inventory.slots[ARMOR_START + armorSlotFor(stack.id)]) {
-        inventory.slots[ARMOR_START + armorSlotFor(stack.id)] = stack;
-        inventory.slots[index] = null;
+      if (e.shiftKey && stack && index < ARMOR_START &&
+          equipmentSlotFor(stack.id, armorSlotFor) >= 0) {
+        // Armor and shield equip on shift click, swapping with the
+        // piece already worn or held. Core suffix rules apply, a game
+        // armorSlotFor mapper can add extra ids.
+        shiftClick(inventory, index, defs, armorSlotFor);
       } else if (e.shiftKey && size === 3 && index < ARMOR_START) {
         moveStackToGrid(inventory, index, grid, defs);
-      } else if (e.shiftKey) shiftClick(inventory, index, defs);
+      } else if (e.shiftKey) shiftClick(inventory, index, defs, armorSlotFor);
       else if (e.detail === 2) cursor = gatherStack(inventory, index, cursor, defs);
-      else if (cursor && index >= ARMOR_START && index < OFFHAND_SLOT &&
-               armorSlotFor && armorSlotFor(cursor.id) !== index - ARMOR_START) {
-        // Only the matching armor piece goes in an armor slot.
-      } else cursor = clickSlot(inventory, index, e.button, cursor, defs);
+      else cursor = clickSlot(inventory, index, e.button, cursor, defs, armorSlotFor);
       changed();
     }, label, { slots: inventory.slots, index, key: 'inv:' + index,
       canAccept: (stack) => !(index >= ARMOR_START && index < OFFHAND_SLOT &&
-        armorSlotFor && armorSlotFor(stack.id) !== index - ARMOR_START) });
+        equipmentSlotFor(stack.id, armorSlotFor) !== index) });
     invCells.set(index, cell);
     return cell;
   }
@@ -423,8 +423,8 @@ export function createInventoryUI({
       const target = Number(e.code.slice(5)) - 1;
       const a = inventory.slots[hover.index], b = inventory.slots[target];
       const okArmor = (stack, idx) => !stack || idx < ARMOR_START ||
-        idx >= OFFHAND_SLOT || !armorSlotFor ||
-        armorSlotFor(stack.id) === idx - ARMOR_START;
+        idx >= OFFHAND_SLOT ||
+        equipmentSlotFor(stack.id, armorSlotFor) === idx;
       if (okArmor(a, target) && okArmor(b, hover.index)) {
         swapSlots(inventory, hover.index, target);
         changed();
@@ -433,7 +433,7 @@ export function createInventoryUI({
       const a = inventory.slots[hover.index];
       const b = inventory.slots[OFFHAND_SLOT];
       if (!(hover.index >= ARMOR_START && hover.index < OFFHAND_SLOT && b &&
-            armorSlotFor && armorSlotFor(b.id) !== hover.index - ARMOR_START)) {
+            equipmentSlotFor(b.id, armorSlotFor) !== hover.index)) {
         swapWithOffhand(inventory, hover.index);
         changed();
       }

@@ -1,4 +1,4 @@
-// PawCraft 0.2.0
+// PawCraft 0.2.1
 // Common Minecraft clone framework for Antler & Paw derived games.
 // Hand coded, no dependencies, no copied Minecraft assets, textures or code.
 // Mechanics follow the public wiki descriptions linked in README.md.
@@ -11,7 +11,7 @@
 //   40      offhand
 // A stack is { id, count, tier? }. An empty slot is null.
 
-export const PAWCRAFT_VERSION = '0.2.0';
+export const PAWCRAFT_VERSION = '0.2.1';
 
 export const HOTBAR_START = 0;
 export const HOTBAR_SIZE = 9;
@@ -26,6 +26,9 @@ export const PICKUP_DELAY_DROP = 0.5; // 10 ticks, block/mob drops
 export const PICKUP_DELAY_THROW = 2; // 40 ticks, player thrown with Q
 export const ITEM_DESPAWN_SECONDS = 300; // 6000 ticks, 5 minutes
 export const ITEM_MERGE_RADIUS = 0.75; // 3/4 block
+// Pickup box around the player position: 1 block horizontal, 1.5 vertical.
+// pickupItemEntities uses exactly this box unless opts override it.
+export const PICKUP_BOX = { horizontal: 1, vertical: 1.5 };
 
 // ---------------------------------------------------------------- stacks
 
@@ -63,6 +66,32 @@ export function makeStack(id, count = 1, tier) {
 
 function sameKind(a, b) {
   return !!a && !!b && a.id === b.id && (a.tier ?? null) === (b.tier ?? null);
+}
+
+// Equipment slot for an item id by suffix rule: helmet, chestplate,
+// leggings and boots go to armor slots 36..39, shield goes to the
+// offhand slot 40. Returns the absolute slot index, or -1 when the item
+// is not equipment. A game may pass armorSlotFor(id) returning a relative
+// armor slot 0..3 to map extra ids (for example a single armor item);
+// a mapped slot wins, otherwise the suffix rules apply.
+export function equipmentSlotFor(id, armorSlotFor) {
+  const mapper = typeof armorSlotFor === 'function'
+    ? armorSlotFor
+    : armorSlotFor && typeof armorSlotFor.armorSlotFor === 'function'
+      ? armorSlotFor.armorSlotFor
+      : null;
+  if (mapper) {
+    const rel = mapper(id);
+    if (Number.isInteger(rel) && rel >= 0 && rel < ARMOR_SIZE)
+      return ARMOR_START + rel;
+  }
+  const s = String(id || '').toLowerCase();
+  if (/(^|[_:-])helmet$/.test(s)) return ARMOR_START;
+  if (/(^|[_:-])chestplate$/.test(s)) return ARMOR_START + 1;
+  if (/(^|[_:-])leggings$/.test(s)) return ARMOR_START + 2;
+  if (/(^|[_:-])boots$/.test(s)) return ARMOR_START + 3;
+  if (/(^|[_:-])shield$/.test(s)) return OFFHAND_SLOT;
+  return -1;
 }
 
 // ------------------------------------------------------------- inventory
@@ -124,12 +153,14 @@ export function addItem(inv, id, count = 1, meta) {
   return left;
 }
 
-// Remove up to count of id (hotbar first, then main, then armor/offhand).
+// Remove up to count of id from storage only (hotbar first, then main).
+// Armor and offhand are worn or held, never spent, so they are not
+// touched even when the storage count runs out.
 // Returns how many were actually removed.
 export function removeItem(inv, id, count = 1) {
   let left = Math.max(0, Math.floor(count));
   const start = left;
-  for (let i = 0; i < SLOT_COUNT && left > 0; i++) {
+  for (let i = 0; i < ARMOR_START && left > 0; i++) {
     const s = inv.slots[i];
     if (s && s.id === id) {
       const take = Math.min(s.count, left);
@@ -149,6 +180,26 @@ export function countItem(inv, id) {
     if (s && s.id === id) total += s.count;
   }
   return total;
+}
+
+// True when count of id fits in storage (hotbar + main): room in stacks
+// of the same id and tier, plus empty slots. Tier aware, so a stack of a
+// different tier never counts as room, matching addItem exactly.
+// meta may be defs, or { defs, tier }; tier may also be the last argument.
+export function canFit(inv, id, count = 1, meta, tierArg) {
+  const hasMeta = meta && typeof meta === 'object' && !Array.isArray(meta) &&
+    !(meta instanceof Map) && ('defs' in meta || 'tier' in meta);
+  const defs = hasMeta ? meta.defs : meta;
+  const tier = tierArg !== undefined ? tierArg : hasMeta ? meta.tier : undefined;
+  const cap = maxStack(id, defs);
+  const probe = makeStack(id, 1, tier);
+  let room = 0;
+  for (let i = 0; i < ARMOR_START; i++) {
+    const s = inv.slots[i];
+    if (!s) room += cap;
+    else if (sameKind(s, probe)) room += Math.max(0, cap - s.count);
+  }
+  return room >= count;
 }
 
 export function isEmpty(inv) {
@@ -175,8 +226,14 @@ export function dropSelected(inv, wholeStack = false) {
 // Right: split half (odd stack leaves the smaller half in the slot),
 // place one, merge one, swap different.
 // Mutates inv.slots[index]. Returns the new cursor stack (or null).
-export function clickSlot(inv, index, button, cursor, defs) {
+// Armor slots only accept the matching armor piece (suffix rules, or a
+// game armorSlotFor mapper): any other cursor stack is refused and both
+// the slot and the cursor stay unchanged. Picking armor up always works,
+// and the offhand accepts any item.
+export function clickSlot(inv, index, button, cursor, defs, armorSlotFor) {
   const right = button === 2 || button === 'right';
+  if (cursor && index >= ARMOR_START && index < OFFHAND_SLOT &&
+      equipmentSlotFor(cursor.id, armorSlotFor) !== index) return cursor;
   const slot = inv.slots[index] || null;
   if (!cursor) {
     if (!slot) return null;
@@ -210,12 +267,24 @@ export function clickSlot(inv, index, button, cursor, defs) {
   return slot;
 }
 
-// Shift click: hotbar <-> main inventory, armor/offhand -> hotbar/main.
-// Merges into existing stacks first, then empty slots.
+// Shift click: armor and shield in storage equip to their equipment
+// slot (suffix rules, or a game armorSlotFor mapper), swapping with the
+// piece already worn or held there. Other storage stacks move hotbar
+// <-> main inventory, armor/offhand move back to storage. Merges into
+// existing stacks first, then empty slots.
 // Returns how many items moved.
-export function shiftClick(inv, index, defs) {
+export function shiftClick(inv, index, defs, armorSlotFor) {
   const slot = inv.slots[index];
   if (!slot) return 0;
+  if (index < ARMOR_START) {
+    const target = equipmentSlotFor(slot.id, armorSlotFor);
+    if (target >= 0) {
+      const worn = inv.slots[target] || null;
+      inv.slots[target] = slot;
+      inv.slots[index] = worn;
+      return slot.count;
+    }
+  }
   let targets;
   if (index < MAIN_START) targets = range(MAIN_START, MAIN_SIZE);
   else if (index < ARMOR_START) targets = range(HOTBAR_START, HOTBAR_SIZE);
@@ -477,8 +546,11 @@ export function fillRecipeGrid(inv, grid, size, recipe, opts = {}) {
 }
 
 // Take the crafting output. Normal click puts one craft on the cursor
-// (merging with a matching cursor stack). Shift click crafts the maximum
-// the grid allows, up to one full output stack, straight into storage.
+// (merging with a matching cursor stack). Shift click crafts straight
+// into storage until the grid ingredients or the storage space run out,
+// with no artificial one stack cap. A craft only happens when the whole
+// output fits, so a partial output is never consumed or lost and the
+// leftover ingredients stay in the grid.
 // Returns { cursor, crafted, output }.
 export function takeCraftOutput(inv, grid, size, recipes, opts = {}) {
   const cursor = opts.cursor || null;
@@ -486,19 +558,34 @@ export function takeCraftOutput(inv, grid, size, recipes, opts = {}) {
   if (!recipe) return { cursor, crafted: 0, output: null };
   const out = recipeOutput(recipe);
   if (opts.shift) {
-    const cap = maxStack(out.id, opts.defs);
     let crafted = 0;
-    let produced = 0;
-    while (produced + out.count <= cap &&
-           matchRecipe(grid, size, recipes) &&
-           canFit(inv, out.id, out.count, opts.defs)) {
+    let resultCursor = cursor;
+    for (;;) {
+      const current = matchRecipe(grid, size, recipes);
+      if (!current) break;
+      const currentOut = recipeOutput(current);
+      if (!currentOut || !(currentOut.count > 0)) break;
+      if (!canFit(inv, currentOut.id, currentOut.count,
+                  { defs: opts.defs, tier: currentOut.tier })) break;
       const done = craftFromGrid(grid, size, recipes);
       if (!done) break;
-      addItem(inv, done.id, done.count, { defs: opts.defs, tier: done.tier });
       crafted++;
-      produced += done.count;
+      const leftover = addItem(inv, done.id, done.count,
+        { defs: opts.defs, tier: done.tier });
+      if (leftover > 0) {
+        // canFit mirrors addItem, so this is only a safety net: keep the
+        // leftover on the cursor, or in an empty grid cell, never lost.
+        const rest = makeStack(done.id, leftover, done.tier);
+        if (!resultCursor) resultCursor = rest;
+        else if (sameKind(resultCursor, rest)) resultCursor.count += leftover;
+        else {
+          const empty = grid.findIndex((c) => !c);
+          if (empty >= 0) grid[empty] = rest;
+        }
+        break;
+      }
     }
-    return { cursor, crafted, output: crafted ? out : null };
+    return { cursor: resultCursor, crafted, output: crafted ? out : null };
   }
   if (cursor && (!sameKind(cursor, out) ||
       cursor.count + out.count > maxStack(out.id, opts.defs)))
@@ -691,14 +778,17 @@ export function tickItemEntities(list, dt, opts = {}) {
   return list;
 }
 
-// Pick up entities near the player (box: 1 block horizontal, generous
-// vertical) whose pickup delay has passed. Partial pickup: what does not
-// fit stays in the world. defs may be a defs object or { defs, radius }.
-// Returns the total number of items picked up.
+// Pick up entities near the player whose pickup delay has passed. The
+// box is PICKUP_BOX: 1 block horizontal, 1.5 blocks vertical, measured
+// from the player position. Partial pickup: what does not fit stays in
+// the world. defs may be a defs object or { defs, radius, vertical } to
+// override the box. Returns the total number of items picked up.
 export function pickupItemEntities(list, playerPos, inventory, defs) {
-  const opts = defs && typeof defs === 'object' && ('radius' in defs || 'defs' in defs) ? defs : null;
+  const opts = defs && typeof defs === 'object' &&
+    ('radius' in defs || 'vertical' in defs || 'defs' in defs) ? defs : null;
   const realDefs = opts ? opts.defs : defs;
-  const radius = opts?.radius ?? 1;
+  const radius = opts?.radius ?? PICKUP_BOX.horizontal;
+  const vertical = opts?.vertical ?? PICKUP_BOX.vertical;
   let picked = 0;
   for (let i = list.length - 1; i >= 0; i--) {
     const e = list[i];
@@ -706,7 +796,7 @@ export function pickupItemEntities(list, playerPos, inventory, defs) {
     const dx = Math.abs(e.pos.x - playerPos.x);
     const dz = Math.abs(e.pos.z - (playerPos.z || 0));
     const dy = Math.abs(e.pos.y - (playerPos.y || 0));
-    if (dx > radius || dz > radius || dy > 1.5) continue;
+    if (dx > radius || dz > radius || dy > vertical) continue;
     const leftover = addItem(inventory, e.id, e.count, { defs: realDefs, tier: e.tier });
     picked += e.count - leftover;
     e.count = leftover;
@@ -825,17 +915,6 @@ export const PICKUP_DELAY_DROPPED = PICKUP_DELAY_DROP;
 export const PICKUP_DELAY_THROWN = PICKUP_DELAY_THROW;
 export const ITEM_DESPAWN_S = ITEM_DESPAWN_SECONDS;
 export const INVENTORY_SIZE = HOTBAR_SIZE + MAIN_SIZE;
-export const PICKUP_BOX = { horizontal: 1, vertical: 0.5 };
 export function cloneStack(s) { return s ? { ...s } : null; }
 export function hasItemAnywhere(inv, id) { return countItem(inv, id) > 0; }
-export function canFit(inv, id, count = 1, defs) {
-  const cap = maxStack(id, defs);
-  let room = 0;
-  for (let i = 0; i < ARMOR_START; i++) {
-    const s = inv.slots[i];
-    if (!s) room += cap;
-    else if (s.id === id) room += Math.max(0, cap - s.count);
-  }
-  return room >= count;
-}
 export const canAddItem = canFit;

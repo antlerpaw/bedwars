@@ -230,7 +230,7 @@ console.log('minecraft UI and base tests passed');
 import * as paw from '../pawcraft.js';
 import { createInventory as logicCreateInventory } from '../logic.mjs';
 assert.equal(logicCreateInventory, paw.createInventory, 'logic.mjs re-exports PawCraft');
-assert.equal(paw.PAWCRAFT_VERSION, '0.2.0');
+assert.equal(paw.PAWCRAFT_VERSION, '0.2.1');
 for (const fn of ['maxStack', 'createInventory', 'addItem', 'removeItem', 'countItem',
   'clickSlot', 'shiftClick', 'gatherStack', 'matchRecipe', 'craftFromGrid',
   'mergeItemEntities', 'tickItemEntities', 'pickupItemEntities', 'createItemEntity',
@@ -300,7 +300,7 @@ assert.equal(cursor.count, 7);
 cursor = paw.clickSlot(inv3, 2, 2, cursor, DEFS);
 assert.equal(inv3.slots[2].count, 2, 'right click adds one to matching stack');
 // armor and offhand are plain slots 36-39 and 40
-cursor = paw.clickSlot(inv3, 37, 0, paw.makeStack('armor', 1, 0), DEFS);
+cursor = paw.clickSlot(inv3, 37, 0, paw.makeStack('armor', 1, 0), DEFS, (id)=>id==='armor'?1:-1);
 assert.equal(inv3.slots[37].id, 'armor', 'chestplate slot 37');
 cursor = paw.clickSlot(inv3, 40, 0, paw.makeStack('wool', 4), DEFS);
 assert.equal(inv3.slots[40].count, 4, 'offhand slot 40');
@@ -399,7 +399,7 @@ assert.ok(html.includes('invPanel') && html.includes('invArmor') && html.include
   'inventory screen has armor and offhand');
 assert.ok(html.includes('invMain') && html.includes('invCraft') && html.includes('invOutput'),
   'inventory screen has storage and crafting');
-assert.ok(html.includes('heldCursor=clickSlot(inventory,invIdx,button,heldCursor,ITEM_DEFS)'),
+assert.ok(html.includes('heldCursor=clickSlot(inventory,invIdx,button,heldCursor,ITEM_DEFS,armorSlotFor)'),
   'canonical clickSlot returns the cursor');
 assert.ok(html.includes('cursorStack'), 'held stack follows the mouse');
 assert.ok(html.includes('long press is right click'), 'touch long press is right click');
@@ -411,7 +411,7 @@ assert.ok(html.includes('slots:inventory.slots.map'), 'debug state exposes real 
 assert.ok(html.includes('landscape only') && html.includes('portraitBlock'), 'portrait block stays');
 console.log('minecraft mechanics wiring tests passed');
 
-// Wiki audit 0.2.0: recipe book, drag, capped shift craft, shield recipe
+// Wiki audit: recipe book, drag, shift craft, shield recipe
 {
   const inv = paw.createInventory();
   paw.addItem(inv, 'wood', 10, { defs: { wood: { maxStack: 64 } } });

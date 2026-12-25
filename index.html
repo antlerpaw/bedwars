@@ -403,6 +403,7 @@ const armorTier=()=>{ const st=inventory.slots[ARMOR_START+1];
 const ownedArmorTier=()=>inventory.slots.reduce((best,st)=>
   st&&st.id==='armor'?Math.max(best,st.tier??0):best,-1);
 const canPlaceInArmor=(stack,idx)=>!!stack&&stack.id==='armor'&&idx===1;
+const armorSlotFor=(id)=>id==='armor'?1:-1;
 const resAmount=res=>countItem(inventory,res);
 const upgrades={sharp:0,prot:0,haste:0,forge:0,healpool:0,trap:0};
 const effects={speedUntil:0,jumpUntil:0,invisUntil:0};
@@ -646,7 +647,7 @@ function slotClickHandler(kind,idx){
         inventory.slots[OFFHAND_SLOT]=stack; inventory.slots[invIdx]=null;
       }else if(craftSize===3&&kind==='slot'){
         moveStackToGrid(inventory,invIdx,craftGrid,ITEM_DEFS,3);
-      }else shiftClick(inventory,invIdx,ITEM_DEFS);
+      }else shiftClick(inventory,invIdx,ITEM_DEFS,armorSlotFor);
     }else if(isDouble&&kind==='slot'){
       heldCursor=gatherStack(inventory,idx,heldCursor,ITEM_DEFS);
     }else if(kind==='armor'&&heldCursor&&!canPlaceInArmor(heldCursor,idx)){
@@ -654,7 +655,7 @@ function slotClickHandler(kind,idx){
     }else if(kind==='craft'){
       heldCursor=clickSlot({slots:craftGrid},idx,button,heldCursor,ITEM_DEFS);
     }else{
-      heldCursor=clickSlot(inventory,invIdx,button,heldCursor,ITEM_DEFS);
+      heldCursor=clickSlot(inventory,invIdx,button,heldCursor,ITEM_DEFS,armorSlotFor);
     }
     // Inventory clicks and crafting are silent in Minecraft.
     renderInventory(); updateHud();

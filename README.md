@@ -2,7 +2,7 @@
 
 Web 3D Bedwars by Antler & Paw Labs. Play: https://antlerpaw.github.io/bedwars/
 
-Built on the [PawCraft framework](https://github.com/antlerpaw/pawcraft), the shared Minecraft clone core for Antler & Paw games. The vendored `pawcraft.js` in this repo is a byte-identical copy of the canonical PawCraft 0.1.0 core, synced with the framework tools, never forked per game.
+Built on the [PawCraft framework](https://github.com/antlerpaw/pawcraft), the shared Minecraft clone core for Antler & Paw games. The vendored `pawcraft.js` in this repo is a byte-identical copy of the canonical PawCraft 0.2.1 core, synced with the framework tools, never forked per game.
 
 Hypixel style Bed Wars. Protect your bed, first rush your neighbour, bridge to diamond islands for team upgrades and to the middle for emeralds, break enemy beds through their defense, respawn in 5 seconds while your bed lives, or once if it breaks while you are dead.
 
@@ -55,6 +55,8 @@ All assets are hand drawn in code, no AI generated graphics: procedural canvas t
 
 ## News
 
+- 2026-12-25: PawCraft 0.2.1 synced. Storage-only spending, tier-aware fit checks, shift-click armor equip with swap, armor slot validation in core, and shift-craft until ingredients or space run out, Java style.
+
 - 2026-12-25: Hypixel 1:1 slice, death, bed, generators and combat.
   Death now follows Hypixel: a bought sword is lost back to wooden,
   tier I tools are permanent, higher tools drop one tier, armor and
@@ -83,7 +85,7 @@ All assets are hand drawn in code, no AI generated graphics: procedural canvas t
   Minecraft. Armor slots only accept the chestplate, shift crafting
   caps at one output stack, E closes the table screen, tables open when
   you look at them, and a shield can be crafted (6 planks and an iron
-  ingot) and blocks in the offhand. PawCraft 0.2.0 vendored.
+  ingot) and blocks in the offhand. PawCraft 0.2.1 vendored.
 
 
 - 2026-12-25: Mascot picker. Tap SKIN to choose an original chibi Live2D-style mascot (Oguri, Pai, Lumina, Tao, Raidenka, Gany, Amiya, Arona, Klee, or none), drawn in code with bobbing and blinking, no copied gacha models and no AI graphics. Choice is saved in your browser.
