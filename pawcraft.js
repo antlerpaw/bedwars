@@ -1,4 +1,4 @@
-// PawCraft 0.1.0
+// PawCraft 0.2.0
 // Common Minecraft clone framework for Antler & Paw derived games.
 // Hand coded, no dependencies, no copied Minecraft assets, textures or code.
 // Mechanics follow the public wiki descriptions linked in README.md.
@@ -11,7 +11,7 @@
 //   40      offhand
 // A stack is { id, count, tier? }. An empty slot is null.
 
-export const PAWCRAFT_VERSION = '0.1.0';
+export const PAWCRAFT_VERSION = '0.2.0';
 
 export const HOTBAR_START = 0;
 export const HOTBAR_SIZE = 9;
@@ -50,8 +50,8 @@ export function maxStack(id, defs) {
     if (Number.isFinite(m) && m > 0) return Math.floor(m);
   }
   const s = String(id).toLowerCase();
-  if (/(snowball|egg|ender_pearl|pearl|sign|bucket)$/.test(s) || s.includes('snowball')) return 16;
   if (/(sword|pickaxe|axe|shovel|hoe|helmet|chestplate|leggings|boots|bow|crossbow|shield|shears|fishing_rod|flint_and_steel|potion|water_bucket|lava_bucket|milk_bucket|elytra|trident|mace)$/.test(s)) return 1;
+  if (/(snowball|egg|ender_pearl|pearl|sign|bucket)$/.test(s) || s.includes('snowball')) return 16;
   return 64;
 }
 
@@ -142,8 +142,12 @@ export function removeItem(inv, id, count = 1) {
 }
 
 export function countItem(inv, id) {
+  // Storage only: armor and offhand are worn or held, never spent.
   let total = 0;
-  for (const s of inv.slots) if (s && s.id === id) total += s.count;
+  for (let i = 0; i < ARMOR_START; i++) {
+    const s = inv.slots[i];
+    if (s && s.id === id) total += s.count;
+  }
   return total;
 }
 
@@ -288,16 +292,24 @@ function recipeOutput(recipe) {
 }
 
 function recipeShape(recipe) {
+  let shape = null;
   if (Array.isArray(recipe.shape)) {
-    return recipe.shape.map((row) => row.map((c) => c || null));
-  }
-  if (Array.isArray(recipe.pattern)) {
+    shape = recipe.shape.map((row) => row.map((c) => c || null));
+  } else if (Array.isArray(recipe.pattern)) {
     const key = recipe.key || {};
-    return recipe.pattern.map((row) =>
+    shape = recipe.pattern.map((row) =>
       [...row].map((ch) => (ch === ' ' || ch === '.' ? null : key[ch] || null)),
     );
   }
-  return null;
+  if (!shape) return null;
+  // Trim empty border rows/columns so padded patterns still slide.
+  const width = Math.max(0, ...shape.map((r) => r.length));
+  shape = shape.map((r) => [...r, ...Array(width - r.length).fill(null)]);
+  while (shape.length && shape[0].every((c) => !c)) shape.shift();
+  while (shape.length && shape[shape.length - 1].every((c) => !c)) shape.pop();
+  while (shape.length && shape.every((r) => !r[0])) shape.forEach((r) => r.shift());
+  while (shape.length && shape.every((r) => !r[r.length - 1])) shape.forEach((r) => r.pop());
+  return shape;
 }
 
 function recipeIngredients(recipe) {
@@ -367,6 +379,232 @@ export function craftFromGrid(grid, size, recipes) {
     }
   }
   return recipeOutput(recipe);
+}
+
+// Canonical ingredient layout of a recipe in a size x size grid, as an
+// array of item ids (or null). Shaped recipes keep their pattern at the
+// top left, shapeless ingredients fill left to right, top to bottom.
+// Returns null when the recipe does not fit the grid. This is what the
+// recipe book draws, including the ghost pattern for missing materials.
+export function recipeLayout(recipe, size) {
+  const shape = recipeShape(recipe);
+  const layout = new Array(size * size).fill(null);
+  if (shape) {
+    const rows = shape.length;
+    const cols = Math.max(...shape.map((r) => r.length));
+    if (rows > size || cols > size) return null;
+    for (let y = 0; y < rows; y++)
+      for (let x = 0; x < cols; x++) layout[y * size + x] = shape[y][x] || null;
+    return layout;
+  }
+  const ingredients = recipeIngredients(recipe);
+  if (!ingredients || ingredients.length > size * size) return null;
+  ingredients.forEach((id, i) => { layout[i] = id; });
+  return layout;
+}
+
+export function recipeIngredientCounts(recipe) {
+  const counts = {};
+  const shape = recipeShape(recipe);
+  const ids = shape ? shape.flat().filter(Boolean) : recipeIngredients(recipe) || [];
+  for (const id of ids) counts[id] = (counts[id] || 0) + 1;
+  return counts;
+}
+
+function storageCount(inv, id) {
+  let total = 0;
+  for (let i = 0; i < ARMOR_START; i++) {
+    const s = inv.slots[i];
+    if (s && s.id === id) total += s.count;
+  }
+  return total;
+}
+
+function removeFromStorage(inv, id, count) {
+  let left = count;
+  for (let i = 0; i < ARMOR_START && left > 0; i++) {
+    const s = inv.slots[i];
+    if (!s || s.id !== id) continue;
+    const take = Math.min(s.count, left);
+    s.count -= take;
+    left -= take;
+    if (s.count <= 0) inv.slots[i] = null;
+  }
+  return count - left;
+}
+
+// How many full sets of a recipe the storage slots (hotbar + main) hold.
+export function availableRecipeSets(inv, recipe) {
+  const counts = recipeIngredientCounts(recipe);
+  let sets = Infinity;
+  for (const [id, n] of Object.entries(counts))
+    sets = Math.min(sets, Math.floor(storageCount(inv, id) / n));
+  return Number.isFinite(sets) ? sets : 0;
+}
+
+// Recipe book click: return whatever is in the grid to the inventory,
+// then lay out one set of ingredients from storage (shift click: every
+// available set, capped by the ingredient stack limit per cell). When
+// materials are missing nothing is consumed and the caller can draw the
+// ghost layout. Returns { filled, sets, missing, layout }.
+export function fillRecipeGrid(inv, grid, size, recipe, opts = {}) {
+  const layout = recipeLayout(recipe, size);
+  if (!layout) return { filled: 0, sets: 0, missing: {}, layout: null };
+  for (let i = 0; i < grid.length; i++) {
+    const cell = grid[i];
+    if (!cell) continue;
+    const stack = typeof cell === 'string' ? makeStack(cell, 1) : cell;
+    const left = addItem(inv, stack.id, stack.count, { defs: opts.defs, tier: stack.tier });
+    if (left > 0) {
+      grid[i] = makeStack(stack.id, left, stack.tier);
+      return { filled: 0, sets: 0, missing: {}, layout, blocked: true };
+    }
+    grid[i] = null;
+  }
+  const counts = recipeIngredientCounts(recipe);
+  const missing = {};
+  for (const [id, n] of Object.entries(counts)) {
+    const have = storageCount(inv, id);
+    if (have < n) missing[id] = n - have;
+  }
+  if (Object.keys(missing).length)
+    return { filled: 0, sets: 0, missing, layout };
+  let sets = opts.all ? availableRecipeSets(inv, recipe) : 1;
+  for (const id of Object.keys(counts)) sets = Math.min(sets, maxStack(id, opts.defs));
+  for (const [id, n] of Object.entries(counts)) removeFromStorage(inv, id, n * sets);
+  layout.forEach((id, i) => { if (id) grid[i] = makeStack(id, sets); });
+  return { filled: sets, sets, missing: {}, layout };
+}
+
+// Take the crafting output. Normal click puts one craft on the cursor
+// (merging with a matching cursor stack). Shift click crafts the maximum
+// the grid allows, up to one full output stack, straight into storage.
+// Returns { cursor, crafted, output }.
+export function takeCraftOutput(inv, grid, size, recipes, opts = {}) {
+  const cursor = opts.cursor || null;
+  const recipe = matchRecipe(grid, size, recipes);
+  if (!recipe) return { cursor, crafted: 0, output: null };
+  const out = recipeOutput(recipe);
+  if (opts.shift) {
+    const cap = maxStack(out.id, opts.defs);
+    let crafted = 0;
+    let produced = 0;
+    while (produced + out.count <= cap &&
+           matchRecipe(grid, size, recipes) &&
+           canFit(inv, out.id, out.count, opts.defs)) {
+      const done = craftFromGrid(grid, size, recipes);
+      if (!done) break;
+      addItem(inv, done.id, done.count, { defs: opts.defs, tier: done.tier });
+      crafted++;
+      produced += done.count;
+    }
+    return { cursor, crafted, output: crafted ? out : null };
+  }
+  if (cursor && (!sameKind(cursor, out) ||
+      cursor.count + out.count > maxStack(out.id, opts.defs)))
+    return { cursor, crafted: 0, output: null };
+  const done = craftFromGrid(grid, size, recipes);
+  if (!done) return { cursor, crafted: 0, output: null };
+  if (cursor) {
+    cursor.count += done.count;
+    return { cursor, crafted: 1, output: done };
+  }
+  return { cursor: done, crafted: 1, output: done };
+}
+
+// Shift click with a crafting table open: move a storage stack into the
+// grid, merging into matching cells first, then the first empty cell,
+// left to right and top to bottom. Returns how many items moved.
+export function moveStackToGrid(inv, index, grid, defs, size) {
+  const limit = size ? size * size : grid.length;
+  const slot = inv.slots[index];
+  if (!slot) return 0;
+  const cap = maxStack(slot.id, defs);
+  let moved = 0;
+  for (let i = 0; i < limit && slot.count > 0; i++) {
+    const cell = grid[i];
+    if (cell && sameKind(cell, slot) && cell.count < cap) {
+      const move = Math.min(cap - cell.count, slot.count);
+      cell.count += move;
+      slot.count -= move;
+      moved += move;
+    }
+  }
+  for (let i = 0; i < limit && slot.count > 0; i++) {
+    if (!grid[i]) {
+      const move = Math.min(cap, slot.count);
+      grid[i] = makeStack(slot.id, move, slot.tier);
+      slot.count -= move;
+      moved += move;
+    }
+  }
+  if (slot.count <= 0) inv.slots[index] = null;
+  return moved;
+}
+
+// Drag distribution while holding a cursor stack. refs is a list of
+// { slots, index } slot references the drag passed over, in order.
+// Left drag divides the stack equally over eligible slots (empty or the
+// same item, remainder stays on the cursor). Right drag places one item
+// in each eligible slot. Returns the remaining cursor stack or null.
+export function dragDistribute(cursor, refs, button, defs) {
+  if (!cursor || !refs || !refs.length) return cursor || null;
+  const right = button === 2 || button === 'right';
+  const seen = new Set();
+  const eligible = [];
+  for (const ref of refs) {
+    if (!ref || !ref.slots) continue;
+    const key = ref.slots === undefined ? null : `${ref.index}`;
+    const dedupe = ref.key ?? (ref.slots && ref.slots._dragId !== undefined
+      ? `${ref.slots._dragId}:${ref.index}` : null);
+    if (dedupe !== null) {
+      if (seen.has(dedupe)) continue;
+      seen.add(dedupe);
+    } else if (key !== null && refs.every((r) => r.slots === refs[0].slots)) {
+      if (seen.has(key)) continue;
+      seen.add(key);
+    }
+    const cell = ref.slots[ref.index] || null;
+    if (ref.canAccept && !ref.canAccept(cursor)) continue;
+    if ((!cell || sameKind(cell, cursor)) &&
+        (!cell || cell.count < maxStack(cursor.id, defs))) eligible.push(ref);
+  }
+  if (!eligible.length) return cursor;
+  const cap = maxStack(cursor.id, defs);
+  let left = cursor.count;
+  const shares = eligible.map((ref, i) => {
+    const cell = ref.slots[ref.index];
+    const room = Math.max(0, cap - (cell ? cell.count : 0));
+    if (right) return Math.min(1, room);
+    // Equal shares only; the remainder stays on the cursor.
+    return Math.min(room, Math.floor(cursor.count / eligible.length));
+  });
+  eligible.forEach((ref, i) => {
+    const share = Math.min(shares[i], left);
+    if (share <= 0) return;
+    const cell = ref.slots[ref.index];
+    if (cell) cell.count += share;
+    else ref.slots[ref.index] = makeStack(cursor.id, share, cursor.tier);
+    left -= share;
+  });
+  if (left <= 0) return null;
+  cursor.count = left;
+  return cursor;
+}
+
+export function swapSlots(inv, a, b) {
+  const t = inv.slots[a] || null;
+  inv.slots[a] = inv.slots[b] || null;
+  inv.slots[b] = t;
+}
+
+// F key: swap the hovered slot with the offhand, or in the world swap
+// the selected hotbar slot (main hand) with the offhand.
+export function swapWithOffhand(inv, index) {
+  swapSlots(inv, index, OFFHAND_SLOT);
+}
+export function swapHands(inv) {
+  swapSlots(inv, HOTBAR_START + inv.selected, OFFHAND_SLOT);
 }
 
 // ----------------------------------------------------------- item entity

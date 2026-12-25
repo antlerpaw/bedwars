@@ -1,0 +1,513 @@
+// PawCraft UI helpers: hotbar and full inventory with crafting.
+// Hand coded DOM, gray bevel style from pawcraft.css (or injected fallback).
+// iconFor(id, stack) returns text/emoji or an HTML string starting with <.
+// nameFor(id, stack) returns a display name for the tooltip.
+
+import {
+  HOTBAR_START, HOTBAR_SIZE, MAIN_START, MAIN_SIZE, ARMOR_START, ARMOR_SIZE,
+  OFFHAND_SLOT, clickSlot, shiftClick, gatherStack, addItem, selectSlot,
+  cycleHotbar, matchRecipe, makeStack, fillRecipeGrid, availableRecipeSets,
+  takeCraftOutput, moveStackToGrid, dragDistribute, swapSlots, swapWithOffhand, recipeLayout,
+} from './pawcraft.js';
+
+const FALLBACK_CSS = `
+.pc-hotbar{display:flex;gap:0;padding:2px;background:#0008;border:2px solid #1a1a1a;width:max-content;user-select:none}
+.pc-slot{position:relative;width:44px;height:44px;background:#8b8b8b;border:2px solid;border-color:#373737 #fff #fff #373737;box-sizing:border-box;display:flex;align-items:center;justify-content:center;font:600 20px system-ui,sans-serif;color:#222;cursor:pointer}
+.pc-slot.pc-selected{outline:3px solid #fff;outline-offset:-1px;z-index:1}
+.pc-slot .pc-count{position:absolute;right:2px;bottom:0;font:700 14px system-ui,sans-serif;color:#fff;text-shadow:2px 2px 0 #3f3f3f;pointer-events:none}
+.pc-slot .pc-icon{pointer-events:none;line-height:1}
+.pc-slot .pc-label{position:absolute;left:2px;top:0;font:600 9px system-ui,sans-serif;color:#444;pointer-events:none;text-transform:uppercase}
+.pc-overlay{position:fixed;inset:0;background:#000a;display:none;align-items:center;justify-content:center;z-index:50}
+.pc-overlay.pc-open{display:flex}
+.pc-panel{background:#c6c6c6;border:3px solid;border-color:#fff #555 #555 #fff;padding:10px;color:#222;font:14px system-ui,sans-serif;box-shadow:0 8px 32px #000a;max-width:96vw;user-select:none}
+.pc-panel h3{margin:0 0 8px;font-size:15px}
+.pc-row{display:flex;gap:0;margin:0}
+.pc-cols{display:flex;gap:10px;align-items:flex-start}
+.pc-preview{width:84px;height:168px;background:#222;border:2px solid;border-color:#373737 #fff #fff #373737;display:flex;align-items:center;justify-content:center;font-size:56px;overflow:hidden}
+.pc-book{display:none;gap:0;flex-wrap:wrap;max-width:210px;margin-top:6px}
+.pc-book.pc-open{display:flex}
+.pc-book button{width:42px;height:42px;background:#8b8b8b;border:2px solid;border-color:#373737 #fff #fff #373737;cursor:pointer;font-size:20px;padding:0}
+.pc-book button.pc-cant{background:#a55;opacity:.75}
+.pc-ghost{opacity:.35;filter:grayscale(.6)}
+.pc-bookbtn{background:#4c8a3f;color:#fff;border:2px solid;border-color:#cfcfcf #2b2b2b #2b2b2b #cfcfcf;cursor:pointer;font-size:18px;width:42px;height:42px}
+.pc-craft{display:flex;align-items:center;gap:10px}
+.pc-arrow{font-size:22px;font-weight:700}
+.pc-cursor{position:fixed;width:44px;height:44px;pointer-events:none;z-index:99;display:none;align-items:center;justify-content:center;font:600 20px system-ui,sans-serif}
+.pc-cursor .pc-count{position:absolute;right:2px;bottom:0;font:700 14px system-ui,sans-serif;color:#fff;text-shadow:2px 2px 0 #3f3f3f}
+.pc-portrait{position:fixed;inset:0;background:#111;color:#fff;display:none;align-items:center;justify-content:center;text-align:center;z-index:200;font:600 20px system-ui,sans-serif;padding:24px}
+.pc-portrait.pc-open{display:flex}
+@media (max-width:640px){.pc-slot{width:36px;height:36px;font-size:17px}}`;
+
+let cssInjected = false;
+export function injectPawCraftCSS() {
+  if (typeof document === 'undefined' || cssInjected) return;
+  cssInjected = true;
+  const style = document.createElement('style');
+  style.textContent = FALLBACK_CSS;
+  document.head.appendChild(style);
+}
+
+function fillSlot(el, stack, iconFor, nameFor) {
+  el.innerHTML = '';
+  el.title = stack ? (nameFor ? nameFor(stack.id, stack) : stack.id) : '';
+  if (!stack) return;
+  const icon = document.createElement('span');
+  icon.className = 'pc-icon';
+  const raw = iconFor ? iconFor(stack.id, stack) : stack.id.slice(0, 2);
+  if (typeof raw === 'string' && raw.trimStart().startsWith('<')) icon.innerHTML = raw;
+  else icon.textContent = raw ?? '';
+  el.appendChild(icon);
+  if (stack.count > 1) {
+    const count = document.createElement('span');
+    count.className = 'pc-count';
+    count.textContent = stack.count;
+    el.appendChild(count);
+  }
+}
+
+// 9 slot hotbar. Keys 1-9 and mouse wheel select, click selects.
+// Returns { el, update, destroy }.
+export function createHotbarUI({ inventory, iconFor, nameFor, onSelect, keyboard = true } = {}) {
+  injectPawCraftCSS();
+  const el = document.createElement('div');
+  el.className = 'pc-hotbar';
+  const cells = [];
+  for (let i = 0; i < HOTBAR_SIZE; i++) {
+    const cell = document.createElement('div');
+    cell.className = 'pc-slot';
+    cell.addEventListener('click', () => {
+      selectSlot(inventory, i);
+      update();
+      if (onSelect) onSelect(i);
+    });
+    el.appendChild(cell);
+    cells.push(cell);
+  }
+  function update() {
+    cells.forEach((cell, i) => {
+      fillSlot(cell, inventory.slots[HOTBAR_START + i], iconFor, nameFor);
+      cell.classList.toggle('pc-selected', inventory.selected === i);
+    });
+  }
+  const onKey = (e) => {
+    const n = parseInt(e.key, 10);
+    if (n >= 1 && n <= 9) {
+      selectSlot(inventory, n - 1);
+      update();
+      if (onSelect) onSelect(n - 1);
+    }
+  };
+  const onWheel = (e) => {
+    cycleHotbar(inventory, e.deltaY);
+    update();
+    if (onSelect) onSelect(inventory.selected);
+  };
+  if (keyboard && typeof window !== 'undefined') {
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('wheel', onWheel, { passive: true });
+  }
+  update();
+  return {
+    el,
+    update,
+    destroy() {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('keydown', onKey);
+        window.removeEventListener('wheel', onWheel);
+      }
+      el.remove();
+    },
+  };
+}
+
+// Full inventory overlay: armor, offhand, crafting grid (2x2 or 3x3),
+// main 27, hotbar 9, cursor stack, shift click, right click, double click
+// gather. E toggles, Esc closes. Clicking outside the panel while holding
+// a stack calls onDrop(stack). Returns { el, open, close, toggle, update,
+// isOpen, setCraftSize, destroy, get cursor() }.
+export function createInventoryUI({
+  inventory, iconFor, nameFor, craftSize = 2, recipes = [],
+  onChange, onDrop, defs, keyboard = true, armorSlotFor, preview = '🧍',
+} = {}) {
+  injectPawCraftCSS();
+  let size = craftSize === 3 ? 3 : 2;
+  let grid = new Array(9).fill(null);
+  let cursor = null;
+  let openState = false;
+  let bookOpen = false;
+  let ghost = null;
+  let hover = null;
+  let drag = null;
+
+  const overlay = document.createElement('div');
+  overlay.className = 'pc-overlay';
+  const panel = document.createElement('div');
+  panel.className = 'pc-panel';
+  overlay.appendChild(panel);
+  const cursorEl = document.createElement('div');
+  cursorEl.className = 'pc-cursor';
+  document.body.appendChild(cursorEl);
+
+  const changed = () => { update(); if (onChange) onChange(); };
+
+  function slotEl(getStack, onClick, label, ref) {
+    const cell = document.createElement('div');
+    cell.className = 'pc-slot';
+    cell.addEventListener('contextmenu', (e) => e.preventDefault());
+    cell.addEventListener('mouseenter', () => {
+      hover = ref || null;
+      if (drag && ref && !drag.refs.some((r) => r.key === ref.key)) drag.refs.push(ref);
+    });
+    cell.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      hover = ref || null;
+      // Holding a stack: press starts a drag, release decides click vs
+      // distribute (left divides equally, right places one per slot).
+      if (cursor && ref && !e.shiftKey) {
+        drag = { button: e.button, refs: [ref], onClick, event: e };
+        return;
+      }
+      ghost = null;
+      onClick(e);
+    });
+    cell.addEventListener('dblclick', (e) => e.preventDefault());
+    cell._getStack = getStack;
+    cell._label = label;
+    cell._ref = ref;
+    return cell;
+  }
+  addEventListener('mouseup', () => {
+    if (!drag) return;
+    const d = drag;
+    drag = null;
+    ghost = null;
+    if (d.refs.length > 1 && cursor) {
+      cursor = dragDistribute(cursor, d.refs, d.button, defs);
+      changed();
+    } else {
+      d.onClick(d.event);
+    }
+  });
+
+  const invCells = new Map();
+  function inventoryCell(index, label) {
+    const cell = slotEl(() => inventory.slots[index], (e) => {
+      const stack = inventory.slots[index];
+      if (e.shiftKey && stack && armorSlotFor && index < ARMOR_START &&
+          armorSlotFor(stack.id) >= 0 && !inventory.slots[ARMOR_START + armorSlotFor(stack.id)]) {
+        inventory.slots[ARMOR_START + armorSlotFor(stack.id)] = stack;
+        inventory.slots[index] = null;
+      } else if (e.shiftKey && size === 3 && index < ARMOR_START) {
+        moveStackToGrid(inventory, index, grid, defs);
+      } else if (e.shiftKey) shiftClick(inventory, index, defs);
+      else if (e.detail === 2) cursor = gatherStack(inventory, index, cursor, defs);
+      else if (cursor && index >= ARMOR_START && index < OFFHAND_SLOT &&
+               armorSlotFor && armorSlotFor(cursor.id) !== index - ARMOR_START) {
+        // Only the matching armor piece goes in an armor slot.
+      } else cursor = clickSlot(inventory, index, e.button, cursor, defs);
+      changed();
+    }, label, { slots: inventory.slots, index, key: 'inv:' + index,
+      canAccept: (stack) => !(index >= ARMOR_START && index < OFFHAND_SLOT &&
+        armorSlotFor && armorSlotFor(stack.id) !== index - ARMOR_START) });
+    invCells.set(index, cell);
+    return cell;
+  }
+
+  let craftCells = [];
+  let resultCell = null;
+
+  function build() {
+    panel.innerHTML = '';
+    invCells.clear();
+    if (size === 3) {
+      const title = document.createElement('h3');
+      title.textContent = 'Crafting';
+      panel.appendChild(title);
+    }
+
+    const cols = document.createElement('div');
+    cols.className = 'pc-cols';
+
+    if (size === 2) {
+      // Survival inventory: armor column, player preview, offhand under
+      // the preview, then the 2x2 crafting grid. No armor on a table.
+      const armorCol = document.createElement('div');
+      const armorLabels = ['🪖', '👕', '👖', '🥾'];
+      for (let i = 0; i < ARMOR_SIZE; i++) {
+        const row = document.createElement('div');
+        row.className = 'pc-row';
+        row.appendChild(inventoryCell(ARMOR_START + i, armorLabels[i]));
+        armorCol.appendChild(row);
+      }
+      cols.appendChild(armorCol);
+      const previewCol = document.createElement('div');
+      const previewEl = document.createElement('div');
+      previewEl.className = 'pc-preview';
+      if (typeof preview === 'string' && preview.trimStart().startsWith('<'))
+        previewEl.innerHTML = preview;
+      else previewEl.textContent = preview;
+      previewCol.appendChild(previewEl);
+      const offRow = document.createElement('div');
+      offRow.className = 'pc-row';
+      offRow.appendChild(inventoryCell(OFFHAND_SLOT, '🛡️'));
+      previewCol.appendChild(offRow);
+      cols.appendChild(previewCol);
+    }
+
+    const craftCol = document.createElement('div');
+    const craft = document.createElement('div');
+    craft.className = 'pc-craft';
+    const gridEl = document.createElement('div');
+    craftCells = [];
+    for (let y = 0; y < size; y++) {
+      const row = document.createElement('div');
+      row.className = 'pc-row';
+      for (let x = 0; x < size; x++) {
+        const gi = y * size + x;
+        const cell = slotEl(() => grid[gi], (e) => {
+          if (e.shiftKey) {
+            const s = grid[gi];
+            if (s) {
+              const left = addItem(inventory, s.id, s.count, { defs, tier: s.tier });
+              grid[gi] = left > 0 ? makeStack(s.id, left, s.tier) : null;
+            }
+          } else {
+            const fake = { slots: grid };
+            cursor = clickSlot(fake, gi, e.button, cursor, defs);
+          }
+          changed();
+        }, null, { slots: grid, index: gi, key: 'craft:' + gi });
+        cell._craftIndex = gi;
+        craftCells.push(cell);
+        row.appendChild(cell);
+      }
+      gridEl.appendChild(row);
+    }
+    const bookBtn = document.createElement('button');
+    bookBtn.className = 'pc-bookbtn';
+    bookBtn.textContent = '📗';
+    bookBtn.title = 'Recipe book';
+    bookBtn.addEventListener('click', () => { bookOpen = !bookOpen; build(); });
+    const craftLabel = document.createElement('div');
+    craftLabel.textContent = 'Crafting';
+    craftLabel.style.cssText = 'font-weight:700;margin-bottom:2px';
+    craftCol.appendChild(craftLabel);
+    craft.appendChild(bookBtn);
+    craft.appendChild(gridEl);
+    const arrow = document.createElement('div');
+    arrow.className = 'pc-arrow';
+    arrow.textContent = '➡';
+    craft.appendChild(arrow);
+    resultCell = slotEl(() => resultStack(), (e) => {
+      const r = takeCraftOutput(inventory, grid, size, recipes,
+        { shift: e.shiftKey, cursor, defs });
+      cursor = r.cursor;
+      changed();
+    });
+    craft.appendChild(resultCell);
+    craftCol.appendChild(craft);
+    if (bookOpen) {
+      const book = document.createElement('div');
+      book.className = 'pc-book pc-open';
+      const search = document.createElement('input');
+      search.placeholder = 'Search...';
+      search.style.cssText = 'width:100%;margin-bottom:4px';
+      search.addEventListener('input', () => {
+        const q = search.value.toLowerCase();
+        book.querySelectorAll('button').forEach((b) => {
+          b.style.display = b.title.toLowerCase().includes(q) ? '' : 'none';
+        });
+      });
+      book.appendChild(search);
+      for (const recipe of recipes) {
+        if (!recipeLayout(recipe, size)) continue; // 3x3 recipes need a table
+        const out = recipe.output ?? recipe.result;
+        const outId = typeof out === 'string' ? out : out.id;
+        const b = document.createElement('button');
+        const raw = iconFor ? iconFor(outId, { id: outId, count: 1 }) : outId;
+        if (typeof raw === 'string' && raw.trimStart().startsWith('<')) b.innerHTML = raw;
+        else b.textContent = raw;
+        const sets = availableRecipeSets(inventory, recipe);
+        if (!sets) b.className = 'pc-cant';
+        b.title = (nameFor ? nameFor(outId) : outId) +
+          (sets ? '' : ' (missing materials)');
+        b.addEventListener('click', (e) => {
+          const r = fillRecipeGrid(inventory, grid, size, recipe,
+            { all: e.shiftKey, defs });
+          ghost = r.filled ? null : r.layout;
+          changed();
+        });
+        book.appendChild(b);
+      }
+      craftCol.appendChild(book);
+    }
+    cols.appendChild(craftCol);
+    panel.appendChild(cols);
+    const invLabel = document.createElement('div');
+    invLabel.textContent = 'Inventory';
+    invLabel.style.cssText = 'font-weight:700;margin:8px 0 2px';
+    panel.appendChild(invLabel);
+
+    for (let y = 0; y < 3; y++) {
+      const row = document.createElement('div');
+      row.className = 'pc-row';
+      for (let x = 0; x < 9; x++) row.appendChild(inventoryCell(MAIN_START + y * 9 + x));
+      panel.appendChild(row);
+    }
+    const hotRow = document.createElement('div');
+    hotRow.style.marginTop = '8px';
+    hotRow.className = 'pc-row';
+    for (let x = 0; x < HOTBAR_SIZE; x++) hotRow.appendChild(inventoryCell(HOTBAR_START + x));
+    panel.appendChild(hotRow);
+    update();
+  }
+
+  function resultStack() {
+    const match = matchRecipe(grid, size, recipes);
+    if (!match) return null;
+    const out = match.output ?? match.result;
+    if (!out) return null;
+    return typeof out === 'string' ? { id: out, count: 1 } : { id: out.id, count: out.count ?? 1 };
+  }
+
+  function paint(cell) {
+    if (!cell) return;
+    fillSlot(cell, cell._getStack(), iconFor, nameFor);
+    if (!cell._getStack() && ghost && cell._craftIndex !== undefined &&
+        ghost[cell._craftIndex]) {
+      const icon = document.createElement('span');
+      icon.className = 'pc-icon pc-ghost';
+      const raw = iconFor ? iconFor(ghost[cell._craftIndex],
+        { id: ghost[cell._craftIndex], count: 1 }) : ghost[cell._craftIndex];
+      if (typeof raw === 'string' && raw.trimStart().startsWith('<')) icon.innerHTML = raw;
+      else icon.textContent = raw ?? '';
+      cell.appendChild(icon);
+    }
+    if (cell._label && !cell._getStack()) {
+      const label = document.createElement('span');
+      label.className = 'pc-label';
+      label.textContent = cell._label;
+      cell.appendChild(label);
+    }
+  }
+
+  function update() {
+    for (const cell of invCells.values()) paint(cell);
+    craftCells.forEach(paint);
+    paint(resultCell);
+    if (cursor) {
+      cursorEl.style.display = 'flex';
+      fillSlot(cursorEl, cursor, iconFor, nameFor);
+    } else {
+      cursorEl.style.display = 'none';
+      cursorEl.innerHTML = '';
+    }
+  }
+
+  const onMove = (e) => {
+    cursorEl.style.left = `${e.clientX - 22}px`;
+    cursorEl.style.top = `${e.clientY - 22}px`;
+  };
+  overlay.addEventListener('mousedown', (e) => {
+    if (e.target === overlay && cursor) {
+      if (onDrop) onDrop(cursor);
+      cursor = null;
+      changed();
+    }
+  });
+  const onKey = (e) => {
+    if (e.code === 'KeyE') toggle();
+    else if (e.code === 'Escape' && openState) close();
+    else if (!openState || !hover) return;
+    else if (/^Digit[1-9]$/.test(e.code) && hover.slots === inventory.slots) {
+      const target = Number(e.code.slice(5)) - 1;
+      const a = inventory.slots[hover.index], b = inventory.slots[target];
+      const okArmor = (stack, idx) => !stack || idx < ARMOR_START ||
+        idx >= OFFHAND_SLOT || !armorSlotFor ||
+        armorSlotFor(stack.id) === idx - ARMOR_START;
+      if (okArmor(a, target) && okArmor(b, hover.index)) {
+        swapSlots(inventory, hover.index, target);
+        changed();
+      }
+    } else if (e.code === 'KeyF' && hover.slots === inventory.slots) {
+      const a = inventory.slots[hover.index];
+      const b = inventory.slots[OFFHAND_SLOT];
+      if (!(hover.index >= ARMOR_START && hover.index < OFFHAND_SLOT && b &&
+            armorSlotFor && armorSlotFor(b.id) !== hover.index - ARMOR_START)) {
+        swapWithOffhand(inventory, hover.index);
+        changed();
+      }
+    } else if (e.code === 'KeyQ') {
+      const stack = hover.slots[hover.index];
+      if (stack) {
+        const n = e.ctrlKey || e.metaKey ? stack.count : 1;
+        if (onDrop) onDrop(makeStack(stack.id, n, stack.tier));
+        stack.count -= n;
+        if (stack.count <= 0) hover.slots[hover.index] = null;
+        changed();
+      }
+    }
+  };
+
+  function open() {
+    openState = true;
+    overlay.classList.add('pc-open');
+    update();
+  }
+  function close() {
+    // Return crafting grid contents to the inventory, drop overflow.
+    for (let i = 0; i < grid.length; i++) {
+      const s = grid[i];
+      if (s) {
+        const left = addItem(inventory, s.id, s.count, { defs, tier: s.tier });
+        if (left > 0 && onDrop) onDrop(makeStack(s.id, left, s.tier));
+        grid[i] = null;
+      }
+    }
+    if (cursor) {
+      const left = addItem(inventory, cursor.id, cursor.count, { defs, tier: cursor.tier });
+      if (left > 0 && onDrop) onDrop(makeStack(cursor.id, left, cursor.tier));
+      cursor = null;
+    }
+    openState = false;
+    overlay.classList.remove('pc-open');
+    changed();
+  }
+  function toggle() {
+    if (openState) close();
+    else open();
+  }
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('mousemove', onMove);
+    if (keyboard) window.addEventListener('keydown', onKey);
+  }
+  build();
+
+  return {
+    el: overlay,
+    open,
+    close,
+    toggle,
+    update,
+    isOpen: () => openState,
+    get cursor() { return cursor; },
+    setCraftSize(next) {
+      const wanted = next === 3 ? 3 : 2;
+      if (wanted !== size) {
+        close();
+        size = wanted;
+        grid = new Array(9).fill(null);
+        build();
+      }
+    },
+    destroy() {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('keydown', onKey);
+      }
+      overlay.remove();
+      cursorEl.remove();
+    },
+  };
+}

@@ -157,7 +157,7 @@ console.log('minecraft UI and base tests passed');
 import * as paw from '../pawcraft.js';
 import { createInventory as logicCreateInventory } from '../logic.mjs';
 assert.equal(logicCreateInventory, paw.createInventory, 'logic.mjs re-exports PawCraft');
-assert.equal(paw.PAWCRAFT_VERSION, '0.1.0');
+assert.equal(paw.PAWCRAFT_VERSION, '0.2.0');
 for (const fn of ['maxStack', 'createInventory', 'addItem', 'removeItem', 'countItem',
   'clickSlot', 'shiftClick', 'gatherStack', 'matchRecipe', 'craftFromGrid',
   'mergeItemEntities', 'tickItemEntities', 'pickupItemEntities', 'createItemEntity',
@@ -337,3 +337,24 @@ assert.ok(html.includes('permanent Hypixel gear, it cannot be dropped'), 'perman
 assert.ok(html.includes('slots:inventory.slots.map'), 'debug state exposes real slots');
 assert.ok(html.includes('landscape only') && html.includes('portraitBlock'), 'portrait block stays');
 console.log('minecraft mechanics wiring tests passed');
+
+// Wiki audit 0.2.0: recipe book, drag, capped shift craft, shield recipe
+{
+  const inv = paw.createInventory();
+  paw.addItem(inv, 'wood', 10, { defs: { wood: { maxStack: 64 } } });
+  const stick = { output: { id: 'stick', count: 4 }, shape: [['wood'], ['wood']] };
+  const grid = Array(4).fill(null);
+  const r = paw.fillRecipeGrid(inv, grid, 2, stick, { all: true });
+  assert.equal(r.filled, 5);
+  const t = paw.takeCraftOutput(inv, grid, 2, [stick], { shift: true });
+  assert.equal(paw.countItem(inv, 'stick'), 20);
+  const slots = Array(9).fill(null);
+  const cursor = paw.dragDistribute({ id: 'wood', count: 10 },
+    [0, 1, 2].map((index) => ({ slots, index, key: 'x' + index })), 0);
+  assert.equal(cursor.count, 1);
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  for (const needle of ['invBookBtn', 'canPlaceInArmor', 'swapHands(inventory)',
+    "id:'shield'", 'invPreview', 'dragDistribute(heldCursor'])
+    assert.ok(html.includes(needle), 'missing wiring: ' + needle);
+  assert.ok(!html.includes("placeholder:'?'"), 'empty output must stay blank');
+}

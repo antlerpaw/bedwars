@@ -53,6 +53,19 @@ All assets are hand drawn in code, no AI generated graphics: procedural canvas t
 
 ## News
 
+- 2026-12-25: Minecraft Wiki crafting audit. The inventory now looks like
+  Java: armor column, player preview, offhand under the preview, recipe
+  book button with search, ghost pattern for missing materials, blank
+  output slot and contiguous slots with no label wall. The crafting
+  table is its own screen with no armor. Drag distribution, shift click
+  into the grid, shift click equip, F swap hands, number and Q hover
+  keys for every slot kind, purple tooltip and silent crafting like
+  Minecraft. Armor slots only accept the chestplate, shift crafting
+  caps at one output stack, E closes the table screen, tables open when
+  you look at them, and a shield can be crafted (6 planks and an iron
+  ingot) and blocks in the offhand. PawCraft 0.2.0 vendored.
+
+
 - 2026-12-25: Mascot picker. Tap SKIN to choose an original chibi Live2D-style mascot (Oguri, Pai, Lumina, Tao, Raidenka, Gany, Amiya, Arona, Klee, or none), drawn in code with bobbing and blinking, no copied gacha models and no AI graphics. Choice is saved in your browser.
 
 - 2026-12-25: Real Minecraft inventory on the PawCraft framework. Preset equipment slots are gone: wooden sword and leather armor are actual items, every other slot starts empty, E opens armor, offhand, 27 storage slots, hotbar and 2x2 crafting, with left and right click stack rules, shift click, double click gather, number key swap and click outside to drop. Resources are item stacks, generators drop item entities that merge, wait out pickup delay and despawn in 5 minutes, the shop pays from your slots, Q drops items, broken blocks drop items, death drops your loot where you died, and a crafted crafting table opens 3x3 crafting. The inventory, crafting and item entity core is the shared PawCraft 0.1.0 framework, vendored byte-identical from antlerpaw/pawcraft so Bedwars and Skyblock build on one Minecraft clone base.
