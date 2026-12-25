@@ -76,3 +76,93 @@ export function scaffoldTarget({ x, z, yaw, feetY, islands, occupied }) {
   }
   return fallback;
 }
+
+// ---------- Hypixel Bed Wars model ----------
+// Prices and structure follow Hypixel solo/doubles Bed Wars, scaled in time
+// for a short web match. Item shop takes iron, gold and emeralds. Diamonds
+// only buy team upgrades. Armor and shears are permanent, swords and tools
+// drop one tier on death, resources are lost on death.
+export const RESPAWN_SECONDS = 5;
+export const SWORD_TIERS = ['Wooden Sword', 'Stone Sword', 'Iron Sword', 'Diamond Sword'];
+export const ARMOR_TIERS = ['Leather Armor', 'Chainmail Armor', 'Iron Armor', 'Diamond Armor'];
+export const BLOCK_TYPES = {
+  wool:     { name: 'Wool',            hardness: 0.35, tool: 'shears', blast: 1 },
+  clay:     { name: 'Hardened Clay',   hardness: 0.9,  tool: 'pick',   blast: 2 },
+  glass:    { name: 'Blast-Proof Glass', hardness: 0.15, tool: 'fist', blast: 99 },
+  endstone: { name: 'End Stone',       hardness: 1.8,  tool: 'pick',   blast: 3 },
+  wood:     { name: 'Oak Wood Planks', hardness: 1.1,  tool: 'axe',    blast: 2 },
+  obsidian: { name: 'Obsidian',        hardness: 6.0,  tool: 'pick',   blast: 99 },
+};
+export function breakTime(type, { shears = false, pickTier = 0, axeTier = 0, haste = 0 } = {}) {
+  const b = BLOCK_TYPES[type] || BLOCK_TYPES.wool;
+  let speed = 1;
+  if (b.tool === 'shears' && shears) speed = 6;
+  if (b.tool === 'pick') speed = 1 + pickTier * 1.6;
+  if (b.tool === 'axe') speed = 1 + axeTier * 1.6;
+  if (type === 'obsidian' && pickTier < 3) speed = 0.35; // diamond pickaxe work
+  return b.hardness / (speed * (1 + haste * 0.35));
+}
+export function blastBreaks(type, power) {
+  const b = BLOCK_TYPES[type] || BLOCK_TYPES.wool;
+  return b.blast <= power; // TNT power 3, fireball power 2, glass and obsidian immune
+}
+// Hypixel solo/doubles item shop. cat groups the shop panel like the NPC menu.
+export const ITEM_SHOP = [
+  { id: 'wool',     cat: 'Blocks',  name: 'Wool x16',            cost: 4,  res: 'iron',    amount: 16 },
+  { id: 'clay',     cat: 'Blocks',  name: 'Hardened Clay x16',  cost: 12, res: 'iron',    amount: 16 },
+  { id: 'glass',    cat: 'Blocks',  name: 'Blast-Proof Glass x4', cost: 12, res: 'iron',  amount: 4 },
+  { id: 'endstone', cat: 'Blocks',  name: 'End Stone x12',      cost: 24, res: 'iron',    amount: 12 },
+  { id: 'wood',     cat: 'Blocks',  name: 'Oak Wood Planks x16', cost: 4, res: 'gold',    amount: 16 },
+  { id: 'obsidian', cat: 'Blocks',  name: 'Obsidian x4',        cost: 4,  res: 'emerald', amount: 4 },
+  { id: 'sword',    cat: 'Melee',   name: 'Sword Upgrade',      cost: 10, res: 'iron' },
+  { id: 'kb',       cat: 'Melee',   name: 'Knockback Stick',    cost: 5,  res: 'gold' },
+  { id: 'armor',    cat: 'Armor',   name: 'Armor Upgrade',      cost: 40, res: 'iron' },
+  { id: 'shears',   cat: 'Tools',   name: 'Permanent Shears',   cost: 20, res: 'iron' },
+  { id: 'pick',     cat: 'Tools',   name: 'Pickaxe Upgrade',    cost: 10, res: 'iron' },
+  { id: 'axe',      cat: 'Tools',   name: 'Axe Upgrade',        cost: 10, res: 'iron' },
+  { id: 'heal',     cat: 'Utility', name: 'Golden Apple',       cost: 3,  res: 'gold' },
+  { id: 'fireball', cat: 'Utility', name: 'Fireball',           cost: 40, res: 'iron' },
+  { id: 'tnt',      cat: 'Utility', name: 'TNT',                cost: 4,  res: 'gold' },
+  { id: 'pearl',    cat: 'Utility', name: 'Ender Pearl',        cost: 4,  res: 'emerald' },
+  { id: 'speed',    cat: 'Potions', name: 'Speed II Potion',    cost: 1,  res: 'emerald' },
+  { id: 'jump',     cat: 'Potions', name: 'Jump V Potion',      cost: 1,  res: 'emerald' },
+  { id: 'invis',    cat: 'Potions', name: 'Invisibility Potion', cost: 2, res: 'emerald' },
+];
+// Sword and armor prices change per tier, exactly like the Hypixel shop.
+export const SWORD_PRICES = [null, { cost: 10, res: 'iron' }, { cost: 7, res: 'gold' }, { cost: 4, res: 'emerald' }];
+export const ARMOR_PRICES = [{ cost: 40, res: 'iron' }, { cost: 12, res: 'gold' }, { cost: 6, res: 'emerald' }];
+export const TOOL_PRICES = [{ cost: 10, res: 'iron' }, { cost: 10, res: 'iron' }, { cost: 3, res: 'gold' }, { cost: 6, res: 'gold' }];
+// Diamond team upgrades, solo/doubles prices.
+export const TEAM_UPGRADES = [
+  { id: 'sharp', name: 'Sharpened Swords', costs: [4], desc: 'Sharpness I on all swords' },
+  { id: 'prot',  name: 'Reinforced Armor', costs: [2, 4, 8, 16], desc: 'Protection for the whole team' },
+  { id: 'haste', name: 'Maniac Miner',     costs: [2, 4], desc: 'Haste, break blocks faster' },
+  { id: 'forge', name: 'Forge',            costs: [2, 4, 6, 8], desc: 'Iron, gold, then emeralds at home' },
+  { id: 'healpool', name: 'Heal Pool',     costs: [1], desc: 'Regeneration at your base' },
+  { id: 'trap',  name: "It's a trap!",     costs: [1], desc: 'Blindness and slowness for intruders' },
+];
+export const FORGE_NAMES = ['Forge', 'Iron Forge', 'Golden Forge', 'Emerald Forge', 'Molten Forge'];
+export const FORGE_MULTIPLIERS = [1, 1.5, 2, 2, 3];
+// Timed events in Hypixel order, compressed from 6 minute steps to 2.5
+// minute steps so a web match actually reaches bed destruction.
+export const EVENT_SCHEDULE = [
+  { t: 150, id: 'diamond2', label: 'Diamond Generators II' },
+  { t: 300, id: 'emerald2', label: 'Emerald Generators II' },
+  { t: 450, id: 'diamond3', label: 'Diamond Generators III' },
+  { t: 600, id: 'emerald3', label: 'Emerald Generators III' },
+  { t: 750, id: 'beds', label: 'Bed Destruction' },
+  { t: 900, id: 'sudden', label: 'Sudden Death' },
+  { t: 1050, id: 'end', label: 'Game End' },
+];
+export function nextEvent(matchT) {
+  return EVENT_SCHEDULE.find(e => e.t > matchT) || null;
+}
+export function formatClock(seconds) {
+  const s = Math.max(0, Math.ceil(seconds));
+  return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+}
+// Seconds between drops at a contested generator, by event tier.
+export function generatorInterval(kind, tier) {
+  if (kind === 'diamond') return [7, 5, 3.5][Math.min(2, tier)] || 7;
+  return [9, 6.5, 4.5][Math.min(2, tier)] || 9; // emerald, middle
+}

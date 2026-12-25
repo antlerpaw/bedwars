@@ -81,3 +81,39 @@ assert.ok(html.includes('orientation:portrait') && html.includes('#padBtns{right
 
 assert.ok(html.includes('let joyVec={x:0,y:0}, sprintTouch=false'), 'joystick state declared, not swallowed by a comment');
 console.log('bedwars tests passed');
+
+// Hypixel Bed Wars model
+import { RESPAWN_SECONDS, SWORD_TIERS, ARMOR_TIERS, BLOCK_TYPES, breakTime, blastBreaks, ITEM_SHOP, SWORD_PRICES, ARMOR_PRICES, TEAM_UPGRADES, FORGE_MULTIPLIERS, EVENT_SCHEDULE, nextEvent, formatClock, generatorInterval } from '../logic.mjs';
+assert.equal(RESPAWN_SECONDS, 5, 'Hypixel respawn is 5 seconds');
+assert.deepEqual(SWORD_TIERS, ['Wooden Sword', 'Stone Sword', 'Iron Sword', 'Diamond Sword']);
+assert.equal(ARMOR_TIERS[3], 'Diamond Armor');
+const shopItem = id => ITEM_SHOP.find(i => i.id === id);
+assert.deepEqual([shopItem('wool').cost, shopItem('wool').res, shopItem('wool').amount], [4, 'iron', 16], 'wool 16 for 4 iron');
+assert.deepEqual([shopItem('tnt').cost, shopItem('tnt').res], [4, 'gold'], 'TNT 4 gold');
+assert.deepEqual([shopItem('fireball').cost, shopItem('fireball').res], [40, 'iron'], 'fireball 40 iron');
+assert.deepEqual([shopItem('pearl').cost, shopItem('pearl').res], [4, 'emerald'], 'pearl 4 emeralds');
+assert.deepEqual([shopItem('obsidian').cost, shopItem('obsidian').res], [4, 'emerald'], 'obsidian 4 emeralds');
+assert.deepEqual(SWORD_PRICES[1], { cost: 10, res: 'iron' }, 'stone sword 10 iron');
+assert.deepEqual(SWORD_PRICES[2], { cost: 7, res: 'gold' }, 'iron sword 7 gold');
+assert.deepEqual(SWORD_PRICES[3], { cost: 4, res: 'emerald' }, 'diamond sword 4 emeralds');
+assert.deepEqual(ARMOR_PRICES, [{ cost: 40, res: 'iron' }, { cost: 12, res: 'gold' }, { cost: 6, res: 'emerald' }], 'chain, iron, diamond armor prices');
+const upgrade = id => TEAM_UPGRADES.find(u => u.id === id);
+assert.deepEqual(upgrade('sharp').costs, [4], 'sharpness 4 diamonds');
+assert.deepEqual(upgrade('forge').costs, [2, 4, 6, 8], 'forge tiers 2 4 6 8 diamonds');
+assert.deepEqual(upgrade('prot').costs, [2, 4, 8, 16], 'protection tiers');
+assert.deepEqual(FORGE_MULTIPLIERS, [1, 1.5, 2, 2, 3], 'forge spawn multipliers');
+assert.ok(breakTime('wool', { shears: true }) < breakTime('wool', {}), 'shears cut wool fast');
+assert.ok(breakTime('endstone', { pickTier: 3 }) < breakTime('endstone', { pickTier: 0 }), 'pickaxe tiers matter');
+assert.ok(breakTime('obsidian', { pickTier: 3 }) < breakTime('obsidian', { pickTier: 1 }), 'obsidian wants diamond pickaxe');
+assert.equal(blastBreaks('wool', 3), true, 'TNT breaks wool');
+assert.equal(blastBreaks('glass', 3), false, 'blast-proof glass survives TNT');
+assert.equal(blastBreaks('obsidian', 3), false, 'obsidian survives TNT');
+assert.equal(blastBreaks('endstone', 2), false, 'fireball does not break end stone');
+assert.deepEqual(EVENT_SCHEDULE.map(e => e.id), ['diamond2', 'emerald2', 'diamond3', 'emerald3', 'beds', 'sudden', 'end'], 'Hypixel event order');
+assert.equal(nextEvent(0).id, 'diamond2');
+assert.equal(nextEvent(749).id, 'beds');
+assert.equal(nextEvent(2000), null);
+assert.equal(formatClock(65), '1:05');
+assert.ok(generatorInterval('diamond', 2) < generatorInterval('diamond', 0), 'diamond gens speed up');
+assert.ok(generatorInterval('emerald', 2) < generatorInterval('emerald', 0), 'emerald gens speed up');
+console.log('hypixel model tests passed');
