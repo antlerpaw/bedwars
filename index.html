@@ -66,11 +66,30 @@ input,select{width:100%;padding:11px;margin:5px 0;border:2px solid #333;border-r
  #msg{bottom:150px;font-size:17px}
 }
 @media(pointer:coarse) and (orientation:portrait){
- #rotateHint{display:block}
- #joy{width:112px;height:112px;bottom:96px}
- #dpad{bottom:88px}#btnPadMode{bottom:252px}
- #padBtns{bottom:88px;grid-template-columns:repeat(3,54px);grid-template-rows:repeat(3,54px)}
- #hotbar{bottom:8px}
+ /* portrait is playable: compact controller, nothing overlaps the hotbar */
+ #rotateHint{display:block;top:104px;font-size:11px;padding:4px 10px}
+ #top{font-size:11px;max-width:56vw}
+ #btnView{right:64px;top:8px;padding:7px 8px;font-size:11px}
+ #shopToggle{width:46px;height:46px;font-size:21px}
+ #shop{width:min(92vw,340px);max-height:62dvh;overflow:auto;display:grid;grid-template-columns:1fr 1fr;gap:4px}
+ #shop.hidden{display:none}
+ #shop b,#shop #res,#shop .sub{grid-column:1/-1}
+ #shop button{margin:0;padding:8px 6px;font-size:12px}
+ #joy{width:104px;height:104px;left:10px;bottom:86px}
+ #knob{width:48px;height:48px}
+ #dpad{left:10px;bottom:80px;transform:scale(.92);transform-origin:bottom left}
+ #btnPadMode{left:10px;bottom:202px;font-size:11px;padding:5px 9px}
+ #padBtns{right:8px;bottom:86px;grid-template-columns:repeat(3,52px);grid-template-rows:repeat(3,52px)}
+ #btnJump{width:60px;height:60px}
+ #hotbar{bottom:6px;gap:3px;padding:4px}
+ .slot{width:40px;height:40px;border-width:2px}.slot svg{width:24px;height:24px}
+ .slot .count{font-size:13px}.slot .key{font-size:9px}
+ #resBar{bottom:56px;font-size:11px;padding:3px 9px}
+ #msg{bottom:258px;font-size:15px}
+ #musicToggle{top:154px!important;left:8px!important;width:40px!important;height:40px!important;font-size:17px!important}
+ #oguriMascot{top:202px!important;left:6px!important;width:44px!important}
+ #oguriMascot img{width:44px!important}
+ .card{padding:14px}h1{font-size:28px}.big{padding:11px;font-size:16px}
 }
 @media(pointer:coarse) and (orientation:landscape){
  #joy{left:22px;bottom:18px}
@@ -83,6 +102,11 @@ input,select{width:100%;padding:11px;margin:5px 0;border:2px solid #333;border-r
  #shop.hidden{display:none}
  #shop b,#shop #res,#shop .sub{grid-column:1/-1}
  #shop button{margin:0;padding:8px 6px;font-size:12px}
+ #btnView{right:64px;top:8px;padding:7px 8px;font-size:11px}
+ #shopToggle{width:46px;height:46px;font-size:21px}
+ #btnPadMode{left:162px;bottom:18px}
+ #musicToggle{top:154px!important;left:8px!important;width:40px!important;height:40px!important;font-size:17px!important}
+ #oguriMascot{display:none!important} /* phone landscape: controls first, mascot stays in menu and portrait */
 }
 </style></head><body>
 <div id="hud">

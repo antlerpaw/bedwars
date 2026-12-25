@@ -75,4 +75,7 @@ assert.ok(html.includes('hand viewmodel') && html.includes('handCube') && html.i
 assert.ok(html.includes('own body hidden in first person'), 'own avatar hidden in FPP');
 assert.ok(html.includes('btnView'), 'phone eye button switches view');
 assert.ok(html.includes('music.js') && html.includes('live2d.js'), 'Audacity music and Live2D mascot wired');
+
+assert.ok(html.includes('portrait is playable'), 'portrait compact controller layout');
+assert.ok(html.includes('orientation:portrait') && html.includes('#padBtns{right:8px;bottom:86px'), 'portrait buttons clear the hotbar');
 console.log('bedwars tests passed');
