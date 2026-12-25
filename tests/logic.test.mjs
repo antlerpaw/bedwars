@@ -292,3 +292,44 @@ assert.equal(canMergeEntities(e1, { stack: makeStack('iron', 1), x: 2, y: 0.5, z
 assert.equal(inPickupBox({ x: 0.9, y: 1, z: 0 }, { x: 0, y: 1, z: 0 }), true);
 assert.equal(inPickupBox({ x: 3, y: 1, z: 0 }, { x: 0, y: 1, z: 0 }), false);
 console.log('minecraft inventory core tests passed');
+
+// PawCraft framework contract, shared with Skyblock
+import * as paw from '../pawcraft.js';
+assert.equal(paw.PAWCRAFT_VERSION, '0.1.0');
+for (const fn of ['maxStack', 'createInventory', 'addItem', 'removeItem', 'countItem',
+  'clickSlot', 'shiftClick', 'gatherStack', 'matchRecipe', 'craftFromGrid',
+  'mergeItemEntities', 'tickItemEntities', 'tryPickupItem'])
+  assert.equal(typeof paw[fn], 'function', 'PawCraft API ' + fn);
+assert.equal(paw.PICKUP_DELAY_DROP, 0.5);
+assert.equal(paw.PICKUP_DELAY_THROW, 2);
+assert.equal(paw.ITEM_DESPAWN_SECONDS, 300);
+assert.equal(paw.ITEM_MERGE_RADIUS, 0.75);
+const invCraft = paw.createInventory();
+const gridSticks = [paw.makeStack('wood', 3), null, paw.makeStack('wood', 3), null];
+const crafted = paw.craftFromGrid(gridSticks, 2, { inventory: invCraft, shift: true });
+assert.equal(crafted.times, 3, 'shift craft repeats while ingredients last');
+assert.equal(paw.countItem(invCraft, 'stick'), 12, 'shift crafted sticks land in inventory');
+assert.equal(gridSticks[0], null, 'shift craft consumed the grid');
+assert.equal(paw.craftFromGrid([null, null, null, null], 2), null, 'empty grid crafts nothing');
+const ents = [
+  { stack: paw.makeStack('iron', 10), x: 0, y: 2, z: 0, vx: 0, vy: 0, vz: 0, age: 0, pickupDelay: 0.5 },
+  { stack: paw.makeStack('iron', 5), x: 0.4, y: 2, z: 0, vx: 0, vy: 0, vz: 0, age: 0, pickupDelay: 0.5 },
+  { stack: paw.makeStack('gold', 1), x: 5, y: 2, z: 5, vx: 0, vy: 0, vz: 0, age: 299.9, pickupDelay: 0 },
+];
+let aliveEnts = paw.tickItemEntities(ents, 0.2, { groundTop: () => 0 });
+assert.equal(aliveEnts.length, 1, 'nearby iron merged, old gold despawned at 5 minutes');
+assert.equal(aliveEnts[0].stack.count, 15);
+for (let i = 0; i < 40; i++) aliveEnts = paw.tickItemEntities(aliveEnts, 0.1, { groundTop: () => 0 });
+assert.ok(Math.abs(aliveEnts[0].y - 0.25) < 0.01, 'item entity rests on the ground');
+const invPick = paw.createInventory();
+assert.equal(paw.tryPickupItem(invPick, aliveEnts[0], { x: 0, y: 1, z: 0 }), 15, 'pickup takes the stack');
+assert.equal(paw.countItem(invPick, 'iron'), 15);
+const delayed = { stack: paw.makeStack('iron', 3), x: 0, y: 0.5, z: 0, pickupDelay: 2 };
+assert.equal(paw.tryPickupItem(invPick, delayed, { x: 0, y: 1, z: 0 }), 0, 'thrown item waits out pickup delay');
+const invNearFull = paw.createInventory();
+for (let i = 0; i < 36; i++) invNearFull.slots[i] = paw.makeStack('wool', 64);
+invNearFull.slots[1] = paw.makeStack('iron', 60);
+const bigDrop = { stack: paw.makeStack('iron', 10), x: 0, y: 0.5, z: 0, pickupDelay: 0 };
+assert.equal(paw.tryPickupItem(invNearFull, bigDrop, { x: 0, y: 1, z: 0 }), 4, 'pickup only what fits');
+assert.equal(bigDrop.stack.count, 6, 'partial leftover stays in the world');
+console.log('pawcraft framework tests passed');
