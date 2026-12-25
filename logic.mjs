@@ -174,18 +174,17 @@ export function generatorInterval(kind, tier) {
 
 
 // Minecraft inventory, crafting and item entity core lives in the shared
-// PawCraft framework (vendored pawcraft.js, canonical antlerpaw/pawcraft).
+// PawCraft framework (vendored pawcraft.js, canonical antlerpaw/pawcraft,
+// byte-identical copy, check with pawcraft tools/check-vendored.mjs).
 // Re-exported here so game code and tests keep one import site.
 export {
-  PAWCRAFT_VERSION, HOTBAR_SIZE, MAIN_SIZE, INVENTORY_SIZE, ARMOR_SIZE,
-  STACK_16, STACK_1, ITEM_NAMES, BLOCK_ITEM_IDS, RESOURCE_IDS, PERMANENT_IDS,
-  maxStack, makeStack, cloneStack, sameStack, stackName, createInventory,
-  selectedStack, addItem, canAddItem, countItem, removeItem, findStack,
-  clickArraySlot, clickSlot, clickArmorSlot, clickOffhand, shiftClickSlot,
-  shiftClick, gatherToCursor, gatherStack, swapWithHotbar, dropFromSelected,
-  consumeSelected, RECIPES, matchRecipe, consumeCraftGrid, craftFromGrid,
-  TICK_SECONDS, PICKUP_DELAY_DROPPED, PICKUP_DELAY_THROWN, PICKUP_DELAY_DROP,
-  PICKUP_DELAY_THROW, ITEM_DESPAWN_SECONDS, ITEM_MERGE_RADIUS,
-  PICKUP_BOX_HORIZONTAL, PICKUP_BOX_VERTICAL, canMergeEntities, mergeEntities,
-  mergeItemEntities, inPickupBox, tickItemEntities, tryPickupItem,
+  PAWCRAFT_VERSION, HOTBAR_START, HOTBAR_SIZE, MAIN_START, MAIN_SIZE,
+  ARMOR_START, ARMOR_SIZE, OFFHAND_SLOT, SLOT_COUNT, INVENTORY_SIZE,
+  maxStack, makeStack, cloneStack, createInventory, selectSlot, cycleHotbar,
+  selectedStack, addItem, removeItem, countItem, isEmpty, dropSelected,
+  clickSlot, shiftClick, gatherStack, matchRecipe, craftFromGrid,
+  createItemEntity, mergeItemEntities, tickItemEntities, pickupItemEntities,
+  TICK_SECONDS, PICKUP_DELAY_DROP, PICKUP_DELAY_THROW, PICKUP_DELAY_DROPPED,
+  PICKUP_DELAY_THROWN, ITEM_DESPAWN_SECONDS, ITEM_MERGE_RADIUS, PICKUP_BOX,
+  canFit, canAddItem, hasItemAnywhere,
 } from './pawcraft.js';

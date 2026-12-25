@@ -42,7 +42,7 @@ assert.equal(shouldRespawn(true, 0), true, 'bed alive respawns');
 assert.equal(shouldRespawn(false, 0), false, 'bed destroyed during countdown means final kill');
 assert.equal(shouldRespawn(true, 2), false, 'timer not finished yet');
 assert.ok(html.includes('typingTarget'), 'space and WASD work in nick and room code fields');
-assert.ok(html.includes('HIT / E / left click always melee'), 'HIT with wool selected must hit, not place');
+assert.ok(html.includes('HIT / left click always melee'), 'HIT with wool selected must hit, not place');
 assert.ok(html.includes('host applies bot hits'), 'non-host bot damage goes through host, not overwritten by sync');
 assert.ok(html.includes('placeSources') && html.includes('attackSources'), 'multitouch sources do not clear each other');
 assert.ok(html.includes('camera lives after pinch'), 'camera rearms on remaining finger after pinch');
@@ -140,7 +140,7 @@ assert.ok(html.includes('data-buy') || html.includes('dataset.buy'), 'shop slots
 assert.ok(html.includes('dataset.upgrade'), 'upgrade slots keep data-upgrade');
 assert.ok(html.includes('SHOP_CATS') && html.includes("'Blocks','Melee','Armor','Tools','Utility','Potions'"), 'Hypixel category row');
 assert.ok(html.includes('showTip') && html.includes('ITEM_DESC'), 'tooltip lore on hover, focus and tap');
-assert.ok(html.includes('shopInv') && html.includes('Inventory'), 'bottom inventory row mirrors hotbar');
+assert.ok(html.includes('shopInv') && html.includes('actual hotbar slots 0-8'), 'shop bottom shows actual hotbar slots');
 assert.ok(html.includes('shopClose') && html.includes("e.key==='Escape'"), 'close button and Esc close the shop');
 assert.ok(!html.includes('#fffdf5f2'), 'no rounded pastel shop panel');
 assert.ok(html.includes('makeBase') && html.includes('ITEM SHOP') && html.includes('TEAM UPGRADES'), 'shopkeeper NPCs with labels');
@@ -150,186 +150,189 @@ assert.ok(html.includes('npcPrompt') && html.includes('shopkeeper proximity prom
 assert.ok(html.includes('bed exposed at the front'), 'bed at the front like Hypixel');
 console.log('minecraft UI and base tests passed');
 
-// Minecraft inventory core, mechanics 1:1 from the wiki
-import { createInventory, addItem, canAddItem, countItem, removeItem, clickSlot,
-  clickArmorSlot, clickOffhand, shiftClickSlot, gatherToCursor, swapWithHotbar,
-  dropFromSelected, consumeSelected, selectedStack, maxStack, makeStack, stackName,
-  matchRecipe, consumeCraftGrid, canMergeEntities, mergeEntities, inPickupBox,
-  PICKUP_DELAY_DROPPED, PICKUP_DELAY_THROWN, ITEM_DESPAWN_SECONDS, ITEM_MERGE_RADIUS } from '../logic.mjs';
-assert.equal(maxStack('wool'), 64, 'blocks stack to 64');
-assert.equal(maxStack('iron'), 64, 'resources stack to 64');
-assert.equal(maxStack('tnt'), 64); assert.equal(maxStack('fireball'), 64); assert.equal(maxStack('heal'), 64);
-assert.equal(maxStack('pearl'), 16, 'ender pearls stack to 16 like snowballs');
-assert.equal(maxStack('sword'), 1, 'weapons do not stack');
-assert.equal(maxStack('pick'), 1); assert.equal(maxStack('axe'), 1);
-assert.equal(maxStack('shears'), 1); assert.equal(maxStack('kb'), 1);
-assert.equal(maxStack('armor'), 1); assert.equal(maxStack('speed'), 1, 'potions do not stack');
-const inv0 = createInventory();
-assert.equal(inv0.slots.length, 36, '9 hotbar plus 27 storage');
-assert.equal(inv0.armor.length, 4, '4 armor slots');
-assert.equal(inv0.offhand, null, 'offhand starts empty');
-assert.deepEqual(inv0.slots[0], { id: 'sword', count: 1, tier: 1 }, 'only a wooden sword at start');
-assert.deepEqual(inv0.armor[1], { id: 'armor', count: 1, tier: 0 }, 'leather armor worn');
-assert.equal(inv0.slots.filter(Boolean).length, 1, 'no preset wool or resources');
-assert.equal(stackName(inv0.slots[0]), 'Wooden Sword');
-assert.equal(stackName(null), 'Empty hand');
-// addItem merges existing, then empty hotbar, then main, returns leftover
-const inv1 = createInventory();
-assert.equal(addItem(inv1, makeStack('wool', 16)), 0);
-assert.equal(inv1.slots[1].count, 16, 'first pickup lands in empty hotbar slot');
-assert.equal(addItem(inv1, makeStack('wool', 60)), 0);
-assert.equal(inv1.slots[1].count, 64, 'merges into existing stack first');
-assert.equal(inv1.slots[2].count, 12, 'overflow takes next empty hotbar slot');
-assert.equal(addItem(inv1, makeStack('pearl', 20)), 0);
-assert.equal(inv1.slots[3].count, 16, 'pearl stack caps at 16');
-assert.equal(inv1.slots[4].count, 4);
-const invFull = createInventory();
-for (let i = 0; i < 36; i++) invFull.slots[i] = makeStack('wool', 64);
-assert.equal(addItem(invFull, makeStack('iron', 5)), 5, 'full inventory returns leftover');
-assert.equal(canAddItem(invFull, makeStack('iron', 1)), false);
-assert.equal(countItem(inv1, 'wool'), 76);
-assert.equal(removeItem(inv1, 'wool', 70), true);
-assert.equal(countItem(inv1, 'wool'), 6);
-assert.equal(removeItem(inv1, 'wool', 7), false, 'cannot remove more than owned');
-assert.equal(countItem(inv1, 'wool'), 6, 'failed removal takes nothing');
-// left click whole stack, merge, swap
-const inv2 = createInventory();
-inv2.slots[1] = makeStack('wool', 16); inv2.slots[2] = makeStack('iron', 5);
-clickSlot(inv2, 1, 0);
-assert.equal(inv2.cursor.count, 16); assert.equal(inv2.slots[1], null, 'left click picks whole stack');
-clickSlot(inv2, 2, 0);
-assert.equal(inv2.slots[2].id, 'wool', 'left click on different stack swaps');
-assert.equal(inv2.cursor.id, 'iron');
-clickSlot(inv2, 9, 0);
-assert.equal(inv2.slots[9].id, 'iron'); assert.equal(inv2.cursor, null, 'left click places whole stack');
-inv2.slots[10] = makeStack('wool', 60); inv2.cursor = makeStack('wool', 16);
-clickSlot(inv2, 10, 0);
-assert.equal(inv2.slots[10].count, 64, 'left click merges up to 64');
-assert.equal(inv2.cursor.count, 12, 'merge leftover stays on cursor');
-// right click split half, odd stack cursor gets larger half, place one
-const inv3 = createInventory();
-inv3.slots[1] = makeStack('wool', 15);
-clickSlot(inv3, 1, 2);
-assert.equal(inv3.cursor.count, 8, 'odd split, cursor gets larger half');
-assert.equal(inv3.slots[1].count, 7, 'slot keeps smaller half');
-clickSlot(inv3, 2, 2);
-assert.equal(inv3.slots[2].count, 1, 'right click places exactly one');
-assert.equal(inv3.cursor.count, 7);
-clickSlot(inv3, 2, 2);
-assert.equal(inv3.slots[2].count, 2, 'right click adds one to matching stack');
-// shift click hotbar to main and back, merging first
-const inv4 = createInventory();
-inv4.slots[1] = makeStack('wool', 16); inv4.slots[9] = makeStack('wool', 60);
-shiftClickSlot(inv4, 1);
-assert.equal(inv4.slots[9].count, 64, 'shift click merges into main first');
-assert.equal(inv4.slots[10].count, 12, 'shift click overflow to empty main slot');
-assert.equal(inv4.slots[1], null);
-shiftClickSlot(inv4, 10);
-assert.equal(inv4.slots[1].count, 12, 'shift click back lands in hotbar');
-// double click gather, number key swap, armor and offhand clicks
-const inv5 = createInventory();
-inv5.slots[1] = makeStack('iron', 10); inv5.slots[12] = makeStack('iron', 20);
-inv5.slots[20] = makeStack('iron', 50);
-gatherToCursor(inv5, 1);
-assert.equal(inv5.cursor.count, 64, 'double click gathers up to a full stack');
-assert.equal(countItem(inv5, 'iron'), 16, 'gather leftover stays in slots');
-swapWithHotbar(inv5, 20, 3);
-assert.equal(inv5.slots[3].count, 16, 'number key swaps hovered slot with hotbar');
-inv5.cursor = makeStack('wool', 4);
-clickOffhand(inv5, 0);
-assert.equal(inv5.offhand.count, 4, 'offhand slot holds a stack');
-clickArmorSlot(inv5, 1, 0);
-assert.equal(inv5.cursor.id, 'armor', 'armor slot click picks the armor up');
-// Q drop one, Ctrl+Q whole stack, consume selected
-const inv6 = createInventory();
-inv6.slots[1] = makeStack('wool', 16); inv6.selected = 1;
-assert.equal(dropFromSelected(inv6, false).count, 1, 'Q drops one');
-assert.equal(inv6.slots[1].count, 15);
-assert.equal(dropFromSelected(inv6, true).count, 15, 'Ctrl+Q drops whole stack');
-assert.equal(inv6.slots[1], null);
-assert.equal(dropFromSelected(inv6, false), null, 'empty hand drops nothing');
-inv6.slots[1] = makeStack('tnt', 2);
-assert.equal(consumeSelected(inv6), true);
-assert.equal(selectedStack(inv6).count, 1);
-// crafting: shaped slides and mirrors, 2x2 and 3x3
-const st = id => makeStack(id, 1);
-assert.deepEqual(matchRecipe([null, st('wood'), null, st('wood')], 2),
-  { id: 'stick', count: 4 }, 'two planks vertical make 4 sticks, slid right');
-assert.deepEqual(matchRecipe([st('wood'), st('wood'), st('wood'), st('wood')], 2),
-  { id: 'crafting_table', count: 1 }, 'four planks make a crafting table');
-assert.deepEqual(matchRecipe([st('wood'), st('wood'), st('wood'),
-  null, st('stick'), null, null, st('stick'), null], 3),
-  { id: 'pick', count: 1, tier: 1 }, '3x3 wooden pickaxe');
-assert.deepEqual(matchRecipe([st('wood'), st('wood'), null,
-  st('wood'), st('stick'), null, null, st('stick'), null], 3),
-  { id: 'axe', count: 1, tier: 1 }, 'wooden axe');
-assert.deepEqual(matchRecipe([null, st('wood'), st('wood'),
-  null, st('stick'), st('wood'), null, st('stick'), null], 3),
-  { id: 'axe', count: 1, tier: 1 }, 'shaped recipes mirror horizontally');
-assert.equal(matchRecipe([st('wood'), null, null, null], 2), null, 'one plank crafts nothing');
-assert.equal(matchRecipe([st('wood'), st('wood'), st('wood'),
-  null, st('stick'), null, null, st('stick'), null].slice(0, 4), 2), null,
-  'pickaxe does not fit the 2x2 inventory grid');
-const grid = [makeStack('wood', 3), null, makeStack('wood', 2), null];
-consumeCraftGrid(grid);
-assert.equal(grid[0].count, 2); assert.equal(grid[2].count, 1, 'crafting consumes one per slot');
-// item entities: wiki constants, merge, pickup box
-assert.equal(PICKUP_DELAY_DROPPED, 0.5, 'dropped pickup delay 10 ticks');
-assert.equal(PICKUP_DELAY_THROWN, 2, 'thrown pickup delay 40 ticks');
-assert.equal(ITEM_DESPAWN_SECONDS, 300, 'despawn after 6000 ticks, 5 minutes');
-assert.equal(ITEM_MERGE_RADIUS, 0.75);
-const e1 = { stack: makeStack('iron', 10), x: 0, y: 0.5, z: 0, age: 3, pickupDelay: 0 };
-const e2 = { stack: makeStack('iron', 5), x: 0.5, y: 0.5, z: 0, age: 1, pickupDelay: 0 };
-assert.equal(canMergeEntities(e1, e2), true, 'same stackable within 0.75 merges');
-assert.equal(mergeEntities(e1, e2), true);
-assert.equal(e1.stack.count, 15); assert.equal(e2.stack.count, 0);
-assert.equal(canMergeEntities(e1, { stack: makeStack('iron', 60), x: 0.1, y: 0.5, z: 0 }), false,
-  'no merge past a full stack');
-assert.equal(canMergeEntities(e1, { stack: makeStack('gold', 1), x: 0.1, y: 0.5, z: 0 }), false,
-  'different items never merge');
-assert.equal(canMergeEntities(e1, { stack: makeStack('iron', 1), x: 2, y: 0.5, z: 0 }), false,
-  'too far to merge');
-assert.equal(inPickupBox({ x: 0.9, y: 1, z: 0 }, { x: 0, y: 1, z: 0 }), true);
-assert.equal(inPickupBox({ x: 3, y: 1, z: 0 }, { x: 0, y: 1, z: 0 }), false);
-console.log('minecraft inventory core tests passed');
 
-// PawCraft framework contract, shared with Skyblock
+// PawCraft canonical core, vendored byte-identical from antlerpaw/pawcraft.
+// Slot layout: 0-8 hotbar, 9-35 main, 36-39 armor, 40 offhand.
 import * as paw from '../pawcraft.js';
+import { createInventory as logicCreateInventory } from '../logic.mjs';
+assert.equal(logicCreateInventory, paw.createInventory, 'logic.mjs re-exports PawCraft');
 assert.equal(paw.PAWCRAFT_VERSION, '0.1.0');
 for (const fn of ['maxStack', 'createInventory', 'addItem', 'removeItem', 'countItem',
   'clickSlot', 'shiftClick', 'gatherStack', 'matchRecipe', 'craftFromGrid',
-  'mergeItemEntities', 'tickItemEntities', 'tryPickupItem'])
+  'mergeItemEntities', 'tickItemEntities', 'pickupItemEntities', 'createItemEntity',
+  'dropSelected', 'selectedStack', 'canFit'])
   assert.equal(typeof paw[fn], 'function', 'PawCraft API ' + fn);
-assert.equal(paw.PICKUP_DELAY_DROP, 0.5);
-assert.equal(paw.PICKUP_DELAY_THROW, 2);
-assert.equal(paw.ITEM_DESPAWN_SECONDS, 300);
+assert.equal(paw.PICKUP_DELAY_DROP, 0.5, 'dropped pickup delay 10 ticks');
+assert.equal(paw.PICKUP_DELAY_THROW, 2, 'thrown pickup delay 40 ticks');
+assert.equal(paw.ITEM_DESPAWN_SECONDS, 300, 'despawn after 6000 ticks, 5 minutes');
 assert.equal(paw.ITEM_MERGE_RADIUS, 0.75);
-const invCraft = paw.createInventory();
-const gridSticks = [paw.makeStack('wood', 3), null, paw.makeStack('wood', 3), null];
-const crafted = paw.craftFromGrid(gridSticks, 2, { inventory: invCraft, shift: true });
-assert.equal(crafted.times, 3, 'shift craft repeats while ingredients last');
-assert.equal(paw.countItem(invCraft, 'stick'), 12, 'shift crafted sticks land in inventory');
-assert.equal(gridSticks[0], null, 'shift craft consumed the grid');
-assert.equal(paw.craftFromGrid([null, null, null, null], 2), null, 'empty grid crafts nothing');
-const ents = [
-  { stack: paw.makeStack('iron', 10), x: 0, y: 2, z: 0, vx: 0, vy: 0, vz: 0, age: 0, pickupDelay: 0.5 },
-  { stack: paw.makeStack('iron', 5), x: 0.4, y: 2, z: 0, vx: 0, vy: 0, vz: 0, age: 0, pickupDelay: 0.5 },
-  { stack: paw.makeStack('gold', 1), x: 5, y: 2, z: 5, vx: 0, vy: 0, vz: 0, age: 299.9, pickupDelay: 0 },
+assert.deepEqual([paw.ARMOR_START, paw.OFFHAND_SLOT, paw.SLOT_COUNT], [36, 40, 41]);
+// Bedwars item defs, same shape the game passes to the core
+const DEFS = {};
+for (const id of ['wool','clay','glass','endstone','wood','obsidian','tnt','heal',
+  'fireball','iron','gold','diamond','emerald','stick','crafting_table'])
+  DEFS[id] = { id, maxStack: 64 };
+for (const id of ['sword','pick','axe','shears','kb','armor','speed','jump','invis'])
+  DEFS[id] = { id, maxStack: 1 };
+DEFS.pearl = { id: 'pearl', maxStack: 16 };
+assert.equal(paw.maxStack('wool', DEFS), 64, 'blocks stack to 64');
+assert.equal(paw.maxStack('pearl', DEFS), 16, 'ender pearls stack to 16');
+assert.equal(paw.maxStack('sword', DEFS), 1, 'weapons do not stack');
+assert.equal(paw.maxStack('speed', DEFS), 1, 'potions do not stack');
+assert.equal(paw.maxStack('pick', DEFS), 1);
+const inv0 = paw.createInventory();
+assert.equal(inv0.slots.length, 41, '9 hotbar, 27 main, 4 armor, offhand');
+assert.ok(inv0.slots.every(s => !s), 'canonical inventory starts empty, game adds gear');
+// addItem merges existing, then empty hotbar, then main, returns leftover
+const inv1 = paw.createInventory();
+assert.equal(paw.addItem(inv1, 'wool', 16, { defs: DEFS }), 0);
+assert.equal(inv1.slots[0].count, 16, 'first pickup lands in empty hotbar slot');
+assert.equal(paw.addItem(inv1, 'wool', 60, { defs: DEFS }), 0);
+assert.equal(inv1.slots[0].count, 64, 'merges into existing stack first');
+assert.equal(inv1.slots[1].count, 12, 'overflow takes next empty hotbar slot');
+assert.equal(paw.addItem(inv1, 'pearl', 20, { defs: DEFS }), 0);
+assert.equal(inv1.slots[2].count, 16, 'pearl stack caps at 16');
+assert.equal(inv1.slots[3].count, 4);
+const invFull = paw.createInventory();
+for (let i = 0; i < 36; i++) invFull.slots[i] = paw.makeStack('wool', 64);
+assert.equal(paw.addItem(invFull, 'iron', 5, { defs: DEFS }), 5, 'full inventory returns leftover');
+assert.equal(paw.canFit(invFull, 'iron', 1, DEFS), false);
+assert.equal(paw.countItem(inv1, 'wool'), 76);
+assert.equal(paw.removeItem(inv1, 'wool', 70), 70, 'removeItem returns removed count');
+assert.equal(paw.countItem(inv1, 'wool'), 6);
+// clickSlot returns the cursor: left whole, merge, swap
+const inv2 = paw.createInventory();
+inv2.slots[1] = paw.makeStack('wool', 16); inv2.slots[2] = paw.makeStack('iron', 5);
+let cursor = paw.clickSlot(inv2, 1, 0, null, DEFS);
+assert.equal(cursor.count, 16); assert.equal(inv2.slots[1], null, 'left click picks whole stack');
+cursor = paw.clickSlot(inv2, 2, 0, cursor, DEFS);
+assert.equal(inv2.slots[2].id, 'wool', 'left click on different stack swaps');
+assert.equal(cursor.id, 'iron');
+cursor = paw.clickSlot(inv2, 9, 0, cursor, DEFS);
+assert.equal(inv2.slots[9].id, 'iron'); assert.equal(cursor, null, 'left click places whole stack');
+inv2.slots[10] = paw.makeStack('wool', 60);
+cursor = paw.clickSlot(inv2, 10, 0, paw.makeStack('wool', 16), DEFS);
+assert.equal(inv2.slots[10].count, 64, 'left click merges up to 64');
+assert.equal(cursor.count, 12, 'merge leftover stays on cursor');
+// right click split half, odd stack cursor gets larger half, place one
+const inv3 = paw.createInventory();
+inv3.slots[1] = paw.makeStack('wool', 15);
+cursor = paw.clickSlot(inv3, 1, 2, null, DEFS);
+assert.equal(cursor.count, 8, 'odd split, cursor gets larger half');
+assert.equal(inv3.slots[1].count, 7, 'slot keeps smaller half');
+cursor = paw.clickSlot(inv3, 2, 2, cursor, DEFS);
+assert.equal(inv3.slots[2].count, 1, 'right click places exactly one');
+assert.equal(cursor.count, 7);
+cursor = paw.clickSlot(inv3, 2, 2, cursor, DEFS);
+assert.equal(inv3.slots[2].count, 2, 'right click adds one to matching stack');
+// armor and offhand are plain slots 36-39 and 40
+cursor = paw.clickSlot(inv3, 37, 0, paw.makeStack('armor', 1, 0), DEFS);
+assert.equal(inv3.slots[37].id, 'armor', 'chestplate slot 37');
+cursor = paw.clickSlot(inv3, 40, 0, paw.makeStack('wool', 4), DEFS);
+assert.equal(inv3.slots[40].count, 4, 'offhand slot 40');
+// shift click hotbar to main and back, merging first
+const inv4 = paw.createInventory();
+inv4.slots[1] = paw.makeStack('wool', 16); inv4.slots[9] = paw.makeStack('wool', 60);
+paw.shiftClick(inv4, 1, DEFS);
+assert.equal(inv4.slots[9].count, 64, 'shift click merges into main first');
+assert.equal(inv4.slots[10].count, 12, 'shift click overflow to empty main slot');
+assert.equal(inv4.slots[1], null);
+paw.shiftClick(inv4, 10, DEFS);
+assert.equal(inv4.slots[0].count, 12, 'shift click back lands in first empty hotbar slot');
+// double click gather, Q drop one and whole stack
+const inv5 = paw.createInventory();
+inv5.slots[1] = paw.makeStack('iron', 10); inv5.slots[12] = paw.makeStack('iron', 20);
+inv5.slots[20] = paw.makeStack('iron', 50);
+cursor = paw.gatherStack(inv5, 1, null, DEFS);
+assert.equal(cursor.count, 64, 'double click gathers up to a full stack');
+assert.equal(paw.countItem(inv5, 'iron'), 16, 'gather leftover stays in slots');
+const inv6 = paw.createInventory();
+inv6.slots[1] = paw.makeStack('wool', 16); inv6.selected = 1;
+assert.equal(paw.dropSelected(inv6, false).count, 1, 'Q drops one');
+assert.equal(inv6.slots[1].count, 15);
+assert.equal(paw.dropSelected(inv6, true).count, 15, 'Ctrl+Q drops whole stack');
+assert.equal(inv6.slots[1], null);
+assert.equal(paw.dropSelected(inv6, false), null, 'empty hand drops nothing');
+// crafting: shaped slides and mirrors, 2x2 and 3x3, game recipes
+const RECIPES = [
+  { output: { id: 'stick', count: 4 }, shape: [['wood'], ['wood']] },
+  { output: { id: 'crafting_table', count: 1 }, shape: [['wood','wood'],['wood','wood']] },
+  { output: { id: 'pick', count: 1, tier: 1 },
+    shape: [['wood','wood','wood'],[null,'stick',null],[null,'stick',null]] },
+  { output: { id: 'axe', count: 1, tier: 1 },
+    shape: [['wood','wood'],['wood','stick'],[null,'stick']] },
 ];
-let aliveEnts = paw.tickItemEntities(ents, 0.2, { groundTop: () => 0 });
-assert.equal(aliveEnts.length, 1, 'nearby iron merged, old gold despawned at 5 minutes');
-assert.equal(aliveEnts[0].stack.count, 15);
-for (let i = 0; i < 40; i++) aliveEnts = paw.tickItemEntities(aliveEnts, 0.1, { groundTop: () => 0 });
-assert.ok(Math.abs(aliveEnts[0].y - 0.25) < 0.01, 'item entity rests on the ground');
+const st = id => paw.makeStack(id, 1);
+assert.equal(paw.matchRecipe([null, st('wood'), null, st('wood')], 2, RECIPES).output.id,
+  'stick', 'two planks vertical make sticks, slid right');
+const gridSticks = [paw.makeStack('wood', 3), null, paw.makeStack('wood', 3), null];
+assert.deepEqual(paw.craftFromGrid(gridSticks, 2, RECIPES), { id: 'stick', count: 4 });
+assert.equal(gridSticks[0].count, 2, 'crafting consumes one per occupied slot');
+assert.equal(paw.matchRecipe([st('wood'),st('wood'),st('wood'),st('wood')], 2, RECIPES).output.id,
+  'crafting_table', 'four planks make a crafting table');
+assert.equal(paw.matchRecipe([st('wood'),st('wood'),st('wood'),
+  null,st('stick'),null,null,st('stick'),null], 3, RECIPES).output.id, 'pick', '3x3 wooden pickaxe');
+assert.equal(paw.matchRecipe([null,st('wood'),st('wood'),
+  null,st('stick'),st('wood'),null,st('stick'),null], 3, RECIPES).output.id, 'axe',
+  'shaped recipes mirror horizontally');
+assert.equal(paw.matchRecipe([st('wood'),null,null,null], 2, RECIPES), null, 'one plank crafts nothing');
+assert.equal(paw.craftFromGrid([null,null,null,null], 2, RECIPES), null, 'empty grid crafts nothing');
+// item entities: create, tick with ground and merge, pickup partial
+const ents = [
+  paw.createItemEntity('iron', 10, { x: 0, y: 2, z: 0 }),
+  paw.createItemEntity('iron', 5, { x: 0.4, y: 2, z: 0 }),
+  paw.createItemEntity('gold', 1, { x: 5, y: 2, z: 5 }, { age: 299.9 }),
+];
+assert.equal(ents[0].pickupDelay, 0.5, 'dropped delay');
+assert.equal(paw.createItemEntity('iron', 1, {x:0,y:0,z:0}, { thrown: true }).pickupDelay, 2,
+  'thrown delay');
+paw.tickItemEntities(ents, 0.2, { groundY: () => 0.25, merge: true, defs: DEFS });
+assert.equal(ents.length, 1, 'nearby iron merged, old gold despawned at 5 minutes');
+assert.equal(ents[0].count, 15);
+for (let i = 0; i < 40; i++)
+  paw.tickItemEntities(ents, 0.1, { groundY: () => 0.25, merge: true, defs: DEFS });
+assert.ok(Math.abs(ents[0].pos.y - 0.25) < 0.01, 'item entity rests on the ground');
 const invPick = paw.createInventory();
-assert.equal(paw.tryPickupItem(invPick, aliveEnts[0], { x: 0, y: 1, z: 0 }), 15, 'pickup takes the stack');
+assert.equal(paw.pickupItemEntities(ents, { x: 0, y: 1, z: 0 }, invPick, { defs: DEFS }), 15,
+  'pickup takes the stack');
 assert.equal(paw.countItem(invPick, 'iron'), 15);
-const delayed = { stack: paw.makeStack('iron', 3), x: 0, y: 0.5, z: 0, pickupDelay: 2 };
-assert.equal(paw.tryPickupItem(invPick, delayed, { x: 0, y: 1, z: 0 }), 0, 'thrown item waits out pickup delay');
+const delayed = [paw.createItemEntity('iron', 3, { x: 0, y: 0.5, z: 0 }, { thrown: true })];
+assert.equal(paw.pickupItemEntities(delayed, { x: 0, y: 1, z: 0 }, invPick, { defs: DEFS }), 0,
+  'thrown item waits out pickup delay');
 const invNearFull = paw.createInventory();
 for (let i = 0; i < 36; i++) invNearFull.slots[i] = paw.makeStack('wool', 64);
 invNearFull.slots[1] = paw.makeStack('iron', 60);
-const bigDrop = { stack: paw.makeStack('iron', 10), x: 0, y: 0.5, z: 0, pickupDelay: 0 };
-assert.equal(paw.tryPickupItem(invNearFull, bigDrop, { x: 0, y: 1, z: 0 }), 4, 'pickup only what fits');
-assert.equal(bigDrop.stack.count, 6, 'partial leftover stays in the world');
-console.log('pawcraft framework tests passed');
+const bigDrop = [paw.createItemEntity('iron', 10, { x: 0, y: 0.5, z: 0 }, { pickupDelay: 0 })];
+assert.equal(paw.pickupItemEntities(bigDrop, { x: 0, y: 1, z: 0 }, invNearFull, { defs: DEFS }), 4,
+  'pickup only what fits');
+assert.equal(bigDrop[0].count, 6, 'partial leftover stays in the world');
+console.log('pawcraft canonical core tests passed');
+
+// Minecraft mechanics wiring in the page, no preset equipment
+assert.ok(!html.includes('const SLOTS='), 'preset hotbar slots are gone');
+assert.ok(!html.includes('wool:16'), 'no preset starting wool');
+assert.ok(!html.includes('cycleSelected'), 'Q no longer cycles preset types');
+assert.ok(html.includes('createInventory()'), 'real PawCraft inventory state');
+assert.ok(html.includes('ARMOR_START+1'), 'leather armor in chestplate slot 37');
+assert.ok(html.includes("toggleInventory(2)"), 'E opens the inventory');
+assert.ok(html.includes('dropSelected(e.ctrlKey)'), 'Q drops one, Ctrl+Q the stack');
+assert.ok(html.includes('spawnItemEntity'), 'generators and drops spawn item entities');
+assert.ok(html.includes('updateItemEntities(dt)'), 'item entities tick every frame');
+assert.ok(html.includes('pickupItemEntities(itemEntities,me.pos,inventory'), 'pickup into real slots');
+assert.ok(html.includes('removeItem(inventory,res,cost)===cost'), 'shop consumes resource stacks');
+assert.ok(html.includes('Inventory full'), 'full inventory blocks buying without charging');
+assert.ok(html.includes('invPanel') && html.includes('invArmor') && html.includes('invOffhand'),
+  'inventory screen has armor and offhand');
+assert.ok(html.includes('invMain') && html.includes('invCraft') && html.includes('invOutput'),
+  'inventory screen has storage and crafting');
+assert.ok(html.includes('heldCursor=clickSlot(inventory,invIdx,button,heldCursor,ITEM_DEFS)'),
+  'canonical clickSlot returns the cursor');
+assert.ok(html.includes('cursorStack'), 'held stack follows the mouse');
+assert.ok(html.includes('long press is right click'), 'touch long press is right click');
+assert.ok(html.includes('nearCraftingTable'), 'placed crafting table opens 3x3');
+assert.ok(html.includes('consumeSelected()'), 'placing and using consume the selected stack');
+assert.ok(html.includes('Broken blocks drop as item entities'), 'broken blocks drop items');
+assert.ok(html.includes('permanent Hypixel gear, it cannot be dropped'), 'permanent gear cannot be dropped');
+assert.ok(html.includes('slots:inventory.slots.map'), 'debug state exposes real slots');
+assert.ok(html.includes('landscape only') && html.includes('portraitBlock'), 'portrait block stays');
+console.log('minecraft mechanics wiring tests passed');

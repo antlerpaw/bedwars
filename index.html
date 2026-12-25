@@ -71,6 +71,41 @@ canvas{display:block}
  text-shadow:2px 2px 0 #222}
 .resChip svg{width:22px;height:22px}
 .shopHint{font-size:11px;margin-top:7px;color:#555}
+#invToggle{width:52px;height:52px;font-size:24px;margin-right:6px}
+#invBackdrop{position:fixed;inset:0;background:#0009;z-index:8;display:none;pointer-events:auto}
+#invBackdrop.open{display:block}
+#invPanel{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:9;
+ background:#c6c6c6;border:4px solid;border-color:#ffffff #555555 #555555 #ffffff;border-radius:0;
+ box-shadow:inset 2px 2px 0 #ffffff88,inset -2px -2px 0 #55555588,0 10px 40px #000a;
+ padding:10px 12px;width:min(560px,98vw);max-height:98dvh;overflow:hidden;text-align:left;
+ font-family:ui-monospace,'Courier New',monospace;color:#3f3f3f;pointer-events:auto}
+#invPanel.hidden{display:none}
+.invTop{display:flex;gap:18px;justify-content:space-between;align-items:flex-start}
+.invGrid{display:grid;gap:3px}
+#invArmor{grid-template-columns:repeat(4,48px)}
+#invOffhand{grid-template-columns:48px}
+#invCraft{grid-template-columns:repeat(2,48px)}
+#invCraft.size3{grid-template-columns:repeat(3,48px)}
+#invMain,#invHotbarRow{grid-template-columns:repeat(9,48px);justify-content:center}
+.invCraftWrap{display:flex;align-items:center;gap:8px}
+.invArrow{font-size:26px;font-weight:900}
+.invSlot{position:relative;width:48px;height:48px;padding:3px;background:#8b8b8b;border:3px solid;
+ border-color:#373737 #ffffff #ffffff #373737;border-radius:0;cursor:pointer;touch-action:manipulation;
+ font-family:ui-monospace,'Courier New',monospace;color:#fff}
+.invSlot:hover{outline:3px solid #ffffff;outline-offset:-3px;background:#a5a5a5;z-index:2}
+.invSlot.sel{outline:3px solid #ffffff;outline-offset:-3px;background:#b5b5b5}
+.invSlot svg{width:32px;height:32px;display:block;margin:1px auto;pointer-events:none}
+.invSlot .count{position:absolute;right:3px;bottom:1px;font-size:14px;font-weight:900;color:#fff;
+ text-shadow:2px 2px 0 #222;pointer-events:none}
+.invSlot .ph{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+ font-size:17px;font-weight:900;color:#6e6e6e;pointer-events:none}
+.invLabel2{font-size:13px;font-weight:900;margin:7px 2px 4px}
+#cursorStack{position:fixed;z-index:30;width:44px;height:44px;pointer-events:none;display:none;
+ transform:translate(-50%,-50%)}
+#cursorStack svg{width:38px;height:38px;display:block}
+#cursorStack .count{position:absolute;right:0;bottom:0;font-size:15px;font-weight:900;color:#fff;
+ text-shadow:2px 2px 0 #222;font-family:ui-monospace,'Courier New',monospace}
+.invHint{font-size:11px;margin-top:7px;color:#555}
 #npcPrompt{position:absolute;left:50%;bottom:118px;transform:translateX(-50%);display:none;
  background:#000c;color:#fff;border:3px solid #fff;border-radius:0;padding:6px 14px;
  font-family:ui-monospace,'Courier New',monospace;font-size:15px;font-weight:900;white-space:nowrap;
@@ -168,6 +203,16 @@ input,select{width:100%;padding:11px;margin:5px 0;border:2px solid #333;border-r
  .invLabel{margin:5px 2px 3px;font-size:12px}
  #res{margin-top:5px}.resChip{font-size:12px;padding:1px 6px 1px 2px}.resChip svg{width:18px;height:18px}
  .shopHint{display:none}
+ #invPanel{padding:6px 8px;width:min(520px,98vw)}
+ #invArmor{grid-template-columns:repeat(4,38px)}
+ #invOffhand{grid-template-columns:38px}
+ #invCraft{grid-template-columns:repeat(2,38px)}
+ #invCraft.size3{grid-template-columns:repeat(3,38px)}
+ #invMain,#invHotbarRow{grid-template-columns:repeat(9,38px)}
+ .invSlot{width:38px;height:38px;padding:2px}
+ .invSlot svg{width:26px;height:26px}
+ .invLabel2{margin:4px 2px 2px;font-size:12px}
+ .invHint{display:none}
  #npcPrompt{bottom:96px;font-size:13px}
 }
 </style></head><body>
@@ -177,7 +222,7 @@ input,select{width:100%;padding:11px;margin:5px 0;border:2px solid #333;border-r
 <div id="cross">+</div>
 <button id="btnView" title="Camera view (F5)">👁 FPP</button>
 <div id="shopBackdrop"></div>
-<div id="shopWrap"><button id="shopToggle" class="mcBtn" title="Shop (Tab items, U upgrades)">🛒</button>
+<div id="shopWrap"><button id="invToggle" class="mcBtn" title="Inventory (E)">🎒</button><button id="shopToggle" class="mcBtn" title="Shop (Tab items, U upgrades)">🛒</button>
 <div id="shop" class="hidden" role="dialog" aria-label="Shop">
 <div class="mcTitle"><span id="shopTitle">Item Shop</span><button id="shopClose" class="mcBtn" aria-label="Close shop">✕</button></div>
 <div id="shopTabs">
@@ -192,8 +237,22 @@ input,select{width:100%;padding:11px;margin:5px 0;border:2px solid #333;border-r
 <div id="res"></div>
 <div class="shopHint">Click a slot to buy. Tab = Item Shop, U = Team Upgrades, Esc = close. Iron and gold at your forge, diamonds on the side islands, emeralds in the middle.</div>
 </div></div>
+<div id="invBackdrop"></div>
+<div id="invPanel" class="hidden" role="dialog" aria-label="Inventory">
+<div class="mcTitle"><span id="invTitle">Inventory</span><span><button id="invRightMode" class="mcBtn" title="Right click mode for touch">RMB off</button> <button id="invClose" class="mcBtn" aria-label="Close inventory">✕</button></span></div>
+<div class="invTop">
+<div><div class="invLabel2">Armor</div><div id="invArmor" class="invGrid"></div>
+<div class="invLabel2">Offhand</div><div id="invOffhand" class="invGrid"></div></div>
+<div><div class="invLabel2" id="craftLabel">Crafting 2x2</div>
+<div class="invCraftWrap"><div id="invCraft" class="invGrid"></div><span class="invArrow">→</span><div id="invOutput" class="invGrid"></div></div></div>
+</div>
+<div class="invLabel2">Inventory</div><div id="invMain" class="invGrid"></div>
+<div id="invHotbarRow" class="invGrid" style="margin-top:7px"></div>
+<div class="invHint">Left click whole stack, right click split half or place one, shift click move hotbar and storage, double click gather, number key swaps hovered slot, Q drops hovered item, click outside drops held stack, E or Esc closes. Touch: tap is left click, long press is right click, RMB toggle makes taps right clicks.</div>
+</div>
+<div id="cursorStack"></div>
 <div id="npcPrompt"></div>
-<div id="lockHint">🖱 Click to capture mouse<br><small>WASD move · mouse look · left hit · right block · Space jump · Ctrl sprint · Shift sneak · Tab item shop · U upgrades · Q cycle · F5 view · Esc release</small></div>
+<div id="lockHint">🖱 Click to capture mouse<br><small>WASD move · mouse look · left hit · right block · Space jump · Ctrl sprint · Shift sneak · E inventory · Tab item shop · U upgrades · Q drop · Ctrl+Q drop stack · F5 view · Esc release</small></div>
 <div id="msg"></div>
 <div id="resBar"></div>
 <div id="hotbar"></div>
@@ -203,7 +262,7 @@ input,select{width:100%;padding:11px;margin:5px 0;border:2px solid #333;border-r
 <div id="dpad"><button id="dpadUp">▲</button><button id="dpadLeft">◀</button><button id="dpadRight">▶</button><button id="dpadDown">▼</button></div>
 <div id="padBtns">
 <button id="btnShop">🛒<small>SHOP</small></button>
-<button id="btnBlock">🧱<small>BLOCK</small></button>
+<button id="btnBlock">✋<small>USE</small></button>
 <button id="btnSprint">⚡<small>RUN</small></button>
 <button id="btnAtk">⚔<small>HIT</small></button>
 <button id="btnSneak">⬇<small>SNEAK</small></button>
@@ -225,13 +284,17 @@ input,select{width:100%;padding:11px;margin:5px 0;border:2px solid #333;border-r
 <input id="code" maxlength="6" placeholder="ROOM CODE" style="text-transform:uppercase">
 <button class="big pink" id="join">Join room code</button>
 <button class="big alt" id="solo">Solo vs bots</button>
-<div class="sub">Desktop Minecraft controls: first person camera with hand and hotbar, click captures the mouse (pointer lock), WASD move, mouse look, left click hit, right click place block, Space jump, Ctrl sprint, Shift sneak, 1 to 9 and wheel hotbar, Tab item shop, U team upgrades, Q cycles block and potion type, F5 switches first and third person, Esc releases cursor.<br>
-Phone Bedrock controls: first person, eye button switches view, left joystick or D-pad, drag right side for camera, tap right side to hit, hold right side to place blocks, jump, sneak with edge guard, sprint, tap hotbar slots for sword, blocks, tools, TNT, apple, fireball, pearl and potion, tap the selected block or potion slot again to cycle type. Landscape only on phone, portrait shows a rotate screen and cannot play. Multiplayer needs no server and no account, bots fill empty slots.</div>
+<div class="sub">Desktop Minecraft controls: first person camera with hand and hotbar, click captures the mouse (pointer lock), WASD move, mouse look, left click hit, right click or F use or place the selected item, Space jump, Ctrl sprint, Shift sneak, 1 to 9 and wheel hotbar, E inventory and 2x2 crafting, Tab item shop, U team upgrades, Q drops one selected item, Ctrl+Q drops the whole stack, F5 switches first and third person, Esc releases cursor.<br>
+Phone Bedrock controls: first person, eye button switches view, left joystick or D-pad, drag right side for camera, tap right side to hit, hold right side to place blocks, jump, sneak with edge guard, sprint, tap hotbar slots to select the actual item in that slot, backpack button opens the real inventory with armor, offhand, 27 storage slots, hotbar and 2x2 crafting, tap is left click and long press is right click. Landscape only on phone, portrait shows a rotate screen and cannot play. Multiplayer needs no server and no account, bots fill empty slots.</div>
 </div></div>
 <script type="module">
 import * as THREE from './vendor/three.module.js';
 import { MODES, modeById } from './modes.js';
-import { roomCode, matchGroup, assignSlots, COLORS, QUALITY_LEVELS, initialQuality, nextQuality, attackDamage, shouldRespawn, isTerrainCell, resolvePlacementTarget, scaffoldTarget, portraitBlocked, RESPAWN_SECONDS, SWORD_TIERS, ARMOR_TIERS, BLOCK_TYPES, breakTime, blastBreaks, ITEM_SHOP, SWORD_PRICES, ARMOR_PRICES, TOOL_PRICES, TEAM_UPGRADES, FORGE_NAMES, FORGE_MULTIPLIERS, EVENT_SCHEDULE, nextEvent, formatClock, generatorInterval } from './logic.mjs';
+import { roomCode, matchGroup, assignSlots, COLORS, QUALITY_LEVELS, initialQuality, nextQuality, attackDamage, shouldRespawn, isTerrainCell, resolvePlacementTarget, scaffoldTarget, portraitBlocked, RESPAWN_SECONDS, SWORD_TIERS, ARMOR_TIERS, BLOCK_TYPES, breakTime, blastBreaks, ITEM_SHOP, SWORD_PRICES, ARMOR_PRICES, TOOL_PRICES, TEAM_UPGRADES, FORGE_NAMES, FORGE_MULTIPLIERS, EVENT_SCHEDULE, nextEvent, formatClock, generatorInterval, createInventory, addItem, canFit, countItem, removeItem,
+  clickSlot, shiftClick, gatherStack, dropSelected as pawDropSelected,
+  selectedStack, makeStack, matchRecipe, craftFromGrid, createItemEntity,
+  tickItemEntities, pickupItemEntities, ARMOR_START, OFFHAND_SLOT,
+  PICKUP_DELAY_DROP, PICKUP_DELAY_THROW } from './logic.mjs';
 const $=id=>document.getElementById(id);
 const msg=t=>{ $('msg').textContent=t; };
 const sel=$('mode'); MODES.forEach(m=>{const o=document.createElement('option');o.value=m.id;o.textContent=m.name;sel.append(o)});
@@ -252,10 +315,71 @@ let net=null, isHost=false, started=false;
 let keys={}, yaw=0, pitch=.12, camDist=8, viewMode=0, hand=null, handCube=null, handSword=null, handSwing=0, handKey='';
 // viewMode 0 FPP, 1 TPP back, 2 TPP front (F5)
 let joyVec={x:0,y:0}, sprintTouch=false, sneakTouch=false, dpadMode=false;
-let iron=0,gold=0,diamond=0,emerald=0, sword=1, armor=0, genT=0;
-// Hypixel start, web pace: wooden sword, leather armor, 16 wool for the first rush.
-const inv={wool:16,clay:0,glass:0,endstone:0,wood:0,obsidian:0,tnt:0,heal:0,fireball:0,pearl:0,speed:0,jump:0,invis:0};
-let blockType='wool', potionType='speed', shears=false, pickTier=0, axeTier=0, kbStick=false, kbActive=false;
+let genT=0;
+// Real Minecraft inventory, no preset slots: wooden sword in hotbar slot 1,
+// leather armor worn, every other slot empty. Resources, blocks and
+// consumables are actual stacks in slots, generators drop item entities.
+// PawCraft canonical layout: slots 0-8 hotbar, 9-35 main, 36-39 armor,
+// 40 offhand. The cursor stack is held by the game, clickSlot returns it.
+let inventory=createInventory();
+inventory.slots[0]=makeStack('sword',1,1);
+inventory.slots[ARMOR_START+1]=makeStack('armor',1,0); // leather chestplate
+let heldCursor=null;
+let itemEntities=[], invOpen=false, craftSize=2, craftGrid=Array(9).fill(null);
+let hoverSlot=null, rightClickMode=false, lastSlotClick={key:'',t:0};
+// Bedwars item definitions for the PawCraft core: stack limits the core
+// cannot guess from the id (pick, kb, armor and potions do not stack,
+// ender pearls stack to 16, everything else to 64).
+const ITEM_DEFS={};
+for(const id of ['wool','clay','glass','endstone','wood','obsidian','tnt','heal',
+  'fireball','iron','gold','diamond','emerald','stick','crafting_table'])
+  ITEM_DEFS[id]={id,maxStack:64};
+for(const id of ['sword','pick','axe','shears','kb','armor','speed','jump','invis'])
+  ITEM_DEFS[id]={id,maxStack:1};
+ITEM_DEFS.pearl={id:'pearl',maxStack:16};
+const ITEM_NAMES={wool:'Wool',clay:'Hardened Clay',glass:'Blast-Proof Glass',
+  endstone:'End Stone',wood:'Oak Wood Planks',obsidian:'Obsidian',sword:'Sword',
+  kb:'Knockback Stick',armor:'Armor',shears:'Shears',pick:'Pickaxe',axe:'Axe',
+  heal:'Golden Apple',fireball:'Fireball',tnt:'TNT',pearl:'Ender Pearl',
+  speed:'Speed II Potion',jump:'Jump V Potion',invis:'Invisibility Potion',
+  iron:'Iron Ingot',gold:'Gold Ingot',diamond:'Diamond',emerald:'Emerald',
+  stick:'Stick',crafting_table:'Crafting Table'};
+function stackName(st){
+  if(!st) return 'Empty hand';
+  if(st.id==='sword') return SWORD_TIERS[(st.tier??1)-1]||'Sword';
+  if(st.id==='armor') return ARMOR_TIERS[st.tier??0]||'Armor';
+  if(st.id==='pick') return ['Wooden Pickaxe','Stone Pickaxe','Iron Pickaxe','Diamond Pickaxe'][(st.tier??1)-1]||'Pickaxe';
+  if(st.id==='axe') return ['Wooden Axe','Stone Axe','Iron Axe','Diamond Axe'][(st.tier??1)-1]||'Axe';
+  return ITEM_NAMES[st.id]||st.id;
+}
+const PERMANENT_IDS=new Set(['sword','pick','axe','shears','armor']);
+const BLOCK_ITEM_IDS=['wool','clay','glass','endstone','wood','obsidian','crafting_table'];
+const RECIPES=[
+  {output:{id:'stick',count:4},shape:[['wood'],['wood']]},
+  {output:{id:'crafting_table',count:1},shape:[['wood','wood'],['wood','wood']]},
+  {output:{id:'pick',count:1,tier:1},shape:[['wood','wood','wood'],[null,'stick',null],[null,'stick',null]]},
+  {output:{id:'sword',count:1,tier:1},shape:[['wood'],['wood'],['stick']]},
+  {output:{id:'axe',count:1,tier:1},shape:[['wood','wood'],['wood','stick'],[null,'stick']]},
+];
+const addStack=(st)=>addItem(inventory,st.id,st.count,{defs:ITEM_DEFS,tier:st.tier});
+function consumeSelected(){
+  const st=selectedStack(inventory);
+  if(!st) return false;
+  st.count-=1;
+  if(st.count<=0) inventory.slots[inventory.selected]=null;
+  return true;
+}
+function swapWithHotbar(idx,hotbarIdx){
+  const t=inventory.slots[idx];
+  inventory.slots[idx]=inventory.slots[hotbarIdx];
+  inventory.slots[hotbarIdx]=t;
+}
+const gearStack=id=>{ let best=null;
+  inventory.slots.forEach((st,i)=>{ if(st&&st.id===id&&(!best||(st.tier??0)>(best.stack.tier??0))) best={index:i,stack:st}; });
+  return best; };
+const gearTier=id=>gearStack(id)?.stack.tier??0;
+const armorTier=()=>inventory.slots[ARMOR_START+1]?.tier??0;
+const resAmount=res=>countItem(inventory,res);
 const upgrades={sharp:0,prot:0,haste:0,forge:0,healpool:0,trap:0};
 const effects={speedUntil:0,jumpUntil:0,invisUntil:0};
 let matchT=0, eventIdx=0, diaTier=0, emTier=0, diaGenT=0, emGenT=0, forgeEmeraldT=0, healPoolT=0;
@@ -321,35 +445,263 @@ const ICONS={
  diamond:'<svg viewBox="0 0 32 32"><path d="M16 3 L26 12 L16 29 L6 12 Z" fill="#5ff2e0" stroke="#222" stroke-width="2"/><path d="M6 12 H26 M16 3 L12 12 L16 29 L20 12" fill="none" stroke="#1d9e8f" stroke-width="2"/></svg>',
  emerald:'<svg viewBox="0 0 32 32"><path d="M16 3 L26 12 L16 29 L6 12 Z" fill="#2ee66b" stroke="#222" stroke-width="2"/><path d="M6 12 H26 M16 3 L12 12 L16 29 L20 12" fill="none" stroke="#159947" stroke-width="2"/></svg>',
  all:'<svg viewBox="0 0 32 32"><rect x="4" y="4" width="11" height="11" fill="#ff8fab" stroke="#222" stroke-width="2"/><rect x="17" y="4" width="11" height="11" fill="#5ff2e0" stroke="#222" stroke-width="2"/><rect x="4" y="17" width="11" height="11" fill="#ffd83d" stroke="#222" stroke-width="2"/><rect x="17" y="17" width="11" height="11" fill="#2ee66b" stroke="#222" stroke-width="2"/></svg>',
+ stick:'<svg viewBox="0 0 32 32"><path d="M8 26 L24 7" stroke="#8a5a2b" stroke-width="5"/><path d="M8 26 L24 7" stroke="#b0814a" stroke-width="2"/><path d="M13 20 l3-1 M18 14 l3-1" stroke="#6e4520" stroke-width="2"/></svg>',
+ crafting_table:'<svg viewBox="0 0 32 32"><path d="M16 3 L28 9 L16 15 L4 9 Z" fill="#c4965e" stroke="#222" stroke-width="2"/><path d="M4 9 L16 15 L16 29 L4 23 Z" fill="#a5763f" stroke="#222" stroke-width="2"/><path d="M28 9 L16 15 L16 29 L28 23 Z" fill="#8a6234" stroke="#222" stroke-width="2"/><path d="M10 6 L22 12 M22 6 L10 12" stroke="#5d3f24" stroke-width="2"/><rect x="7" y="17" width="6" height="6" fill="#5d3f24"/><rect x="19" y="17" width="6" height="6" fill="#5d3f24"/></svg>',
+ empty:'',
  armor:'<svg viewBox="0 0 32 32"><path d="M10 4 L4 8 L7 14 L9 12 L9 27 L23 27 L23 12 L25 14 L28 8 L22 4 Q16 9 10 4Z" fill="#b8c7dd" stroke="#222" stroke-width="2"/><path d="M9 18 L23 18 M16 10 L16 27" stroke="#5b6b82" stroke-width="2"/></svg>'};
-const SLOTS=[
- {id:'sword',name:()=>kbActive?'Knockback Stick':SWORD_TIERS[sword-1],count:()=>kbActive?'KB':sword},
- {id:'wool',name:()=>BLOCK_TYPES[blockType].name,count:()=>inv[blockType]},
- {id:'pick',name:()=>'Pickaxe '+(pickTier||'none'),count:()=>pickTier||''},
- {id:'axe',name:()=>'Axe '+(axeTier||'none')+(shears?' + Shears':''),count:()=>axeTier||(shears?'✂':'')},
- {id:'tnt',name:()=>'TNT',count:()=>inv.tnt},
- {id:'heal',name:()=>'Golden Apple',count:()=>inv.heal},
- {id:'fireball',name:()=>'Fireball',count:()=>inv.fireball},
- {id:'pearl',name:()=>'Ender Pearl',count:()=>inv.pearl},
- {id:'potion',name:()=>potionType+' potion',count:()=>inv[potionType]}];
-let selected=1; // wool first, bridging is the game
-const slotEls=SLOTS.map((s,i)=>{
-  const b=document.createElement('button'); b.className='slot'; b.title=s.name;
-  b.innerHTML='<span class="key">'+(i+1)+'</span>'+ICONS[s.id]+'<span class="count"></span><span class="name"></span>';
-  b.addEventListener('pointerdown',e=>{e.preventDefault(); if(i===selected) cycleSelected(); else selectSlot(i);});
+// Hotbar renders the actual inventory slots 0-8. Empty slots stay empty,
+// count shows only above 1, exactly like Minecraft.
+const slotEls=Array.from({length:9},(_,i)=>{
+  const b=document.createElement('button'); b.className='slot';
+  b.innerHTML='<span class="key">'+(i+1)+'</span><span class="icon"></span><span class="count"></span><span class="name"></span>';
+  b.addEventListener('pointerdown',e=>{e.preventDefault(); selectSlot(i);});
   $('hotbar').append(b); return b;
 });
-function selectSlot(i){ selected=(i+SLOTS.length)%SLOTS.length; updateHud(); }
-function cycleSelected(){ const id=selectedId();
-  if(id==='sword'&&kbStick){ kbActive=!kbActive; msg(kbActive?'Knockback Stick':'Sword'); }
-  if(id==='wool'){ const owned=Object.keys(BLOCK_TYPES).filter(t=>inv[t]>0);
-    if(owned.length) blockType=owned[(owned.indexOf(blockType)+1)%owned.length];
-    msg('Block: '+BLOCK_TYPES[blockType].name+' x'+inv[blockType]); }
-  if(id==='potion'){ const owned=['speed','jump','invis'].filter(t=>inv[t]>0);
-    if(owned.length) potionType=owned[(owned.indexOf(potionType)+1)%owned.length];
-    msg('Potion: '+potionType+' x'+inv[potionType]); }
-  updateHud(); }
-function selectedId(){ return SLOTS[selected].id; }
+function selectSlot(i){ inventory.selected=((i%9)+9)%9; updateHud(); }
+function selectedId(){ return selectedStack(inventory)?.id||null; }
+function selectedName(){ return stackName(selectedStack(inventory)); }
+function iconFor(stack){ return stack?(ICONS[stack.id]||ICONS.wool):''; }
+
+// ---------- item entities in the world ----------
+// Generators, broken blocks, death and Q drops all spawn real item
+// entities: they fall, bob, spin, merge within 0.75 block, wait out the
+// Minecraft pickup delay (0.5s dropped, 2s thrown), despawn after
+// 5 minutes and only the part that fits enters the inventory.
+const ITEM_COLORS={iron:0xe8e8e8,gold:0xffd83d,diamond:0x5ff2e0,emerald:0x2ee66b,
+  tnt:0xe63946,heal:0xe63946,fireball:0xfb8500,pearl:0x1d7a6f,stick:0x8a5a2b,
+  sword:0xdfe9f5,pick:0xb8c7dd,axe:0xb8c7dd,shears:0xdfe9f5,kb:0xb0814a,armor:0xb8c7dd,
+  speed:0x7be0d3,jump:0xa7e05a,invis:0xcfd8e3};
+function spawnItemEntity(stack,x,y,z,{delay=PICKUP_DELAY_DROP,vx=0,vy=2.2,vz=0}={}){
+  if(!scene||!stack||stack.count<=0) return null;
+  if(itemEntities.length>400) return null;
+  const matKey=BLOCK_TYPES[stack.id]?blockMaterial(stack.id,me?me.color:'red'):
+    stack.id==='crafting_table'?'planks':(ITEM_COLORS[stack.id]??0xffffff);
+  const mesh=box(scene,x,y,z,.34,.34,.34,matKey,{cast:true});
+  const e=createItemEntity(stack.id,stack.count,{x,y,z},
+    {vel:{x:vx,y:vy,z:vz},pickupDelay:delay,tier:stack.tier});
+  e.mesh=mesh; e.bobSeed=Math.random()*6.28;
+  itemEntities.push(e);
+  return e;
+}
+function dropStackInWorld(stack,delay=PICKUP_DELAY_THROW){
+  if(!me||!stack) return null;
+  const fx=Math.sin(yaw),fz=Math.cos(yaw);
+  return spawnItemEntity(stack,me.pos.x+fx*.7,me.pos.y+.4,me.pos.z+fz*.7,
+    {delay,vx:fx*4.2,vy:3.2,vz:fz*4.2});
+}
+function updateItemEntities(dt){
+  if(!scene) return;
+  const before=new Set(itemEntities);
+  tickItemEntities(itemEntities,dt,{gravity:18,merge:true,defs:ITEM_DEFS,
+    groundY:pos=>groundTop(pos.x,pos.z)+0.25});
+  const alive=new Set(itemEntities);
+  for(const e of before) if(!alive.has(e)) scene.remove(e.mesh);
+  for(const e of itemEntities){
+    e.mesh.position.set(e.pos.x,e.pos.y+Math.sin(frameNo*.09+e.bobSeed)*.07,e.pos.z);
+    e.mesh.rotation.y+=dt*2.2;
+  }
+  if(me&&me.alive&&started){
+    const beforePickup=new Set(itemEntities);
+    const picked=pickupItemEntities(itemEntities,me.pos,inventory,{defs:ITEM_DEFS});
+    if(picked>0){
+      const left=new Set(itemEntities);
+      for(const e of beforePickup) if(!left.has(e)) scene.remove(e.mesh);
+      blip(1150,.06,'sine',.035);
+      if(msgCd<=0){ msg('+'+picked+' item'+(picked>1?'s':'')); msgCd=1.2; }
+      updateHud();
+    }
+  }
+}
+function dropSelected(wholeStack=false){
+  if(!me||!me.alive) return false;
+  const st=selectedStack(inventory);
+  if(!st){ msg('Empty hand, nothing to drop.'); return false; }
+  if(PERMANENT_IDS.has(st.id)){
+    msg(stackName(st)+' is permanent Hypixel gear, it cannot be dropped.');
+    blip(160,.1); return false;
+  }
+  const dropped=pawDropSelected(inventory,wholeStack);
+  if(dropped){ dropStackInWorld(dropped,PICKUP_DELAY_THROW); handSwing=1; updateHud(); }
+  return !!dropped;
+}
+// ---------- inventory screen: armor, offhand, crafting, storage, hotbar ----------
+function renderCursor(){
+  const c=$('cursorStack'), cur=heldCursor;
+  if(!cur||!invOpen){ c.style.display='none'; return; }
+  c.style.display='block';
+  c.innerHTML=iconFor(cur)+(cur.count>1?'<span class="count">'+cur.count+'</span>':'');
+}
+addEventListener('pointermove',e=>{
+  const c=$('cursorStack');
+  c.style.left=e.clientX+'px'; c.style.top=e.clientY+'px';
+});
+function invSlotEl(stack,{key,placeholder='',sel=false,onClick}){
+  const b=document.createElement('button');
+  b.className='invSlot'+(sel?' sel':'');
+  b.dataset.slotKey=key;
+  b.title=stack?stackName(stack)+(stack.count>1?' x'+stack.count:''):(placeholder||'Empty slot');
+  b.setAttribute('aria-label',b.title);
+  b.innerHTML=(stack?iconFor(stack):(placeholder?'<span class="ph">'+placeholder+'</span>':''))+
+    (stack&&stack.count>1?'<span class="count">'+stack.count+'</span>':'');
+  b.addEventListener('mouseenter',()=>{ hoverSlot=key; });
+  let longTimer=0,longFired=false;
+  b.addEventListener('pointerdown',e=>{
+    e.preventDefault(); e.stopPropagation(); hoverSlot=key; longFired=false;
+    if(e.pointerType==='touch'&&!rightClickMode){
+      longTimer=setTimeout(()=>{ longFired=true; onClick(2,e); },450);
+    }else{
+      onClick(e.button===2||rightClickMode?2:0,e);
+    }
+  });
+  b.addEventListener('pointerup',e=>{
+    if(e.pointerType==='touch'&&!rightClickMode){
+      clearTimeout(longTimer);
+      if(!longFired) onClick(0,e);
+    }
+  });
+  b.addEventListener('pointercancel',()=>clearTimeout(longTimer));
+  b.addEventListener('contextmenu',e=>e.preventDefault());
+  return b;
+}
+function slotClickHandler(kind,idx){
+  return (button,e)=>{
+    const key=kind+':'+idx, now=performance.now();
+    const isDouble=button===0&&lastSlotClick.key===key&&now-lastSlotClick.t<380;
+    lastSlotClick={key,t:now};
+    const invIdx=kind==='armor'?ARMOR_START+idx:kind==='offhand'?OFFHAND_SLOT:idx;
+    if(e&&e.shiftKey){
+      if(kind==='craft'){
+        const st=craftGrid[idx];
+        if(st){ const left=addStack(st);
+          if(left<=0) craftGrid[idx]=null; else st.count=left; }
+      }else shiftClick(inventory,invIdx,ITEM_DEFS);
+    }else if(isDouble&&kind==='slot'){
+      heldCursor=gatherStack(inventory,idx,heldCursor,ITEM_DEFS);
+    }else if(kind==='craft'){
+      heldCursor=clickSlot({slots:craftGrid},idx,button,heldCursor,ITEM_DEFS);
+    }else{
+      heldCursor=clickSlot(inventory,invIdx,button,heldCursor,ITEM_DEFS);
+    }
+    blip(700,.04,'square',.02);
+    renderInventory(); updateHud();
+  };
+}
+function takeCraftOutput(e){
+  const shift=e&&e.shiftKey;
+  if(shift){
+    let times=0,last=null;
+    for(;;){
+      const recipe=matchRecipe(craftGrid,craftSize,RECIPES);
+      if(!recipe) break;
+      if(!canFit(inventory,recipe.output.id,recipe.output.count,ITEM_DEFS)) break;
+      last=craftFromGrid(craftGrid,craftSize,RECIPES);
+      if(!last) break;
+      addItem(inventory,last.id,last.count,{defs:ITEM_DEFS,tier:last.tier});
+      times++;
+    }
+    if(!times) msg('Nothing to craft, or inventory full.');
+    else { blip(990,.09,'sine',.045); msg('Crafted '+stackName(last)+' x'+(last.count*times)); }
+  }else{
+    const recipe=matchRecipe(craftGrid,craftSize,RECIPES);
+    if(!recipe) return;
+    const out=recipe.output;
+    if(heldCursor&&!(heldCursor.id===out.id&&(heldCursor.tier??null)===(out.tier??null))){
+      msg('Hand is full, place the held stack first.'); return;
+    }
+    if(heldCursor&&heldCursor.count+out.count>(ITEM_DEFS[out.id]?.maxStack??64)){
+      msg('Held stack is full.'); return;
+    }
+    const done=craftFromGrid(craftGrid,craftSize,RECIPES);
+    if(done){
+      if(heldCursor) heldCursor.count+=done.count;
+      else heldCursor=done;
+      blip(990,.09,'sine',.045);
+    }
+  }
+  renderInventory(); updateHud();
+}
+function renderInventory(){
+  if(!invOpen) return;
+  $('invTitle').textContent=craftSize===3?'Crafting Table':'Inventory';
+  $('craftLabel').textContent='Crafting '+craftSize+'x'+craftSize;
+  const armorEl=$('invArmor'); armorEl.innerHTML='';
+  const armorPh=['H','C','L','B'];
+  for(let i=0;i<4;i++)
+    armorEl.append(invSlotEl(inventory.slots[ARMOR_START+i],{key:'armor:'+i,placeholder:armorPh[i],
+      onClick:slotClickHandler('armor',i)}));
+  const offEl=$('invOffhand'); offEl.innerHTML='';
+  offEl.append(invSlotEl(inventory.slots[OFFHAND_SLOT],{key:'offhand:0',placeholder:'✋',
+    onClick:slotClickHandler('offhand',0)}));
+  const craftEl=$('invCraft'); craftEl.innerHTML='';
+  craftEl.className='invGrid'+(craftSize===3?' size3':'');
+  for(let i=0;i<craftSize*craftSize;i++)
+    craftEl.append(invSlotEl(craftGrid[i],{key:'craft:'+i,
+      onClick:slotClickHandler('craft',i)}));
+  const outEl=$('invOutput'); outEl.innerHTML='';
+  const recipe=matchRecipe(craftGrid,craftSize,RECIPES);
+  outEl.append(invSlotEl(recipe?recipe.output:null,{key:'output:0',placeholder:'?',
+    onClick:(button,e)=>takeCraftOutput(e)}));
+  const mainEl=$('invMain'); mainEl.innerHTML='';
+  for(let i=9;i<36;i++)
+    mainEl.append(invSlotEl(inventory.slots[i],{key:'slot:'+i,
+      onClick:slotClickHandler('slot',i)}));
+  const hotEl=$('invHotbarRow'); hotEl.innerHTML='';
+  for(let i=0;i<9;i++)
+    hotEl.append(invSlotEl(inventory.slots[i],{key:'slot:'+i,
+      sel:i===inventory.selected,onClick:slotClickHandler('slot',i)}));
+  renderCursor();
+}
+function returnCraftGridAndCursor(){
+  for(let i=0;i<craftGrid.length;i++){
+    if(!craftGrid[i]) continue;
+    const left=addStack(craftGrid[i]);
+    if(left>0) dropStackInWorld({...craftGrid[i],count:left},PICKUP_DELAY_DROP);
+    craftGrid[i]=null;
+  }
+  if(heldCursor){
+    const left=addStack(heldCursor);
+    if(left>0) dropStackInWorld({...heldCursor,count:left},PICKUP_DELAY_DROP);
+    heldCursor=null;
+  }
+}
+function openInventory(size=2){
+  if(!started) return;
+  closeShop();
+  craftSize=size; invOpen=true; hoverSlot=null;
+  $('invPanel').classList.remove('hidden');
+  $('invBackdrop').classList.add('open');
+  if(pointerLocked()) document.exitPointerLock();
+  keys={}; placeSources.clear(); attackSources.clear();
+  renderInventory(); updateLockHint();
+}
+function closeInventory(){
+  if(!invOpen) return;
+  returnCraftGridAndCursor();
+  invOpen=false;
+  $('invPanel').classList.add('hidden');
+  $('invBackdrop').classList.remove('open');
+  renderCursor(); updateHud(); updateLockHint();
+}
+function toggleInventory(size=2){
+  if(invOpen&&craftSize===size) closeInventory();
+  else openInventory(size);
+}
+$('invToggle').addEventListener('click',e=>{ e.stopPropagation(); toggleInventory(2); });
+$('invClose').addEventListener('click',closeInventory);
+$('invRightMode').addEventListener('click',()=>{
+  rightClickMode=!rightClickMode;
+  $('invRightMode').textContent=rightClickMode?'RMB on':'RMB off';
+  $('invRightMode').classList.toggle('on',rightClickMode);
+});
+$('invBackdrop').addEventListener('pointerdown',e=>{
+  if(heldCursor){
+    // Minecraft: clicking outside the inventory drops the held stack.
+    dropStackInWorld(heldCursor,PICKUP_DELAY_THROW);
+    heldCursor=null;
+    renderInventory(); updateHud();
+  }else closeInventory();
+});
+
 // ---------- matchmaking ----------
 let lobby=null, lobbyTimer=0;
 $('quick').onclick=async()=>{
@@ -849,9 +1201,14 @@ function setupMatch(humanIds,selfId){
   const shot=qp.get('shot'); // screenshot hooks, solo only, harmless in normal play
   if(shot&&!net){
     $('lockHint').style.display='none';
-    iron=24; gold=9; diamond=6; emerald=3;
+    addItem(inventory,'iron',24,{defs:ITEM_DEFS}); addItem(inventory,'gold',9,{defs:ITEM_DEFS});
+    addItem(inventory,'diamond',6,{defs:ITEM_DEFS}); addItem(inventory,'emerald',3,{defs:ITEM_DEFS});
     if(shot==='shop') toggleShop('items');
     if(shot==='upgrades') toggleShop('upgrades');
+    if(shot==='inventory'){ addItem(inventory,'wool',16,{defs:ITEM_DEFS});
+      addItem(inventory,'wood',8,{defs:ITEM_DEFS}); openInventory(2); }
+    if(shot==='crafting'){ addItem(inventory,'wood',8,{defs:ITEM_DEFS});
+      addItem(inventory,'stick',4,{defs:ITEM_DEFS}); openInventory(3); }
     if(shot==='base'){ const b=beds[me.team];
       me.pos.set(b.islandX,1,b.islandZ-5.15); yaw=0; pitch=.16; viewMode=1; camDist=10; updateViewBtn(); }
     updateHud();
@@ -870,7 +1227,7 @@ function groundTop(x,z){
 }
 const blockKey=(x,y,z)=>x+','+y+','+z;
 function blockMaterial(type,color){
-  return type==='wool'?'wool:'+color:(type==='wood'?'planks':type);
+  return type==='wool'?'wool:'+color:((type==='wood'||type==='crafting_table')?'planks':type);
 }
 function placeBlock(x,y,z,color,broadcast=true,type='wool'){
   if(isTerrainCell(x,y,z,islands)) return false; // never replace island grass
@@ -963,27 +1320,58 @@ function computeGhost(){
   const insideMe=Math.abs(t.x-me.pos.x)<.8&&Math.abs(t.z-me.pos.z)<.8&&
     t.y+.5>me.pos.y-1&&t.y-.5<me.pos.y+1.6;
   ghostOccupied=occupied;
-  ghostValid=!occupied&&!insideMe&&inv[blockType]>0;
-  ghost.visible=true;
+  const selStack=selectedStack(inventory);
+  ghostValid=!occupied&&!insideMe&&!!selStack&&BLOCK_ITEM_IDS.includes(selStack.id);
+  ghost.visible=!!selStack&&BLOCK_ITEM_IDS.includes(selStack.id);
   ghost.position.set(t.x,t.y,t.z);
   ghost.material.color.set(ghostValid?0x7be0a3:0xff5555);
   ghostEdge.material.color.set(ghostValid?0xffffff:0xff8888);
 }
+// Right click / F / USE button uses the actual selected slot, like
+// Minecraft: blocks place, consumables are used, a crafting table
+// nearby opens the 3x3 grid, empty hand does nothing.
+function nearCraftingTable(){
+  if(!me) return null;
+  for(const b of blocks.values())
+    if(b.type==='crafting_table'&&Math.hypot(b.x-me.pos.x,b.z-me.pos.z)<3.4&&
+       Math.abs(b.y-me.pos.y)<2.6) return b;
+  return null;
+}
 function placeInFront(){
-  if(!me||!me.alive||placeCd>0) return;
-  if(inv[blockType]<=0){ if(msgCd<=0){msg('No '+BLOCK_TYPES[blockType].name+' left. Buy blocks in the shop, Q cycles type.'); msgCd=2;} blip(160,.1); return; }
+  if(!me||!me.alive||placeCd>0||invOpen) return;
+  const st=selectedStack(inventory);
+  if((!st||!BLOCK_ITEM_IDS.includes(st.id))&&nearCraftingTable()){
+    placeSources.clear(); openInventory(3); return;
+  }
+  if(!st){ if(msgCd<=0){msg('Empty hand. Buy blocks in the shop or pick items up.'); msgCd=2;} return; }
+  if(st.id==='tnt'){ if(attackCd<=0){ attackCd=.5; useTnt(); } return; }
+  if(st.id==='heal'){ if(attackCd<=0) eatApple(); return; }
+  if(st.id==='fireball'||st.id==='pearl'){ if(attackCd<=0) throwProjectile(st.id); return; }
+  if(['speed','jump','invis'].includes(st.id)){ if(attackCd<=0) drinkPotion(st.id); return; }
+  if(!BLOCK_ITEM_IDS.includes(st.id)){
+    if(msgCd<=0){msg(stackName(st)+' cannot be placed. Select a block to build.'); msgCd=2;}
+    return;
+  }
   computeGhost();
   if(!ghostValid||!ghostTarget){
     if(msgCd<=0&&!ghostOccupied){ msg('Cannot place there, aim at a block side or bridge ahead.'); msgCd=2; }
     blip(160,.08); return;
   }
   const t=ghostTarget;
-  if(placeBlock(t.x,t.y,t.z,me.color,true,blockType)){
-    inv[blockType]--; placeCd=.11; handSwing=Math.max(handSwing,.7); selectSlot(1);
+  if(placeBlock(t.x,t.y,t.z,me.color,true,st.id)){
+    consumeSelected(); placeCd=.11; handSwing=Math.max(handSwing,.7);
     burst(t.x,t.y+.5,t.z,COLORHEX[me.color],5,1.6);
     blip(620,.06,'square',.035);
+    if(st.id==='crafting_table') msg('Crafting Table placed. Right click near it for 3x3 crafting.');
     updateHud();
   }
+}
+function eatApple(){
+  if(selectedId()!=='heal') return;
+  if(me.hp>=20){ msg('Full HP already.'); return; }
+  consumeSelected(); me.hp=Math.min(20,me.hp+10); attackCd=.4; handSwing=1;
+  burst(me.pos.x,me.pos.y+1,me.pos.z,0x7be0a3,12,2);
+  blip(880,.12,'sine',.05); msg('🍎 +10 HP'); updateHud();
 }
 function breakBed(team,broadcast=true,by=null){
   const bed=beds[team]; if(!bed||!bed.alive||bed.hitCd>0) return false;
@@ -1002,7 +1390,7 @@ function breakBed(team,broadcast=true,by=null){
 }
 function damage(p,dmg,from){
   if(!p.alive||p.invuln>0) return;
-  const real=Math.max(1,dmg-(p===me?armor+upgrades.prot:(p.armorTier||0)));
+  const real=Math.max(1,dmg-(p===me?armorTier()+upgrades.prot:(p.armorTier||0)));
   p.hp-=real; p.invuln=.3;
   if(from){ p.lastHitBy=from; p.lastHitAt=performance.now(); }
   burst(p.pos.x,p.pos.y+.6,p.pos.z,0xff5555,8,2.6);
@@ -1022,12 +1410,28 @@ function kill(p,from){
   p.alive=false; p.mesh.visible=false; p.vel.set(0,0,0);
   const voidKill=!killer&&p.pos.y<-10;
   if(p===me){
-    // Hypixel death: resources and consumables drop, sword and tools
-    // downgrade one tier, armor and shears are permanent.
-    iron=gold=diamond=emerald=0;
-    for(const k of Object.keys(inv)) inv[k]=0;
-    sword=Math.max(1,sword-1); pickTier=Math.max(0,pickTier-1); axeTier=Math.max(0,axeTier-1);
-    kbActive=false;
+    // Hypixel death with real items: resources, blocks and consumables
+    // drop as item entities where you died (the void keeps them), sword
+    // and tools downgrade one tier in their slots, armor and shears are
+    // permanent. Respawn keeps whatever inventory remains.
+    closeShop(); if(invOpen) closeInventory();
+    const dropAt=(st)=>{
+      if(voidKill||!st) return;
+      spawnItemEntity(st,p.pos.x,p.pos.y+.3,p.pos.z,{delay:PICKUP_DELAY_DROP,
+        vx:(Math.random()-.5)*3,vy:3,vz:(Math.random()-.5)*3});
+    };
+    for(let i=0;i<inventory.slots.length;i++){
+      const st=inventory.slots[i];
+      if(!st) continue;
+      if(st.id==='sword'){ st.tier=Math.max(1,(st.tier??1)-1); }
+      else if(st.id==='pick'||st.id==='axe'){
+        st.tier=(st.tier??1)-1;
+        if(st.tier<1) inventory.slots[i]=null;
+      }
+      else if(st.id==='shears'||st.id==='armor'){ /* permanent, kept */ }
+      else { dropAt(st); inventory.slots[i]=null; }
+    }
+    // offhand is slot 40, already covered by the slots loop above
   }
   if(bed&&bed.alive){
     p.deadT=RESPAWN_SECONDS;
@@ -1075,8 +1479,8 @@ function explodeAt(x,y,z,broadcast=true,power=3){
   if(broadcast&&net) net.sendBoom({x,y,z,power});
 }
 function useTnt(){
-  if(inv.tnt<=0){ msg('No TNT. Buy it in the shop for 4 gold.'); return; }
-  inv.tnt--;
+  if(selectedId()!=='tnt'){ msg('Select TNT in your hotbar first.'); return; }
+  consumeSelected();
   const fx=Math.sin(yaw),fz=Math.cos(yaw);
   const x=Math.round(me.pos.x+fx*1.6),z=Math.round(me.pos.z+fz*1.6);
   const y=Math.round(me.pos.y-1)+.5; // on top of grass or bridge, never inside it
@@ -1088,8 +1492,8 @@ function useTnt(){
   updateHud();
 }
 function throwProjectile(kind){
-  if(inv[kind]<=0){ msg('No '+kind+' left. Buy it in the shop.'); return; }
-  inv[kind]--; attackCd=.5; handSwing=1;
+  if(selectedId()!==kind){ msg('Select the '+kind+' in your hotbar first.'); return; }
+  consumeSelected(); attackCd=.5; handSwing=1;
   const dir=new THREE.Vector3(Math.sin(yaw)*Math.cos(pitch),-Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch));
   const mesh=new THREE.Mesh(new THREE.SphereGeometry(kind==='pearl'?.22:.34,10,8),
     new THREE.MeshBasicMaterial({color:kind==='pearl'?0x1d7a6f:0xfb8500}));
@@ -1100,15 +1504,15 @@ function throwProjectile(kind){
   msg(kind==='pearl'?'Ender pearl thrown!':'Fireball!');
   updateHud();
 }
-function drinkPotion(){
-  if(inv[potionType]<=0){ msg('No '+potionType+' potion. Buy potions for emeralds, Q cycles type.'); return; }
-  inv[potionType]--; attackCd=.6; handSwing=1;
-  if(potionType==='speed') effects.speedUntil=matchT+45;
-  if(potionType==='jump') effects.jumpUntil=matchT+45;
-  if(potionType==='invis') effects.invisUntil=matchT+30;
+function drinkPotion(kind){
+  if(selectedId()!==kind) return;
+  consumeSelected(); attackCd=.6; handSwing=1;
+  if(kind==='speed') effects.speedUntil=matchT+45;
+  if(kind==='jump') effects.jumpUntil=matchT+45;
+  if(kind==='invis') effects.invisUntil=matchT+30;
   burst(me.pos.x,me.pos.y+1,me.pos.z,0xc77dff,16,2.4);
   blip(920,.16,'sine',.05);
-  msg('🧪 '+potionType+' potion active'+(potionType==='invis'?' 30s, bots lose you':' 45s'));
+  msg('🧪 '+kind+' potion active'+(kind==='invis'?' 30s, bots lose you':' 45s'));
   updateHud();
 }
 let breakState={key:null,progress:0};
@@ -1120,36 +1524,36 @@ function breakBlockInFront(fx,fz){
   }
   if(!best){ breakState={key:null,progress:0}; return false; }
   if(breakState.key!==bk) breakState={key:bk,progress:0};
-  const need=breakTime(best.type||'wool',{shears,pickTier,axeTier,haste:upgrades.haste});
+  const selTool=selectedStack(inventory);
+  const selPick=selTool&&selTool.id==='pick'?(selTool.tier??1):0;
+  const selAxe=selTool&&selTool.id==='axe'?(selTool.tier??1):0;
+  const selShears=!!selTool&&selTool.id==='shears';
+  const need=breakTime(best.type==='crafting_table'?'wood':(best.type||'wool'),
+    {shears:selShears,pickTier:selPick,axeTier:selAxe,haste:upgrades.haste});
   breakState.progress+=attackCd>0?.38:.38;
   burst(best.x,best.y+.5,best.z,0xffffff,3,1.2);
   if(breakState.progress>=need){
     removeBlock(bk,true);
+    // Broken blocks drop as item entities, like Minecraft.
+    spawnItemEntity(makeStack(best.type||'wool',1),best.x,best.y+.3,best.z,
+      {delay:PICKUP_DELAY_DROP,vx:(Math.random()-.5)*1.6,vy:2.6,vz:(Math.random()-.5)*1.6});
     burst(best.x,best.y+.5,best.z,COLORHEX[best.color]||0xffffff,12,2.6);
     blip(500,.08,'square',.05);
     breakState={key:null,progress:0};
   }else if(msgCd<=0){
-    msg('Breaking '+BLOCK_TYPES[best.type||'wool'].name+' '+Math.min(99,Math.floor(breakState.progress/need*100))+'%'+
-      ((best.type==='wool'&&!shears)?', shears are faster':(best.type==='obsidian'&&pickTier<3)?', diamond pickaxe wanted':''));
+    msg('Breaking '+(BLOCK_TYPES[best.type]?.name||'Crafting Table')+' '+Math.min(99,Math.floor(breakState.progress/need*100))+'%'+
+      ((best.type==='wool'&&!selShears)?', select shears to cut faster':(best.type==='obsidian'&&selPick<3)?', select a diamond pickaxe':''));
     msgCd=.5;
   }
   return true;
 }
 function attack(){
-  if(!me||!me.alive||attackCd>0) return;
-  const item=selectedId();
-  if(item==='heal'){
-    if(inv.heal<=0){ msg('No apples. Buy a heal apple in the shop.'); return; }
-    if(me.hp>=20){ msg('Full HP already.'); return; }
-    inv.heal--; me.hp=Math.min(20,me.hp+10); attackCd=.4;
-    burst(me.pos.x,me.pos.y+1,me.pos.z,0x7be0a3,12,2);
-    blip(880,.12,'sine',.05); msg('🍎 +10 HP'); updateHud(); return;
-  }
-  if(item==='tnt'){ attackCd=.5; useTnt(); return; }
-  if(item==='fireball'||item==='pearl'){ throwProjectile(item); return; }
-  if(item==='potion'){ drinkPotion(); return; }
-  // HIT / E / left click always melee, even with wool selected.
-  // Placing is F / right click / BLOCK button, like Minecraft left vs right click.
+  if(!me||!me.alive||attackCd>0||invOpen) return;
+  // HIT / left click always melee, even with wool selected. Using items
+  // is right click / F / USE, like Minecraft left vs right click.
+  // Damage comes from the actual selected slot: sword tier, knockback
+  // stick, or 1 for a fist and everything else.
+  const st=selectedStack(inventory);
   attackCd=.38;
   me.mesh.userData.swing=1; handSwing=1;
   blip(340,.05,'triangle',.03);
@@ -1163,12 +1567,13 @@ function attack(){
     if(d<bd&&Math.abs(p.pos.y-me.pos.y)<2.4&&facing(p.pos.x,p.pos.z)){ bd=d; best=p; }
   }
   if(best){
-    const dmg=kbActive?2:attackDamage(sword)+upgrades.sharp;
+    const kbActive=!!st&&st.id==='kb';
+    const dmg=kbActive?2:(st&&st.id==='sword'?attackDamage(st.tier??1)+upgrades.sharp:1);
     best.kbBoost=kbActive;
     if(!net||isHost||(!best.bot&&best===me)) damage(best,dmg,me.id);
     else net.sendHit({target:best.id,dmg,from:me.id}); // host applies bot hits, victim applies own
     blip(220,.08,'square',.05);
-    msg('Hit '+best.nick+' for '+dmg);
+    msg('Hit '+best.nick+' for '+dmg+(st?' with '+stackName(st):' with fist'));
     return;
   }
   if(breakBlockInFront(fx,fz)) return;
@@ -1184,28 +1589,25 @@ function attack(){
 // Hypixel has two NPCs: Item Shop (iron, gold, emeralds) and Team
 // Upgrades (diamonds). Tab opens items, U opens upgrades.
 const RES_ICON={iron:'⛏',gold:'🪙',emerald:'💎',diamond:'🔷'};
-const resAmount=res=>({iron,gold,emerald,diamond}[res]);
-function pay(cost,res){
-  if(res==='iron') iron-=cost; else if(res==='gold') gold-=cost;
-  else if(res==='emerald') emerald-=cost; else diamond-=cost;
-}
+// The shop checks and consumes resource stacks from the real inventory.
+function pay(cost,res){ return removeItem(inventory,res,cost)===cost; }
 function itemPrice(item){
-  if(item.id==='sword') return SWORD_PRICES[sword]||null;
-  if(item.id==='armor') return ARMOR_PRICES[armor]||null;
-  if(item.id==='pick') return TOOL_PRICES[pickTier]||null;
-  if(item.id==='axe') return TOOL_PRICES[axeTier]||null;
+  if(item.id==='sword') return SWORD_PRICES[Math.max(1,gearTier('sword'))]||null;
+  if(item.id==='armor') return ARMOR_PRICES[armorTier()]||null;
+  if(item.id==='pick') return TOOL_PRICES[gearTier('pick')]||null;
+  if(item.id==='axe') return TOOL_PRICES[gearTier('axe')]||null;
   return {cost:item.cost,res:item.res};
 }
 function itemMaxed(item){
-  return (item.id==='sword'&&sword>=4)||(item.id==='armor'&&armor>=3)||
-    (item.id==='shears'&&shears)||(item.id==='pick'&&pickTier>=4)||
-    (item.id==='axe'&&axeTier>=4)||(item.id==='kb'&&kbStick);
+  return (item.id==='sword'&&gearTier('sword')>=4)||(item.id==='armor'&&armorTier()>=3)||
+    (item.id==='shears'&&!!gearStack('shears'))||(item.id==='pick'&&gearTier('pick')>=4)||
+    (item.id==='axe'&&gearTier('axe')>=4)||(item.id==='kb'&&!!gearStack('kb'));
 }
 function itemLabel(item){
-  if(item.id==='sword') return sword>=4?'Diamond Sword':(SWORD_TIERS[sword]||'Sword');
-  if(item.id==='armor') return armor>=3?'Diamond Armor':(ARMOR_TIERS[armor+1]||'Armor')+' (permanent)';
-  if(item.id==='pick') return 'Pickaxe tier '+(pickTier+1);
-  if(item.id==='axe') return 'Axe tier '+(axeTier+1);
+  if(item.id==='sword') return gearTier('sword')>=4?'Diamond Sword':(SWORD_TIERS[Math.max(1,gearTier('sword'))]||'Sword');
+  if(item.id==='armor') return armorTier()>=3?'Diamond Armor':(ARMOR_TIERS[armorTier()+1]||'Armor')+' (permanent)';
+  if(item.id==='pick') return 'Pickaxe tier '+(gearTier('pick')+1);
+  if(item.id==='axe') return 'Axe tier '+(gearTier('axe')+1);
   return item.name;
 }
 const ITEM_DESC={
@@ -1216,7 +1618,7 @@ const ITEM_DESC={
  wood:'Bed defense layer. Axe breaks it.',
  obsidian:'Hardest defense. Diamond pickaxe work.',
  sword:'Next sword tier. Drops one tier on death.',
- kb:'Huge knockback. Q cycles sword and stick.',
+ kb:'Huge knockback. Select it in your hotbar to use it.',
  armor:'Permanent armor, kept on death.',
  shears:'Permanent. Cuts wool fast.',
  pick:'Next pickaxe tier for digging defenses.',
@@ -1266,25 +1668,37 @@ function buyItem(id){
   const price=itemPrice(item);
   const cost=Math.ceil(price.cost*mode.shop);
   if(resAmount(price.res)<cost){
-    msg('Not enough '+price.res+', need '+cost+'. '+(price.res==='emerald'?'Emeralds are in the middle.':'Generators are on islands.'));
+    msg('Not enough '+price.res+', need '+cost+'. '+(price.res==='emerald'?'Emeralds are in the middle.':'Generators drop items on islands, walk over them.'));
     blip(160,.1); return false;
   }
-  pay(cost,price.res);
-  if(BLOCK_TYPES[id]){ inv[id]+=item.amount; blockType=id; selectSlot(1); }
-  else if(id==='sword'){ sword++; kbActive=false; selectSlot(0); }
-  else if(id==='kb'){ kbStick=true; kbActive=true; selectSlot(0); }
-  else if(id==='armor'){ armor=Math.min(3,armor+1); }
-  else if(id==='shears'){ shears=true; selectSlot(3); }
-  else if(id==='pick'){ pickTier++; selectSlot(2); }
-  else if(id==='axe'){ axeTier++; selectSlot(3); }
-  else if(id==='heal'){ inv.heal++; selectSlot(5); }
-  else if(id==='tnt'){ inv.tnt++; selectSlot(4); }
-  else if(id==='fireball'){ inv.fireball++; selectSlot(6); }
-  else if(id==='pearl'){ inv.pearl++; selectSlot(7); }
-  else { inv[id]++; potionType=id; selectSlot(8); }
+  // What lands in the inventory must fit before anything is charged.
+  // Gear upgrades replace the tier in its existing slot, armor goes to
+  // the armor slot, everything else is a real stack, no forced slot.
+  const isGearUpgrade=(id==='sword'&&gearStack('sword'))||
+    ((id==='pick'||id==='axe')&&gearStack(id))||id==='armor';
+  const incoming=isGearUpgrade?null:
+    makeStack(id,item.amount||1,(id==='pick'||id==='axe'||id==='sword')?1:undefined);
+  if(incoming&&!canFit(inventory,incoming.id,incoming.count,ITEM_DEFS)){
+    msg('Inventory full. Make room before buying.'); blip(160,.1); return false;
+  }
+  if(!pay(cost,price.res)) return false;
+  if(id==='sword'){
+    const g=gearStack('sword');
+    if(g) g.stack.tier=Math.min(4,(g.stack.tier??1)+1);
+    else addItem(inventory,'sword',1,{defs:ITEM_DEFS,tier:1});
+  }else if(id==='armor'){
+    const next=Math.min(3,armorTier()+1);
+    inventory.slots[ARMOR_START+1]=makeStack('armor',1,next);
+  }else if(id==='pick'||id==='axe'){
+    const g=gearStack(id);
+    if(g) g.stack.tier=Math.min(4,(g.stack.tier??1)+1);
+    else addStack(incoming);
+  }else{
+    addStack(incoming);
+  }
   blip(990,.1,'sine',.05);
   msg('Bought '+itemLabel(item)+'.');
-  updateHud(); renderShop();
+  shopSig=''; updateHud(); renderShop();
   return true;
 }
 function buyUpgrade(id){
@@ -1293,8 +1707,8 @@ function buyUpgrade(id){
   const level=upgrades[id];
   if(level>=up.costs.length){ msg(up.name+' already max.'); return false; }
   const cost=up.costs[level];
-  if(diamond<cost){ msg('Not enough diamonds, need '+cost+'. Diamond generators are on the side islands.'); blip(160,.1); return false; }
-  diamond-=cost; upgrades[id]++;
+  if(resAmount('diamond')<cost){ msg('Not enough diamonds, need '+cost+'. Diamond generators are on the side islands.'); blip(160,.1); return false; }
+  removeItem(inventory,'diamond',cost); upgrades[id]++;
   blip(1180,.14,'sine',.06);
   const extra=id==='forge'?' '+FORGE_NAMES[upgrades.forge]+' online.':id==='trap'?' Trap armed at your bed.':'';
   msg('💎 '+up.name+' level '+upgrades[id]+'.'+extra);
@@ -1303,8 +1717,8 @@ function buyUpgrade(id){
   return true;
 }
 function renderShop(){
-  const sig=[shopTab,shopCat,iron,gold,diamond,emerald,sword,armor,shears,pickTier,axeTier,kbStick,
-    selected,blockType,potionType,me&&me.alive,Object.values(inv).join(','),Object.values(upgrades).join(',')].join('|');
+  const sig=JSON.stringify([shopTab,shopCat,inventory.slots,
+    inventory.selected,me&&me.alive,upgrades]);
   if(sig===shopSig&&!$('shop').classList.contains('hidden')) return; // keep tooltip alive
   shopSig=sig;
   $('tabItems').classList.toggle('on',shopTab==='items');
@@ -1339,7 +1753,7 @@ function renderShop(){
     for(const up of TEAM_UPGRADES){
       const level=upgrades[up.id], maxed=level>=up.costs.length;
       const cost=maxed?0:up.costs[level];
-      const ok=!maxed&&me&&me.alive&&diamond>=cost;
+      const ok=!maxed&&me&&me.alive&&resAmount('diamond')>=cost;
       const b=mcSlot(up.id,{lvl:'Lv '+level,cost:maxed?undefined:cost,res:'diamond',ok,
         maxed,cls:maxed?'maxed':(ok?'':'cant'),label:up.name+' '+'●'.repeat(level)+'○'.repeat(up.costs.length-level),
         costLine:maxed?'MAX':('Cost: '+cost+' diamond'+(ok?'':' (not enough)')),
@@ -1348,14 +1762,16 @@ function renderShop(){
       grid.append(b);
     }
   }
-  // bottom: player inventory row mirroring the hotbar, plus resources
+  // bottom: the actual hotbar slots 0-8, empty slots empty, plus resources
   const invRow=$('shopInv'); invRow.innerHTML='';
-  SLOTS.forEach((sl,i)=>{
-    const b=mcSlot(sl.id,{amt:sl.count()!==''?sl.count():'',ok:true,label:sl.name(),
-      costLine:'Hotbar slot '+(i+1),desc:'Click to select. Q cycles block and potion type.',
-      cls:i===selected?'sel':'',onclick:()=>{ if(i===selected) cycleSelected(); else selectSlot(i); shopSig=''; renderShop(); }});
+  for(let i=0;i<9;i++){
+    const st=inventory.slots[i];
+    const b=mcSlot(st?st.id:'empty',{amt:st&&st.count>1?st.count:'',ok:true,
+      label:st?stackName(st):'Empty slot',
+      costLine:'Hotbar slot '+(i+1),desc:st?'Click to select this slot.':'Empty. Move items here with E, the inventory screen.',
+      cls:i===inventory.selected?'sel':'',onclick:()=>{ selectSlot(i); shopSig=''; renderShop(); }});
     invRow.append(b);
-  });
+  }
   $('res').innerHTML=['iron','gold','diamond','emerald'].map(r=>
     '<span class="resChip">'+ICONS[r]+resAmount(r)+' '+r+'</span>').join('');
 }
@@ -1367,6 +1783,7 @@ function closeShop(){
 function toggleShop(tab='items'){
   const shop=$('shop');
   if(!shop.classList.contains('hidden')&&(shopTab===tab||tab==='toggle')){ closeShop(); return; }
+  if(invOpen) closeInventory();
   shopTab=tab==='toggle'?'items':tab; shop.classList.remove('hidden'); shopSig='';
   if(pointerLocked()) document.exitPointerLock();
   renderShop(); updateLockHint();
@@ -1378,19 +1795,24 @@ $('shopClose').onclick=closeShop;
 $('shopBackdrop').addEventListener('pointerdown',closeShop);
 function updateHud(){
   slotEls.forEach((el,i)=>{
-    el.classList.toggle('sel',i===selected);
-    el.querySelector('.count').textContent=SLOTS[i].count();
-    el.querySelector('.name').textContent=SLOTS[i].name();
-    el.title=SLOTS[i].name();
+    const st=inventory.slots[i];
+    el.classList.toggle('sel',i===inventory.selected);
+    const iconEl=el.querySelector('.icon');
+    const iconKey=st?st.id:'';
+    if(iconEl.dataset.icon!==iconKey){ iconEl.dataset.icon=iconKey; iconEl.innerHTML=iconFor(st); }
+    el.querySelector('.count').textContent=st&&st.count>1?st.count:'';
+    el.querySelector('.name').textContent=i===inventory.selected?(st?stackName(st):''):'';
+    el.title=st?stackName(st):'Empty slot';
   });
-  $('resBar').textContent='⛏ '+iron+' iron  🪙 '+gold+' gold  🔷 '+diamond+' diamond  💎 '+emerald+' emerald';
+  $('resBar').textContent='⛏ '+resAmount('iron')+' iron  🪙 '+resAmount('gold')+' gold  🔷 '+
+    resAmount('diamond')+' diamond  💎 '+resAmount('emerald')+' emerald';
   if(!me) return;
   const bed=beds[me.team];
   const hearts='❤️'.repeat(Math.max(0,Math.ceil(me.hp/2)));
   const ev=nextEvent(matchT);
   const fx=[effects.speedUntil>matchT?'speed':'',effects.jumpUntil>matchT?'jump':'',effects.invisUntil>matchT?'invis':''].filter(Boolean).join(' ');
   const topHtml='🛏️ '+me.nick+' ('+me.color+') '+hearts+' '+Math.max(0,me.hp)+'/20 Bed '+
-    (bed&&bed.alive?bed.hp+' hp':'GONE')+' · '+['Leather','Chain','Iron','Diamond'][armor]+(upgrades.prot?' Prot '+upgrades.prot:'')+
+    (bed&&bed.alive?bed.hp+' hp':'GONE')+' · '+(inventory.slots[ARMOR_START+1]?['Leather','Chain','Iron','Diamond'][armorTier()]:'No armor')+(upgrades.prot?' Prot '+upgrades.prot:'')+
     (upgrades.sharp?' · Sharp':'')+(fx?' · '+fx:'')+' · '+fpsNow+'fps '+QUALITY_LEVELS[quality].name+
     '<br>'+(ev?('⏱ '+ev.label+' in '+formatClock(ev.t-matchT)):'⏱ Game end')+
     '<br>'+[...players.values()].map(p=>(p.eliminated?'✖':beds[p.team]&&beds[p.team].alive?'🛏️':'⚠️')+' '+p.color+' '+p.nick).join(' · ');
@@ -1407,37 +1829,62 @@ const typingTarget=e=>{ const t=e.target;
   return t&&(t.tagName==='INPUT'||t.tagName==='TEXTAREA'||t.tagName==='SELECT'||t.isContentEditable); };
 addEventListener('keydown',e=>{
   if(typingTarget(e)) return; // space, WASD etc belong to nick and room code fields
-  const k=e.key.toLowerCase(); keys[k]=true;
+  const k=e.key.toLowerCase();
+  if(k==='e'&&!e.repeat&&started){ toggleInventory(2); return; }
+  if(e.key==='Escape'){
+    if(invOpen) closeInventory();
+    else if(!$('shop').classList.contains('hidden')) closeShop();
+    return;
+  }
+  if(invOpen){
+    // Minecraft inventory keys: number swaps the hovered slot with the
+    // hotbar, Q drops the hovered item, Ctrl+Q the whole hovered stack.
+    if(k>='1'&&k<='9'&&hoverSlot&&hoverSlot.startsWith('slot:')){
+      swapWithHotbar(Number(hoverSlot.slice(5)),Number(k)-1);
+      renderInventory(); updateHud();
+    }
+    if(k==='q'&&!e.repeat&&hoverSlot&&hoverSlot.startsWith('slot:')){
+      e.preventDefault();
+      const idx=Number(hoverSlot.slice(5)), st=inventory.slots[idx];
+      if(st&&PERMANENT_IDS.has(st.id)) msg(stackName(st)+' is permanent Hypixel gear, it cannot be dropped.');
+      else if(st){
+        const dropped=e.ctrlKey?st:makeStack(st.id,1,st.tier);
+        if(e.ctrlKey) inventory.slots[idx]=null;
+        else { st.count-=1; if(st.count<=0) inventory.slots[idx]=null; }
+        dropStackInWorld(dropped,PICKUP_DELAY_THROW);
+        renderInventory(); updateHud();
+      }
+    }
+    return;
+  }
+  keys[k]=true;
   if(e.key===' '){ e.preventDefault(); if(!e.repeat) jumpBuffer=.14; keys[' ']=true; }
   if(k==='f') setPlacing('key',true);
-  if(k==='e') setAttacking('key',true);
   if(k>='1'&&k<='9') selectSlot(Number(k)-1);
-  if(k==='q'&&!e.repeat) cycleSelected();
+  if(k==='q'&&!e.repeat&&started){ e.preventDefault(); dropSelected(e.ctrlKey); }
   if(k==='u'&&!e.repeat&&started) toggleShop('upgrades');
   if(e.key==='F5'||k==='v'){ e.preventDefault(); if(!e.repeat) cycleView(); }
   if(e.key==='Tab'){ e.preventDefault(); if(started) toggleShop('items'); }
-  if(e.key==='Escape'&&!$('shop').classList.contains('hidden')) closeShop();
 });
 addEventListener('keyup',e=>{
   if(typingTarget(e)) return;
   const k=e.key.toLowerCase(); keys[k]=false;
   if(k==='f') setPlacing('key',false);
-  if(k==='e') setAttacking('key',false);
 });
 const resetInputs=()=>{ keys={}; placeSources.clear(); attackSources.clear(); sneakTouch=false; tapTrack.clear();
   joyPointer=null; joyVec.x=0; joyVec.y=0; pointers.clear(); drag=null; pinchDist=0; };
 addEventListener('blur',resetInputs);
 document.addEventListener('visibilitychange',()=>{ if(document.hidden) resetInputs(); });
 addEventListener('wheel',e=>{
-  if(!started) return;
+  if(!started||invOpen||!$('shop').classList.contains('hidden')) return;
   if(e.shiftKey){ camDist=Math.max(6,Math.min(17,camDist+Math.sign(e.deltaY)*1.2)); }
-  else selectSlot(selected+Math.sign(e.deltaY));
+  else selectSlot(inventory.selected+Math.sign(e.deltaY));
 },{passive:true});
 // ---------- Minecraft pointer lock (desktop) ----------
 const lockHintEl=$('lockHint');
 const pointerLocked=()=>!!document.pointerLockElement;
 function updateLockHint(){
-  lockHintEl.style.display=(started&&!COARSE&&!pointerLocked()&&
+  lockHintEl.style.display=(started&&!COARSE&&!pointerLocked()&&!invOpen&&
     $('shop').classList.contains('hidden'))?'block':'none';
 }
 function captureMouse(){
@@ -1459,9 +1906,9 @@ const pointers=new Map();
 let drag=null, pinchDist=0;
 const tapTrack=new Map(); // Bedrock: tap right side hit, hold place, drag camera
 addEventListener('pointerdown',e=>{
-  if(e.target.closest('#shopWrap,#menu,#touch,#hotbar,#bugbtn,#bugwrap')) return;
-  if(e.pointerType==='mouse'&&started&&!COARSE&&!pointerLocked()&&
-     $('shop').classList.contains('hidden')){ captureMouse(); return; }
+  if(e.target.closest('#shopWrap,#menu,#touch,#hotbar,#bugbtn,#bugwrap,#invPanel,#invBackdrop')) return;
+  if(invOpen||!$('shop').classList.contains('hidden')) return;
+  if(e.pointerType==='mouse'&&started&&!COARSE&&!pointerLocked()){ captureMouse(); return; }
   if(e.pointerType==='mouse'&&e.button===2){ setPlacing('mouse',true); placeInFront(); return; }
   pointers.set(e.pointerId,{x:e.clientX,y:e.clientY,type:e.pointerType});
   if(e.pointerType==='touch') tapTrack.set(e.pointerId,{x:e.clientX,y:e.clientY,t:performance.now(),moved:false,held:false});
@@ -1729,6 +2176,7 @@ function animate(){
   }
   for(const c of clouds){ c.position.x+=dt*1.1; if(c.position.x>125) c.position.x=-125; }
   for(const c of crystals){ c.rotation.y+=dt*1.8; c.position.y=1.9+Math.sin(frameNo*.045+c.position.x)*.16; }
+  updateItemEntities(dt);
   if(me){
     // Hypixel economy: forge at home, diamonds on side islands,
     // emeralds in the middle, timed generator upgrades.
@@ -1747,31 +2195,44 @@ function animate(){
     }
     const myBed=beds[me.team];
     const home=myBed&&Math.hypot(me.pos.x-myBed.islandX,me.pos.z-myBed.islandZ)<8;
+    // Generators spawn item entities in the world, never auto counters.
+    // Walk over them to pick them up. Piles cap like Hypixel generators.
+    const pileAt=(id,x,z,cap)=>itemEntities
+      .filter(e=>e.id===id&&Math.hypot(e.pos.x-x,e.pos.z-z)<2.2)
+      .reduce((n,e)=>n+e.count,0)>=cap;
+    const forgeX=myBed?myBed.islandX:0, forgeZ=myBed?myBed.islandZ+4.35:0;
     genT+=dt*mode.gen*FORGE_MULTIPLIERS[upgrades.forge];
-    if(genT>1){
+    if(genT>0.55){
       genT=0;
-      if(home&&me.alive){ iron+=2; if(Math.random()<.45) gold++; updateHud(); }
+      if(myBed&&!pileAt('iron',forgeX,forgeZ,64))
+        spawnItemEntity(makeStack('iron',1),forgeX+(Math.random()-.5)*.8,.7,forgeZ+(Math.random()-.5)*.8,
+          {delay:PICKUP_DELAY_DROP,vy:1.2});
+      if(myBed&&Math.random()<.24&&!pileAt('gold',forgeX,forgeZ,32))
+        spawnItemEntity(makeStack('gold',1),forgeX+(Math.random()-.5)*.8,.7,forgeZ+(Math.random()-.5)*.8,
+          {delay:PICKUP_DELAY_DROP,vy:1.2});
     }
-    if(upgrades.forge>=3&&home&&me.alive){
+    if(upgrades.forge>=3&&myBed){
       forgeEmeraldT+=dt;
-      if(forgeEmeraldT>(upgrades.forge>=4?12:20)){ forgeEmeraldT=0; emerald++;
-        msg('💎 Emerald Forge produced an emerald'); updateHud(); }
+      if(forgeEmeraldT>(upgrades.forge>=4?12:20)){ forgeEmeraldT=0;
+        if(!pileAt('emerald',forgeX,forgeZ,16)){
+          spawnItemEntity(makeStack('emerald',1),forgeX,.8,forgeZ,{delay:PICKUP_DELAY_DROP,vy:1.4});
+          msg('💎 Emerald Forge dropped an emerald at your forge');
+        } }
     }
     diaGenT+=dt;
     if(diaGenT>generatorInterval('diamond',diaTier)/mode.gen){
       diaGenT=0;
-      if(me.alive&&diamondGens.some(g=>Math.hypot(me.pos.x-g.x,me.pos.z-g.z)<5.5)){
-        diamond++; blip(1320,.09,'sine',.045);
-        msg('🔷 +1 diamond, team upgrades are in the shop (U)'); updateHud();
-      }
+      for(const g of diamondGens)
+        if(!pileAt('diamond',g.x,g.z,16))
+          spawnItemEntity(makeStack('diamond',1),g.x+(Math.random()-.5)*.8,.7,g.z+(Math.random()-.5)*.8,
+            {delay:PICKUP_DELAY_DROP,vy:1.2});
     }
     emGenT+=dt;
     if(emGenT>generatorInterval('emerald',emTier)/mode.gen){
       emGenT=0;
-      if(me.alive&&Math.hypot(me.pos.x,me.pos.z)<7.5){
-        emerald++; blip(1560,.1,'sine',.05);
-        msg('💎 +1 emerald from the middle'); updateHud();
-      }
+      if(!pileAt('emerald',0,0,16))
+        spawnItemEntity(makeStack('emerald',1),(Math.random()-.5)*1.2,.7,(Math.random()-.5)*1.2,
+          {delay:PICKUP_DELAY_DROP,vy:1.2});
     }
     if(upgrades.healpool&&home&&me.alive&&me.hp<20){
       healPoolT+=dt;
@@ -1835,8 +2296,9 @@ function animate(){
       const f=tmpF.set(Math.sin(yaw),0,Math.cos(yaw));
       const r=tmpR.set(f.z,0,-f.x);
       const mv=tmpMv.set(0,0,0);
-      if(keys['w']) mv.add(f); if(keys['s']) mv.sub(f);
-      if(keys['a']) mv.add(r); if(keys['d']) mv.sub(r);
+      if(invOpen){ joyVec.x=0; joyVec.y=0; }
+      if(!invOpen&&keys['w']) mv.add(f); if(!invOpen&&keys['s']) mv.sub(f);
+      if(!invOpen&&keys['a']) mv.add(r); if(!invOpen&&keys['d']) mv.sub(r);
       if(joyVec.y) mv.addScaledVector(f,-joyVec.y);
       if(joyVec.x) mv.addScaledVector(r,-joyVec.x);
       const feet=me.pos.y-1;
@@ -1915,14 +2377,15 @@ function animate(){
       hand.visible=viewMode===0&&focus===me&&me.alive;
       if(hand.visible){
         const item=selectedId();
-        const key=item==='wool'?blockMaterial(blockType,me.color):item+(item==='potion'?potionType:'');
+        const isBlock=item&&BLOCK_ITEM_IDS.includes(item);
+        const key=item?(isBlock?blockMaterial(item,me.color):item):'fist';
         if(key!==handKey){ handKey=key;
-          const colors={tnt:0xe63946,heal:0xe63946,fireball:0xfb8500,pearl:0x1d7a6f,potion:0xc77dff,pick:0xb8c7dd,axe:0xb8c7dd};
-          const src=item==='wool'?matFor(key):matFor(colors[item]||0xdfe9f5);
+          const src=isBlock?matFor(key):matFor(ITEM_COLORS[item]||0xe8b08a);
           handCube.material=new THREE.MeshBasicMaterial({color:src.color,map:src.map||null});
         }
-        handSword.visible=['sword','pick','axe'].includes(item); handCube.visible=!handSword.visible;
-        handCube.scale.setScalar(item==='wool'?.3:.17);
+        handSword.visible=['sword','pick','axe','kb','shears','stick'].includes(item);
+        handCube.visible=!handSword.visible;
+        handCube.scale.setScalar(isBlock?.3:.17);
         const moving=keys['w']||keys['a']||keys['s']||keys['d']||joyVec.x||joyVec.y;
         handSwing=Math.max(0,handSwing-dt*3.4);
         hand.position.y=-.68+(moving?Math.sin(me.mesh.userData.walkPhase)*.035:Math.sin(frameNo*.05)*.008);
@@ -1951,15 +2414,33 @@ function animate(){
 window.BEDWARS={
   state:()=>({started,fps:fpsNow,quality:QUALITY_LEVELS[quality].name,
     me:me?{x:me.pos.x,y:me.pos.y,z:me.pos.z,hp:me.hp,alive:me.alive,color:me.color}:null,
-    iron,gold,diamond,emerald,inv:{...inv},selected:selectedId(),blockType,potionType,
-    sword,armor,shears,pickTier,axeTier,upgrades:{...upgrades},matchT,
+    iron:resAmount('iron'),gold:resAmount('gold'),diamond:resAmount('diamond'),
+    emerald:resAmount('emerald'),
+    slots:inventory.slots.map(st=>st?{...st}:null),
+    armorSlots:inventory.slots.slice(ARMOR_START,ARMOR_START+4).map(st=>st?{...st}:null),
+    offhand:inventory.slots[OFFHAND_SLOT]?{...inventory.slots[OFFHAND_SLOT]}:null,
+    cursor:heldCursor?{...heldCursor}:null,
+    inv:Object.fromEntries(['wool','clay','glass','endstone','wood','obsidian','tnt','heal',
+      'fireball','pearl','speed','jump','invis','iron','gold','diamond','emerald','stick',
+      'crafting_table'].map(id=>[id,countItem(inventory,id)])),
+    selected:selectedId(),selectedSlot:inventory.selected,selectedName:selectedName(),
+    sword:gearTier('sword'),armor:armorTier(),shears:!!gearStack('shears'),
+    pickTier:gearTier('pick'),axeTier:gearTier('axe'),
+    inventoryOpen:invOpen,craftSize,
+    itemEntities:itemEntities.map(e=>({id:e.id,count:e.count,
+      x:e.pos.x,y:e.pos.y,z:e.pos.z,pickupDelay:e.pickupDelay,age:e.age})),
+    upgrades:{...upgrades},matchT,
     nextEvent:nextEvent(matchT)?.label||null,diamondGens:diamondGens.length,
     blocks:blocks.size,view:VIEW_NAMES[viewMode],yaw,pitch,ghost:ghostTarget?{...ghostTarget,valid:ghostValid}:null,players:[...players.values()].map(p=>({nick:p.nick,bot:p.bot,hp:p.hp,alive:p.alive,x:p.pos.x,z:p.pos.z})),
     beds:beds.filter(Boolean).map(b=>({color:b.color,hp:b.hp,alive:b.alive}))}),
-  place:placeInFront, attack, select:selectSlot, cycleView, cycle:cycleSelected,
+  place:placeInFront, use:placeInFront, attack, select:selectSlot, cycleView,
+  drop:whole=>dropSelected(!!whole),
+  openInventory:(size=2)=>openInventory(size), closeInventory,
   buy:id=>{ if(!net) return buyItem(id); }, upgrade:id=>{ if(!net) return buyUpgrade(id); },
-  give:(res,n)=>{ if(net) return; if(res==='iron')iron+=n; if(res==='gold')gold+=n;
-    if(res==='diamond')diamond+=n; if(res==='emerald')emerald+=n; updateHud(); },
+  give:(id,n=1)=>{ if(net) return;
+    const tier=['sword','pick','axe'].includes(id)?1:id==='armor'?0:undefined;
+    const left=addItem(inventory,id,n,{defs:ITEM_DEFS,tier});
+    updateHud(); if(invOpen) renderInventory(); return left; },
   // solo only test helpers, disabled in multiplayer rooms
   warp:(x,z)=>{ if(!net&&me) me.pos.set(x,1,z); },
   face:(x,z)=>{ if(!net&&me) yaw=Math.atan2(x-me.pos.x,z-me.pos.z); },
