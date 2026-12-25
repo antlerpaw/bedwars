@@ -1,0 +1,6 @@
+kolega in custom room ROOM21218 id psdp8qj3z
+kolega RECV hello from czlowiek {"type":"hello","nick":"czlowiek","id":"pd4leu8ej"}
+kolega RECV block from undefined {"type":"block","x":5,"y":-1,"z":5,"color":"red"}
+kolega RECV bed from undefined {"type":"bed","team":1}
+kolega RECV state from czlowiek {"type":"state","id":"pd4leu8ej","nick":"czlowiek","team":0,"color":"red","x":1,"y":2,"z":3,"hp":20,"alive":true,"bedAlive":true}
+kolega DONE

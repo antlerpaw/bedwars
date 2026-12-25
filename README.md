@@ -6,14 +6,14 @@ Protect your bed, bridge to other islands, break enemy beds, respawn only while 
 
 ## Multiplayer and matchmaking
 
-Real multiplayer with other players, peer to peer WebRTC via Trystero over public Nostr relays. Zero spending, no server, no account.
+Real multiplayer with other players, over public Nostr relays (ephemeral events, kind 57333). Zero spending, no server, no account.
 
 - Quick Match: public queue, first two players in the same mode get matched into a room automatically.
 - Room code: create a 6 letter code, friends join with the code or the ?room=CODE link.
 - Nicknames shown in game, positions, blocks, beds and hits synchronized between players.
 - Bots fill empty team slots, so a match always starts. Solo vs bots also works offline.
 
-Honest limits: peer to peer means no central server, the host simulates bots, and a match needs players online at the same time for human opponents.
+Honest limits: peer to peer means no central server, the first player simulates bots, and a match needs players online at the same time for human opponents.
 
 ## Controls
 
@@ -54,4 +54,4 @@ WASD move, Space jump, drag mouse camera, F place block, click or E attack and b
 
 ## Development
 
-Static site, vendored three.js in vendor/, vendored Trystero in vendor/ (MIT, see vendor/trystero-LICENSE.txt). Run tests with npm test. All graphics are code drawn primitives, no AI generated graphics.
+Static site, vendored three.js in vendor/, vendored nostr-tools in vendor/ (see vendor/nostr-tools-LICENSE.txt). Run tests with npm test. All graphics are code drawn primitives, no AI generated graphics.

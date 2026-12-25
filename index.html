@@ -54,25 +54,44 @@ const COLORHEX={red:0xe63946,blue:0x4361ee,green:0x2a9d3f,yellow:0xffd60a,pink:0
 let mode=modeById(sel.value), scene,camera,renderer,clock;
 let me=null, players=new Map(), blocks=new Map(), beds=[], islands=[], net=null, isHost=false, started=false;
 let keys={}, yaw=0, pitch=.35, iron=0,gold=0,emerald=0, wool=32, sword=1, armor=0, genT=0;
-const relayUrls=['relay.damus.io','nos.lol','relay.nostr.band','nostr.mom','relay.primal.net','offchain.pub','eu.purplerelay.com','nostr.data.haus'];
-async function trystero(){ const m=await import('./vendor/trystero-nostr.mjs?v=1'); return m; }
-function msg(t){ $('msg').textContent=t; setTimeout(()=>{if($('msg').textContent===t)$('msg').textContent=''},3500); }
+const RELAYS=['wss://nos.lol','wss://nostr.mom','wss://relay.primal.net','wss://offchain.pub','wss://eu.purplerelay.com','wss://nostr.data.haus'];
+let nostrMod=null;
+async function joinChannel(tag,onMsg){
+  if(!nostrMod) nostrMod=await import('./vendor/nostr-tools.mjs?v=1');
+  const sk=nostrMod.generateSecretKey(), pk=nostrMod.getPublicKey(sk);
+  const seen=new Set(), sockets=[];
+  for(const url of RELAYS){
+    try{ const w=new WebSocket(url); sockets.push(w);
+      w.onopen=()=>w.send(JSON.stringify(['REQ','bw',{kinds:[57333],'#t':[tag]}]));
+      w.onmessage=e=>{ try{ const m=JSON.parse(e.data);
+        if(m[0]==='EVENT'&&m[2].pubkey!==pk&&!seen.has(m[2].id)){ seen.add(m[2].id); onMsg(JSON.parse(m[2].content)); }
+      }catch(err){} };
+      w.onerror=()=>{};
+    }catch(err){}
+  }
+  const send=obj=>{ const ev=nostrMod.finalizeEvent({kind:57333,created_at:Math.floor(Date.now()/1000),tags:[['t',tag]],content:JSON.stringify(obj)},sk);
+    const raw=JSON.stringify(['EVENT',ev]);
+    for(const w of sockets) if(w.readyState===1) w.send(raw); };
+  return {send,close:()=>sockets.forEach(w=>{try{w.close()}catch(e){}})};
+}
 // ---------- matchmaking ----------
 let lobby=null;
 $('quick').onclick=async()=>{
   mode=modeById(sel.value); $('queue').textContent='In public queue for '+mode.name+'... waiting for another player. Solo button works any time.';
-  const {joinRoom,selfId}=await trystero();
-  lobby=joinRoom({appId:'antlerpaw-bedwars-v1',relayUrls},'antlerpaw-bedwars-queue');
-  const [sendQ,getQ]=lobby.makeAction('queue'); const [sendM,getM]=lobby.makeAction('match');
+  const selfId='p'+Math.random().toString(36).slice(2,10);
   const queue=new Map([[selfId,{peerId:selfId,nick:$('nick').value,mode:mode.id}]]);
-  const announce=()=>sendQ({nick:$('nick').value,mode:mode.id});
-  lobby.onPeerJoin(()=>announce()); announce(); setInterval(announce,2000);
-  getQ((d,id)=>{ queue.set(id,{peerId:id,...d});
-    const g=matchGroup([...queue.values()],mode.id);
-    $('queue').textContent='Queue: '+g.players.length+' player(s) for '+mode.name;
-    if(g.ready && g.host===selfId){ const code=roomCode(); sendM({code,mode:mode.id}); startGame(code); }
+  let chan=null;
+  chan=await joinChannel('antlerpaw-bedwars-queue',d=>{
+    if(d.type==='queue'&&d.peerId!==selfId){ queue.set(d.peerId,d);
+      const g=matchGroup([...queue.values()],mode.id);
+      $('queue').textContent='Queue: '+g.players.length+' player(s) for '+mode.name;
+      if(g.ready&&g.host===selfId){ const code=roomCode(); chan.send({type:'match',code,mode:mode.id}); lobby=chan; startGame(code); }
+    }
+    if(d.type==='match'&&d.mode===mode.id){ lobby=chan; startGame(d.code); }
   });
-  getM(d=>{ if(d.mode===mode.id) startGame(d.code); });
+  lobby=chan;
+  const announce=()=>chan.send({type:'queue',peerId:selfId,nick:$('nick').value,mode:mode.id});
+  setTimeout(announce,800); setInterval(announce,2500);
 };
 $('create').onclick=()=>startGame(roomCode());
 $('join').onclick=()=>{ const c=$('code').value.trim().toUpperCase(); if(c.length>=4) startGame(c); else msg('Enter a room code'); };
@@ -81,30 +100,33 @@ $('solo').onclick=()=>startGame(null);
 async function startGame(code){
   if(started) return; started=true; mode=modeById(sel.value);
   $('menu').style.display='none';
-  if(lobby){ try{lobby.leave()}catch(e){} lobby=null; }
+  if(lobby){ try{lobby.close()}catch(e){} lobby=null; }
   init3d();
   let humanIds=['solo'], selfId='solo';
   if(code){
-    const {joinRoom,selfId:sid}=await trystero(); selfId=sid;
-    const room=joinRoom({appId:'antlerpaw-bedwars-v1',relayUrls},'antlerpaw-bedwars-'+code);
-    net={room}; humanIds=[sid];
+    const sid='p'+Math.random().toString(36).slice(2,10); selfId=sid;
+    humanIds=[sid];
     history.replaceState(null,'','?mode='+mode.id+'&room='+code);
     msg('Room '+code+' - share the code. Bots fill empty slots.');
-    const [sendHello,getHello]=room.makeAction('hello');
-    const [sendState,getState]=room.makeAction('state');
-    const [sendBlock,getBlock]=room.makeAction('block');
-    const [sendHit,getHit]=room.makeAction('hit');
-    const [sendBed,getBed]=room.makeAction('bed');
-    Object.assign(net,{sendState,sendBlock,sendHit,sendBed,selfId});
     let begun=false;
     const begin=()=>{ if(begun) return; begun=true; setupMatch(humanIds,selfId); };
-    room.onPeerJoin(id=>{ sendHello({nick:$('nick').value}); });
-    getHello((d,id)=>{ if(!humanIds.includes(id)) humanIds.push(id); if(!begun && humanIds.length>=2) begin(); });
-    getState(d=>applyRemote(d));
-    getBlock(d=>placeBlock(d.x,d.y,d.z,d.color,false));
-    getHit(d=>{ if(d.target===selfId && me) damage(me,d.dmg,d.from); });
-    getBed(d=>breakBed(d.team,false));
-    setTimeout(begin,6000); // host starts with whoever arrived, bots fill
+    const chan=await joinChannel('antlerpaw-bedwars-'+code,d=>{
+      if(d.type==='hello'&&d.id!==selfId){ if(!humanIds.includes(d.id)) humanIds.push(d.id);
+        chan.send({type:'hello',nick:$('nick').value,id:selfId});
+        if(!begun&&humanIds.length>=2) setTimeout(begin,1500); }
+      if(d.type==='state'&&d.id!==selfId) applyRemote(d);
+      if(d.type==='block') placeBlock(d.x,d.y,d.z,d.color,false);
+      if(d.type==='hit'&&d.target===selfId&&me) damage(me,d.dmg,d.from);
+      if(d.type==='bed') breakBed(d.team,false);
+    });
+    net={selfId,
+      sendState:d=>chan.send({type:'state',...d}),
+      sendBlock:d=>chan.send({type:'block',...d}),
+      sendHit:d=>chan.send({type:'hit',...d}),
+      sendBed:d=>chan.send({type:'bed',...d})};
+    const hello=()=>chan.send({type:'hello',nick:$('nick').value,id:selfId});
+    setTimeout(hello,800); setInterval(()=>{ if(!begun) hello(); },3000);
+    setTimeout(begin,9000); // start with whoever arrived, bots fill
   } else setupMatch(humanIds,selfId);
   animate();
 }
@@ -261,7 +283,7 @@ function animate(){
     const cam=new THREE.Vector3(me.pos.x-Math.sin(yaw)*11,me.pos.y+4+pitch*6,me.pos.z-Math.cos(yaw)*11);
     camera.position.lerp(cam,.2); camera.lookAt(me.pos.x,me.pos.y+1.5,me.pos.z);
     netT+=dt;
-    if(net&&netT>.1){ netT=0;
+    if(net&&netT>.2){ netT=0;
       net.sendState({id:net.selfId,nick:me.nick,team:me.team,color:me.color,x:me.pos.x,y:me.pos.y,z:me.pos.z,hp:me.hp,alive:me.alive,bedAlive:beds[me.team]?.alive});
       if(isHost) for(const p of players.values()) if(p.bot) net.sendState({id:p.id,nick:p.nick,team:p.team,color:p.color,x:p.pos.x,y:p.pos.y,z:p.pos.z,hp:p.hp,alive:p.alive,bedAlive:beds[p.team]?.alive});
     }
