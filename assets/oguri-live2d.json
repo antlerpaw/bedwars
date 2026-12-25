@@ -1,0 +1,13 @@
+{
+  "name": "Oguri Live2D-style layered mascot",
+  "version": 2,
+  "layers": 19,
+  "canvas": [
+    1600,
+    2400
+  ],
+  "sprite": "oguri.png",
+  "face": "oguri-face.png",
+  "source": "own hand-drawn-by-code, no AI graphics, no copied assets",
+  "rig": "layered PSD in workspace/live2d/oguri-v2/oguri-v2.psd; Cubism moc3 export blocked in Wine"
+}

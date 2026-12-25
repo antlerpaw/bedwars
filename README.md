@@ -33,6 +33,8 @@ All assets are hand drawn in code, no AI generated graphics: procedural canvas t
 
 ## News
 
+- 2026-12-25: Original music and Oguri mascot. Two synthesized loops (menu 15s, battle 12.8s) in `sounds/menu.ogg` and `sounds/battle.ogg`, generated from scratch with `tools/make-music.py`, mastered and normalized in Audacity, toggle button in game, no samples and no copied song. Oguri Live2D-style layered mascot asset in `assets/` with bobbing animation and speech bubble.
+
 - 2026-12-25: Minecraft controls. Desktop click captures the cursor with pointer lock, mouse look, left hit, right block, Ctrl sprint, Shift sneak, Tab shop. Phone copies Bedrock: joystick or D-pad, tap right side to hit, hold to place, sneak button with edge guard. Bug fixes from player reports and a Bedwars gameplay study: HIT with wool selected now melees instead of placing, non-host bot damage goes through the host instead of being overwritten by state sync, space and WASD work in nick and room code fields, respawn is decided when the timer ends so a bed destroyed during the countdown is a final kill, shop shows real mode prices with disabled and MAX states and fits landscape, multitouch sources no longer clear each other, camera rearms after pinch, joystick cannot be stolen by a second finger, TNT does one bed damage instead of deleting any bed, bots fall when knocked off instead of teleporting back.
 
 - Kawaii anime SFX pack: 12 original synthesized sounds (click, pop, eat, coin, sparkle, jump, hit, hurt, win, lose, bed, power) in `sounds/`, generated from scratch with `tools/make-sfx.py`, no samples and no AI audio. Shared player `sfx.js`.
