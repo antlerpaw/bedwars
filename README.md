@@ -21,6 +21,7 @@ WASD move, Space jump, drag mouse camera, F place block, click or E attack and b
 
 ## News
 
+- 2026-12-25: Fixed a blank game blocker from a player bug report. The message helper was missing, so starting a room or a solo match crashed with "msg is not a function" before the first frame. Regression test added.
 - 2026-12-25: Bedwars launched. Multiplayer matchmaking, room codes, bots fill, 24 handcrafted modes, shop, generators, ladybug bug reporting.
 
 ## Mode catalog (24 handcrafted modes)

@@ -1,4 +1,5 @@
 import assert from 'node:assert';
+import { readFileSync } from 'node:fs';
 import { MODES, modeById } from '../modes.js';
 import { roomCode, pickHost, matchGroup, assignSlots, canRespawn, winner } from '../logic.mjs';
 assert.ok(MODES.length >= 24, 'at least 24 handcrafted modes');
@@ -17,4 +18,6 @@ assert.equal(slots[2].bot, true); assert.equal(slots[3].bot, true);
 assert.equal(assignSlots(['a','b','c','d','e','f','g','h','i'], 4).length, 8);
 assert.equal(canRespawn(true), true); assert.equal(canRespawn(false), false);
 assert.equal(winner([2]), 2); assert.equal(winner([1,2]), null);
+const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+assert.ok(html.includes("const msg=t=>{ $('msg').textContent=t; };"), 'msg helper defined, div id must not shadow it');
 console.log('bedwars tests passed');

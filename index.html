@@ -46,6 +46,7 @@ import * as THREE from './vendor/three.module.js';
 import { MODES, modeById } from './modes.js';
 import { roomCode, matchGroup, assignSlots, COLORS } from './logic.mjs';
 const $=id=>document.getElementById(id);
+const msg=t=>{ $('msg').textContent=t; };
 const sel=$('mode'); MODES.forEach(m=>{const o=document.createElement('option');o.value=m.id;o.textContent=m.name;sel.append(o)});
 const qp=new URLSearchParams(location.search); if(qp.get('mode')) sel.value=qp.get('mode');
 const showDesc=()=>$('modedesc').textContent=modeById(sel.value).desc; sel.onchange=showDesc; showDesc();
