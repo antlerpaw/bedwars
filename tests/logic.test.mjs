@@ -1,7 +1,7 @@
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { MODES, modeById } from '../modes.js';
-import { roomCode, pickHost, matchGroup, assignSlots, canRespawn, winner, QUALITY_LEVELS, initialQuality, nextQuality, attackDamage, shouldRespawn, isTerrainCell, resolvePlacementTarget, scaffoldTarget } from '../logic.mjs';
+import { roomCode, pickHost, matchGroup, assignSlots, canRespawn, winner, QUALITY_LEVELS, initialQuality, nextQuality, attackDamage, shouldRespawn, isTerrainCell, resolvePlacementTarget, scaffoldTarget, portraitBlocked } from '../logic.mjs';
 assert.ok(MODES.length >= 24, 'at least 24 handcrafted modes');
 assert.equal(new Set(MODES.map(m=>m.id)).size, MODES.length, 'unique mode ids');
 for (const m of MODES) { assert.ok(m.name && m.desc && m.bots >= 1, m.id); assert.ok(!m.desc.includes('—')); }
@@ -76,8 +76,12 @@ assert.ok(html.includes('own body hidden in first person'), 'own avatar hidden i
 assert.ok(html.includes('btnView'), 'phone eye button switches view');
 assert.ok(html.includes('music.js') && html.includes('live2d.js'), 'Audacity music and Live2D mascot wired');
 
-assert.ok(html.includes('portrait is playable'), 'portrait compact controller layout');
-assert.ok(html.includes('orientation:portrait') && html.includes('#padBtns{right:8px;bottom:86px'), 'portrait buttons clear the hotbar');
+assert.equal(portraitBlocked({coarse:true,width:420,height:751}), true, 'portrait phone blocked');
+assert.equal(portraitBlocked({coarse:true,width:751,height:420}), false, 'landscape phone allowed');
+assert.equal(portraitBlocked({coarse:false,width:420,height:751}), false, 'desktop portrait window allowed');
+assert.ok(html.includes('landscape only') && html.includes('portraitBlock'), 'portrait rotate screen, landscape only');
+assert.ok(html.includes('orientation:portrait') && html.includes('#portraitBlock{display:flex}'), 'portrait overlay covers the game');
+assert.ok(!html.includes('portrait is playable'), 'portrait is not playable anymore');
 
 assert.ok(html.includes('let joyVec={x:0,y:0}, sprintTouch=false'), 'joystick state declared, not swallowed by a comment');
 console.log('bedwars tests passed');

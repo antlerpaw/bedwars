@@ -41,6 +41,11 @@ export function nextQuality(level, fps) {
   if (fps > 57) return Math.max(0, level - 1);
   return level;
 }
+// Minecraft-style games are landscape only on touch devices: portrait phones
+// get a rotate screen and cannot start or play. Desktop windows stay allowed.
+export function portraitBlocked({ coarse = false, width = 0, height = 0 } = {}) {
+  return coarse === true && height > width;
+}
 export function canRespawn(bedAlive) { return bedAlive === true; }
 // Melee damage by sword level. Level 1 kills a 20 hp player in 4 hits.
 export function attackDamage(swordLevel) { return 3 + Math.max(1, swordLevel) * 2; }
