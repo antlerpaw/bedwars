@@ -2,7 +2,7 @@
 
 Web 3D Bedwars by Antler & Paw Labs. Play: https://antlerpaw.github.io/bedwars/
 
-Protect your bed, bridge to other islands, break enemy beds, respawn only while your bed lives. Shop with iron, gold and emeralds from generators. Place wool blocks, fight with swords, blast beds with TNT.
+Hypixel style Bed Wars. Protect your bed, first rush your neighbour, bridge to diamond islands for team upgrades and to the middle for emeralds, break enemy beds through their defense, respawn in 5 seconds only while your bed lives.
 
 ## Multiplayer and matchmaking
 
@@ -17,21 +17,31 @@ Honest limits: peer to peer means no central server, the first player simulates 
 
 ## Controls
 
-Desktop Minecraft controls: first person camera with hand and hotbar, click captures the mouse (pointer lock), WASD move, mouse look, left click hit, right click or F place block, Space jump, Ctrl sprint, Shift sneak, 1 to 5 and wheel hotbar, Tab shop, F5 switches first person, third person back and third person front, Esc releases cursor, B bug report.
+Desktop Minecraft controls: first person camera with hand and hotbar, click captures the mouse (pointer lock), WASD move, mouse look, left click hit, right click or F place block, Space jump, Ctrl sprint, Shift sneak, 1 to 9 and wheel hotbar, Tab item shop, U team upgrades, Q cycles block and potion type, F5 switches first person, third person back and third person front, Esc releases cursor, B bug report.
 
-Phone Bedrock controls: left virtual joystick or D-pad (toggle above the joystick), drag the right side to turn the camera, pinch zooms, tap the right side to hit, hold the right side to place blocks, and controller buttons jump, sneak with edge guard, hit, place blocks, sprint and open the shop. First person by default, eye button switches view. Landscape layout is the intended phone layout, portrait is playable with a compact controller layout and a rotate hint. Tap hotbar slots to pick sword, wool, TNT, heal apple or armor.
+Phone Bedrock controls: left virtual joystick or D-pad (toggle above the joystick), drag the right side to turn the camera, pinch zooms, tap the right side to hit, hold the right side to place blocks, and controller buttons jump, sneak with edge guard, hit, place blocks, sprint and open the shop. First person by default, eye button switches view. Landscape layout is the intended phone layout, portrait is playable with a compact controller layout and a rotate hint. Tap hotbar slots to pick sword, blocks, tools, TNT, apple, fireball, pearl or potion, tap the selected block or potion slot again to cycle type.
 
 Block placing shows a ghost preview where the block will land, green when valid and red when blocked, using a crosshair raycast with a scaffold fallback for bridging over the void. Holding block, attack or F repeats.
 
 ## Inventory and shop
 
-Minecraft style hotbar with hand drawn icons: sword level, wool count, TNT, heal apples and armor. The shop sells wool, sword upgrades, armor, heal apples and TNT. Iron and gold generate at your island generator, emeralds in the middle. TNT is placed from the hotbar, explodes after a short fuse, destroys wool blocks and can break a bed. Death respawns you after 3 seconds while your bed lives.
+Minecraft style 9 slot hotbar with hand drawn icons: sword, blocks, pickaxe, axe and shears, TNT, golden apple, fireball, ender pearl and potion. Keys 1 to 9 and wheel select, Q cycles block type, potion type and the knockback stick.
+
+Two Hypixel shops. Tab opens the Item Shop, U opens Team Upgrades, the cart button toggles them on phone.
+
+- Item Shop, paid in iron, gold and emeralds, solo and doubles prices: wool x16 for 4 iron, hardened clay, blast-proof glass, end stone, oak planks and obsidian bed defense blocks; stone sword 10 iron, iron sword 7 gold, diamond sword 4 emeralds, knockback stick; permanent chainmail armor 40 iron, iron armor 12 gold, diamond armor 6 emeralds; permanent shears and pickaxe and axe tiers for digging through bed defenses; golden apple, fireball, TNT, ender pearl, speed, jump and invisibility potions.
+- Team Upgrades, paid in diamonds from the 4 diamond generator islands between bases: Sharpened Swords, Reinforced Armor I to IV, Maniac Miner haste, Forge tiers up to Molten Forge with emeralds at home, Heal Pool and It's a trap.
+- Economy: iron and gold at your home forge, diamonds on side islands, emeralds in the middle. Timed events in Hypixel order, compressed for a web match: Diamond Generators II and III, Emerald Generators II and III, Bed Destruction, Sudden Death dragon, Game End. The scoreboard shows the next event and every team bed status.
+- Death drops your resources and consumables, sword and tools downgrade one tier, armor and shears are permanent. Respawn takes 5 seconds while your bed lives. Kill feed and BED DESTRUCTION messages run like Hypixel chat.
+- Bots play roles: a rusher first rushes the nearest bed, a mid bot bridges for emeralds, a defender builds a wool or clay bed defense, guards it, rebuilds it and digs through your defense block by block. TNT and fireballs respect blast-proof glass and obsidian.
 
 ## Graphics
 
 All assets are hand drawn in code, no AI generated graphics: procedural canvas textures for grass, dirt, stone, planks, leaves, sand and team wool, gradient sky dome with sun, drifting blocky clouds and stars on night modes, layered islands with trees and flowers, detailed beds with pillows and banners, generator crystals, avatars with antlers and swords, particles, block pop-in and real time shadows that auto quality can disable on weak phones.
 
 ## News
+
+- 2026-12-25: Hypixel Bed Wars pass. Researched Hypixel gameplay videos and guides, then rebuilt the economy around them: 4 diamond generator islands between bases, emerald middle, home forge, Item Shop and Team Upgrades tabs with solo and doubles prices, bed defense blocks from wool to obsidian, shears and tool tiers that dig through defenses, fireball, ender pearl and potions, knockback stick, 9 slot hotbar, 5 second respawn, death drops and tool downgrade, kill feed, scoreboard with next timed event, generator upgrades, bed destruction, sudden death dragon, and bot roles rusher, mid and defender. Event timers are compressed from Hypixel 6 minute steps to 2.5 minute steps so a web match reaches the endgame. Research notes in docs/hypixel-research.md.
 
 - 2026-12-25: First person camera, grass-safe blocks, portrait layout, alpha branch. FPP with hand viewmodel and hotbar is the default like Minecraft, F5 or the eye button cycles third person back and front, mouse down looks down. Wool blocks never replace island grass: beside an island they land at bridge level, on an island they land on top of the grass, scaffold bridging skips grass cells, TNT sits on top of the ground. Portrait phones get a compact playable controller layout instead of overlapping buttons. Fast test builds land on the `alpha` branch first and merge to main for the live page.
 

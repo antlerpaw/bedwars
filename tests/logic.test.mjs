@@ -117,3 +117,15 @@ assert.equal(formatClock(65), '1:05');
 assert.ok(generatorInterval('diamond', 2) < generatorInterval('diamond', 0), 'diamond gens speed up');
 assert.ok(generatorInterval('emerald', 2) < generatorInterval('emerald', 0), 'emerald gens speed up');
 console.log('hypixel model tests passed');
+
+// Hypixel gameplay wiring in the page
+assert.ok(html.includes('diamondGens') && html.includes('side islands'), 'diamond generator islands between bases');
+assert.ok(html.includes('tabUpgrades') && html.includes('buyUpgrade'), 'team upgrades shop tab');
+assert.ok(html.includes('BED DESTRUCTION >'), 'bed destruction feed like Hypixel chat');
+assert.ok(html.includes('buildBedDefense') && html.includes('bedDefended'), 'bed defense blocks must be dug through');
+assert.ok(html.includes('throwProjectile') && html.includes('drinkPotion'), 'fireball, pearl and potions usable');
+assert.ok(html.includes('applyEvent') && html.includes('Sudden Death dragon'), 'timed events and sudden death');
+assert.ok(html.includes('RESPAWN_SECONDS'), 'respawn uses the Hypixel 5 second timer');
+assert.ok(html.includes("me.vel.y=effects.jumpUntil>matchT?11.5:8.4; jumpBuffer=0;"), 'jump line not swallowed by a comment');
+assert.ok(html.includes("k>='1'&&k<='9'"), 'nine slot hotbar keys');
+console.log('hypixel wiring tests passed');

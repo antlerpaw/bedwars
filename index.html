@@ -11,7 +11,13 @@ canvas{display:block}
 #msg{position:absolute;bottom:132px;left:0;right:0;text-align:center;color:#fff;font-size:21px;font-weight:800;text-shadow:2px 2px #000;padding:0 12px}
 #shopWrap{position:absolute;right:8px;top:8px;pointer-events:auto;text-align:right;z-index:8}
 #shopToggle{width:52px;height:52px;border-radius:14px;border:3px solid #222;background:#ffd166;font-size:24px;cursor:pointer;box-shadow:0 3px 0 #222}
-#shop{margin-top:6px;background:#fffdf5f2;border:3px solid #222;border-radius:14px;padding:10px;width:196px;text-align:left;box-shadow:0 6px 20px #0005}
+#shop{margin-top:6px;background:#fffdf5f2;border:3px solid #222;border-radius:14px;padding:10px;width:min(430px,94vw);max-height:calc(100dvh - 76px);overflow:auto;text-align:left;box-shadow:0 6px 20px #0005}
+#shop .cat{grid-column:1/-1;font-weight:900;margin:7px 0 1px;color:#7a4a00}
+#shopTabs{display:grid;grid-template-columns:1fr 1fr;gap:4px}
+#shopTabs button{background:#d9ecff}#shopTabs button.on{background:#ffd166;outline:3px solid #222}
+#shopGrid{display:grid;grid-template-columns:1fr 1fr;gap:4px}
+#feed{position:absolute;left:64px;top:118px;max-width:46vw;color:#fff;font-size:13px;font-weight:700;text-shadow:1px 1px 2px #000;line-height:1.5}
+#feed div{background:#0008;border-radius:8px;padding:2px 8px;margin:3px 0;width:fit-content}
 #shop.hidden{display:none}
 #shop button{display:block;width:100%;margin:4px 0;padding:9px;border:2px solid #333;border-radius:10px;background:#ffe9a8;font-weight:700;cursor:pointer;touch-action:manipulation}
 #shop button:active{transform:translateY(1px)}
@@ -75,6 +81,7 @@ input,select{width:100%;padding:11px;margin:5px 0;border:2px solid #333;border-r
  #shop.hidden{display:none}
  #shop b,#shop #res,#shop .sub{grid-column:1/-1}
  #shop button{margin:0;padding:8px 6px;font-size:12px}
+ #feed{top:150px;left:56px;font-size:11px;max-width:62vw}
  #joy{width:104px;height:104px;left:10px;bottom:86px}
  #knob{width:48px;height:48px}
  #dpad{left:10px;bottom:80px;transform:scale(.92);transform-origin:bottom left}
@@ -82,7 +89,7 @@ input,select{width:100%;padding:11px;margin:5px 0;border:2px solid #333;border-r
  #padBtns{right:8px;bottom:86px;grid-template-columns:repeat(3,52px);grid-template-rows:repeat(3,52px)}
  #btnJump{width:60px;height:60px}
  #hotbar{bottom:6px;gap:3px;padding:4px}
- .slot{width:40px;height:40px;border-width:2px}.slot svg{width:24px;height:24px}
+ .slot{width:38px;height:40px;border-width:2px;padding:2px}.slot svg{width:23px;height:23px}
  .slot .count{font-size:13px}.slot .key{font-size:9px}
  #resBar{bottom:56px;font-size:11px;padding:3px 9px}
  #msg{bottom:258px;font-size:15px}
@@ -95,7 +102,7 @@ input,select{width:100%;padding:11px;margin:5px 0;border:2px solid #333;border-r
 @media(pointer:coarse) and (orientation:landscape){
  #joy{left:22px;bottom:18px}
  #padBtns{right:18px;bottom:10px}
- #hotbar{bottom:8px}.slot{width:44px;height:44px}
+ #hotbar{bottom:8px}.slot{width:42px;height:44px;padding:2px}.slot svg{width:27px;height:27px}
  #resBar{bottom:82px}
  #top{max-width:34vw}
  #msg{bottom:104px}
@@ -103,6 +110,7 @@ input,select{width:100%;padding:11px;margin:5px 0;border:2px solid #333;border-r
  #shop.hidden{display:none}
  #shop b,#shop #res,#shop .sub{grid-column:1/-1}
  #shop button{margin:0;padding:8px 6px;font-size:12px}
+ #feed{top:96px;left:56px;font-size:11px;max-width:34vw}
  #btnView{right:64px;top:8px;padding:7px 8px;font-size:11px}
  #shopToggle{width:46px;height:46px;font-size:21px}
  #btnPadMode{left:162px;bottom:18px}
@@ -113,19 +121,18 @@ input,select{width:100%;padding:11px;margin:5px 0;border:2px solid #333;border-r
 </style></head><body>
 <div id="hud">
 <div id="top">Bedwars</div>
+<div id="feed"></div>
 <div id="rotateHint">Rotate phone for controller layout</div>
 <div id="cross">+</div>
 <button id="btnView" title="Camera view (F5)">👁 FPP</button>
-<div id="shopWrap"><button id="shopToggle" title="Shop">🛒</button>
-<div id="shop"><b>Shop</b><div id="res"></div>
-<button data-buy="wool">🧱 Wool x16 - 4 iron</button>
-<button data-buy="sword">⚔ Sword+ - 10 iron</button>
-<button data-buy="armor">🛡 Armor - 12 gold</button>
-<button data-buy="heal">🍎 Heal apple - 3 gold</button>
-<button data-buy="tnt">🧨 TNT - 4 gold</button>
-<div class="sub" style="margin:6px 0 0">Iron and gold at your island generator, emeralds in the middle.</div>
+<div id="shopWrap"><button id="shopToggle" title="Shop (Tab items, U upgrades)">🛒</button>
+<div id="shop"><div id="shopTabs">
+<button id="tabItems" class="on">🧑 Item Shop</button>
+<button id="tabUpgrades">💎 Team Upgrades</button>
+</div><div id="res"></div><div id="shopGrid"></div>
+<div class="sub" style="margin:6px 0 0">Hypixel style: iron and gold at your forge, diamonds on the side islands for team upgrades, emeralds in the middle. Armor and shears are permanent. Q cycles block and potion type.</div>
 </div></div>
-<div id="lockHint">🖱 Click to capture mouse<br><small>WASD move · mouse look · left hit · right block · Space jump · Ctrl sprint · Shift sneak · Tab shop · F5 view · Esc release</small></div>
+<div id="lockHint">🖱 Click to capture mouse<br><small>WASD move · mouse look · left hit · right block · Space jump · Ctrl sprint · Shift sneak · Tab item shop · U upgrades · Q cycle · F5 view · Esc release</small></div>
 <div id="msg"></div>
 <div id="resBar"></div>
 <div id="hotbar"></div>
@@ -143,7 +150,7 @@ input,select{width:100%;padding:11px;margin:5px 0;border:2px solid #333;border-r
 </div></div>
 </div>
 <div id="menu"><div class="card">
-<h1>🛏️ Bedwars</h1><div class="sub">Antler &amp; Paw Labs. Protect your bed, bridge with wool, break theirs. You respawn only while your bed lives.</div>
+<h1>🛏️ Bedwars</h1><div class="sub">Antler &amp; Paw Labs. Hypixel style: protect your bed, first rush your neighbour, collect diamonds for team upgrades and emeralds in the middle. You respawn in 5 seconds only while your bed lives.</div>
 <label>Nickname</label><input id="nick" maxlength="16" value="puppy">
 <label>Mode</label><select id="mode"></select><div id="modedesc" class="sub"></div>
 <button class="big" id="quick">⚡ Quick Match (public queue)</button>
@@ -152,13 +159,13 @@ input,select{width:100%;padding:11px;margin:5px 0;border:2px solid #333;border-r
 <input id="code" maxlength="6" placeholder="ROOM CODE" style="text-transform:uppercase">
 <button class="big pink" id="join">Join room code</button>
 <button class="big alt" id="solo">Solo vs bots</button>
-<div class="sub">Desktop Minecraft controls: first person camera with hand and hotbar, click captures the mouse (pointer lock), WASD move, mouse look, left click hit, right click place block, Space jump, Ctrl sprint, Shift sneak, 1 to 5 and wheel hotbar, Tab shop, F5 switches first and third person, Esc releases cursor.<br>
-Phone Bedrock controls: first person, eye button switches view, left joystick or D-pad, drag right side for camera, tap right side to hit, hold right side to place blocks, jump, sneak with edge guard, sprint, tap hotbar. Landscape works best. Multiplayer needs no server and no account, bots fill empty slots.</div>
+<div class="sub">Desktop Minecraft controls: first person camera with hand and hotbar, click captures the mouse (pointer lock), WASD move, mouse look, left click hit, right click place block, Space jump, Ctrl sprint, Shift sneak, 1 to 9 and wheel hotbar, Tab item shop, U team upgrades, Q cycles block and potion type, F5 switches first and third person, Esc releases cursor.<br>
+Phone Bedrock controls: first person, eye button switches view, left joystick or D-pad, drag right side for camera, tap right side to hit, hold right side to place blocks, jump, sneak with edge guard, sprint, tap hotbar slots for sword, blocks, tools, TNT, apple, fireball, pearl and potion, tap the selected block or potion slot again to cycle type. Landscape works best. Multiplayer needs no server and no account, bots fill empty slots.</div>
 </div></div>
 <script type="module">
 import * as THREE from './vendor/three.module.js';
 import { MODES, modeById } from './modes.js';
-import { roomCode, matchGroup, assignSlots, COLORS, QUALITY_LEVELS, initialQuality, nextQuality, attackDamage, shouldRespawn, isTerrainCell, resolvePlacementTarget, scaffoldTarget } from './logic.mjs';
+import { roomCode, matchGroup, assignSlots, COLORS, QUALITY_LEVELS, initialQuality, nextQuality, attackDamage, shouldRespawn, isTerrainCell, resolvePlacementTarget, scaffoldTarget, RESPAWN_SECONDS, SWORD_TIERS, ARMOR_TIERS, BLOCK_TYPES, breakTime, blastBreaks, ITEM_SHOP, SWORD_PRICES, ARMOR_PRICES, TOOL_PRICES, TEAM_UPGRADES, FORGE_NAMES, FORGE_MULTIPLIERS, EVENT_SCHEDULE, nextEvent, formatClock, generatorInterval } from './logic.mjs';
 const $=id=>document.getElementById(id);
 const msg=t=>{ $('msg').textContent=t; };
 const sel=$('mode'); MODES.forEach(m=>{const o=document.createElement('option');o.value=m.id;o.textContent=m.name;sel.append(o)});
@@ -169,12 +176,21 @@ const COLORHEX={red:0xe63946,blue:0x4361ee,green:0x2a9d3f,yellow:0xffd60a,pink:0
 const COARSE=matchMedia('(pointer:coarse)').matches;
 let mode=modeById(sel.value), scene,camera,renderer,clock,sun,clouds=[],crystals=[],ghost,ghostEdge;
 let me=null, players=new Map(), blocks=new Map(), beds=[], islands=[], colliders=[], particles=[], tnts=[];
+function feed(t){ const d=document.createElement('div'); d.textContent=t; const f=$('feed');
+  f.append(d); while(f.children.length>6) f.firstChild.remove();
+  setTimeout(()=>{ d.style.opacity='.55'; },6000); setTimeout(()=>d.remove(),11000); }
 let net=null, isHost=false, started=false;
 let keys={}, yaw=0, pitch=.12, camDist=8, viewMode=0, hand=null, handCube=null, handSword=null, handSwing=0, handKey='';
 // viewMode 0 FPP, 1 TPP back, 2 TPP front (F5)
 let joyVec={x:0,y:0}, sprintTouch=false, sneakTouch=false, dpadMode=false;
-let iron=4,gold=0,emerald=0, sword=1, armor=0, genT=0;
-const inv={wool:32,tnt:0,heal:0};
+let iron=0,gold=0,diamond=0,emerald=0, sword=1, armor=0, genT=0;
+// Hypixel start, web pace: wooden sword, leather armor, 16 wool for the first rush.
+const inv={wool:16,clay:0,glass:0,endstone:0,wood:0,obsidian:0,tnt:0,heal:0,fireball:0,pearl:0,speed:0,jump:0,invis:0};
+let blockType='wool', potionType='speed', shears=false, pickTier=0, axeTier=0, kbStick=false, kbActive=false;
+const upgrades={sharp:0,prot:0,haste:0,forge:0,healpool:0,trap:0};
+const effects={speedUntil:0,jumpUntil:0,invisUntil:0};
+let matchT=0, eventIdx=0, diaTier=0, emTier=0, diaGenT=0, emGenT=0, forgeEmeraldT=0, healPoolT=0;
+let diamondGens=[], projectiles=[], dragon=null, dragonT=0, shopTab='items';
 let quality=initialQuality({coarse:COARSE,width:innerWidth}), fpsNow=0, fpsFrames=0, fpsStart=performance.now(), goodWindows=0, frameNo=0;
 const blockCols=new Map();
 let attackCd=0, placeCd=0, jumpBuffer=0, coyote=0, grounded=false, msgCd=0;
@@ -210,21 +226,39 @@ const ICONS={
  wool:'<svg viewBox="0 0 32 32"><path d="M16 3 L28 9 L16 15 L4 9 Z" fill="#ffb3c8" stroke="#222" stroke-width="2"/><path d="M4 9 L16 15 L16 29 L4 23 Z" fill="#ff8fab" stroke="#222" stroke-width="2"/><path d="M28 9 L16 15 L16 29 L28 23 Z" fill="#e56b8c" stroke="#222" stroke-width="2"/><path d="M8 12 L12 14 M20 14 L24 12" stroke="#fff" stroke-width="2"/></svg>',
  tnt:'<svg viewBox="0 0 32 32"><rect x="6" y="9" width="20" height="19" fill="#e63946" stroke="#222" stroke-width="2"/><rect x="6" y="15" width="20" height="7" fill="#fff3d6"/><text x="16" y="21" font-size="7" font-weight="900" text-anchor="middle">TNT</text><path d="M16 9 Q18 3 24 4" fill="none" stroke="#8a5a2b" stroke-width="2"/><path d="M24 2 l1 3 M27 4 l-3 1" stroke="#ffd166" stroke-width="2"/></svg>',
  heal:'<svg viewBox="0 0 32 32"><path d="M16 11 C10 5 4 10 5 17 C6 25 12 29 16 27 C20 29 26 25 27 17 C28 10 22 5 16 11Z" fill="#e63946" stroke="#222" stroke-width="2"/><path d="M16 10 Q17 5 21 3" fill="none" stroke="#8a5a2b" stroke-width="2"/><path d="M18 6 Q24 2 26 7 Q21 10 18 6Z" fill="#2a9d3f" stroke="#222"/><ellipse cx="11" cy="15" rx="3" ry="5" fill="#fff8"/></svg>',
+ pick:'<svg viewBox="0 0 32 32"><path d="M5 12 Q16 2 28 8 L26 12 Q16 7 8 15 Z" fill="#b8c7dd" stroke="#222" stroke-width="2"/><path d="M15 11 L10 27" stroke="#8a5a2b" stroke-width="4"/></svg>',
+ axe:'<svg viewBox="0 0 32 32"><path d="M12 4 L26 8 L22 20 L12 16 Z" fill="#b8c7dd" stroke="#222" stroke-width="2"/><path d="M14 10 L9 28" stroke="#8a5a2b" stroke-width="4"/></svg>',
+ fireball:'<svg viewBox="0 0 32 32"><circle cx="16" cy="18" r="10" fill="#fb8500" stroke="#222" stroke-width="2"/><path d="M16 3 Q22 10 18 15 Q13 9 16 3Z" fill="#ffd166" stroke="#222"/><circle cx="13" cy="17" r="3" fill="#fff3d6"/></svg>',
+ pearl:'<svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="10" fill="#1d7a6f" stroke="#222" stroke-width="2"/><path d="M9 12 Q16 6 23 12 M9 21 Q16 27 23 21" stroke="#7be0d3" fill="none" stroke-width="2"/><circle cx="12" cy="11" r="2.5" fill="#d8fff8"/></svg>',
+ potion:'<svg viewBox="0 0 32 32"><path d="M13 3 h6 v6 l5 7 q3 11 -8 11 q-11 0 -8 -11 l5 -7Z" fill="#c77dff" stroke="#222" stroke-width="2"/><path d="M10 20 h12" stroke="#fff" stroke-width="3"/></svg>',
  armor:'<svg viewBox="0 0 32 32"><path d="M10 4 L4 8 L7 14 L9 12 L9 27 L23 27 L23 12 L25 14 L28 8 L22 4 Q16 9 10 4Z" fill="#b8c7dd" stroke="#222" stroke-width="2"/><path d="M9 18 L23 18 M16 10 L16 27" stroke="#5b6b82" stroke-width="2"/></svg>'};
 const SLOTS=[
- {id:'sword',name:'Sword',count:()=> 'lv'+sword},
- {id:'wool',name:'Wool',count:()=>inv.wool},
- {id:'tnt',name:'TNT',count:()=>inv.tnt},
- {id:'heal',name:'Apple',count:()=>inv.heal},
- {id:'armor',name:'Armor',count:()=>armor}];
+ {id:'sword',name:()=>kbActive?'Knockback Stick':SWORD_TIERS[sword-1],count:()=>kbActive?'KB':sword},
+ {id:'wool',name:()=>BLOCK_TYPES[blockType].name,count:()=>inv[blockType]},
+ {id:'pick',name:()=>'Pickaxe '+(pickTier||'none'),count:()=>pickTier||''},
+ {id:'axe',name:()=>'Axe '+(axeTier||'none')+(shears?' + Shears':''),count:()=>axeTier||(shears?'✂':'')},
+ {id:'tnt',name:()=>'TNT',count:()=>inv.tnt},
+ {id:'heal',name:()=>'Golden Apple',count:()=>inv.heal},
+ {id:'fireball',name:()=>'Fireball',count:()=>inv.fireball},
+ {id:'pearl',name:()=>'Ender Pearl',count:()=>inv.pearl},
+ {id:'potion',name:()=>potionType+' potion',count:()=>inv[potionType]}];
 let selected=1; // wool first, bridging is the game
 const slotEls=SLOTS.map((s,i)=>{
   const b=document.createElement('button'); b.className='slot'; b.title=s.name;
-  b.innerHTML='<span class="key">'+(i+1)+'</span>'+ICONS[s.id]+'<span class="count"></span><span class="name">'+s.name+'</span>';
-  b.addEventListener('pointerdown',e=>{e.preventDefault(); selectSlot(i);});
+  b.innerHTML='<span class="key">'+(i+1)+'</span>'+ICONS[s.id]+'<span class="count"></span><span class="name"></span>';
+  b.addEventListener('pointerdown',e=>{e.preventDefault(); if(i===selected) cycleSelected(); else selectSlot(i);});
   $('hotbar').append(b); return b;
 });
 function selectSlot(i){ selected=(i+SLOTS.length)%SLOTS.length; updateHud(); }
+function cycleSelected(){ const id=selectedId();
+  if(id==='sword'&&kbStick){ kbActive=!kbActive; msg(kbActive?'Knockback Stick':'Sword'); }
+  if(id==='wool'){ const owned=Object.keys(BLOCK_TYPES).filter(t=>inv[t]>0);
+    if(owned.length) blockType=owned[(owned.indexOf(blockType)+1)%owned.length];
+    msg('Block: '+BLOCK_TYPES[blockType].name+' x'+inv[blockType]); }
+  if(id==='potion'){ const owned=['speed','jump','invis'].filter(t=>inv[t]>0);
+    if(owned.length) potionType=owned[(owned.indexOf(potionType)+1)%owned.length];
+    msg('Potion: '+potionType+' x'+inv[potionType]); }
+  updateHud(); }
 function selectedId(){ return SLOTS[selected].id; }
 // ---------- matchmaking ----------
 let lobby=null, lobbyTimer=0;
@@ -268,8 +302,9 @@ async function startGame(code){
         if(!begun&&humanIds.length>=2) setTimeout(begin,1500); }
       if(d.type==='state'&&d.id!==selfId) applyRemote(d);
       if(d.type==='states') for(const st of d.list) if(st.id!==selfId) applyRemote(st);
-      if(d.type==='block') placeBlock(d.x,d.y,d.z,d.color,false);
-      if(d.type==='boom') explodeAt(d.x,d.y,d.z,false);
+      if(d.type==='block') placeBlock(d.x,d.y,d.z,d.color,false,d.btype||'wool');
+      if(d.type==='break') removeBlock(d.key,false);
+      if(d.type==='boom') explodeAt(d.x,d.y,d.z,false,d.power||3);
       if(d.type==='hit'&&me){ if(d.target===selfId) damage(me,d.dmg,d.from);
         else if(isHost){ const t=players.get(d.target); if(t&&t.bot) damage(t,d.dmg,d.from); } }
       if(d.type==='bed') breakBed(d.team,false);
@@ -277,6 +312,7 @@ async function startGame(code){
     net={selfId,
       sendStates:list=>chan.send({type:'states',list}),
       sendBlock:d=>chan.send({type:'block',...d}),
+      sendBreak:d=>chan.send({type:'break',...d}),
       sendBoom:d=>chan.send({type:'boom',...d}),
       sendHit:d=>chan.send({type:'hit',...d}),
       sendBed:d=>chan.send({type:'bed',...d})};
@@ -321,6 +357,17 @@ const TEX={
    speckle(x,r,['#3c8a3c','#256025','#4da34d','#1d4d1d'],420,4); },53),
  sand:makeTex((x,r)=>{ x.fillStyle='#e6d29a'; x.fillRect(0,0,64,64);
    speckle(x,r,['#d9c284','#f2e2b2','#cbb476'],280,3); },67),
+ clay:makeTex((x,r)=>{ x.fillStyle='#9c6b5a'; x.fillRect(0,0,64,64);
+   speckle(x,r,['#8a5a4a','#b07d68','#7a4f40'],260,4);
+   x.strokeStyle='#6e4536'; x.lineWidth=2; x.strokeRect(3,3,58,58); },71),
+ glass:makeTex((x,r)=>{ x.fillStyle='#dff6ff'; x.fillRect(0,0,64,64);
+   x.strokeStyle='#ffffff'; x.lineWidth=4; x.strokeRect(2,2,60,60);
+   x.strokeStyle='#9fd8ef'; x.lineWidth=3; x.beginPath(); x.moveTo(10,54); x.lineTo(34,10); x.moveTo(28,58); x.lineTo(54,16); x.stroke(); },73),
+ endstone:makeTex((x,r)=>{ x.fillStyle='#e3dda8'; x.fillRect(0,0,64,64);
+   speckle(x,r,['#cfc78e','#f2ecc0','#bdb67e'],340,4); },79),
+ obsidian:makeTex((x,r)=>{ x.fillStyle='#241332'; x.fillRect(0,0,64,64);
+   speckle(x,r,['#3a1f52','#170b24','#55306e'],260,4);
+   x.strokeStyle='#7b4fa6'; x.lineWidth=2; x.strokeRect(4,4,56,56); },83),
 };
 TEX.grass.repeat.set(5,5); TEX.dirt.repeat.set(3,3); TEX.stone.repeat.set(2,2);
 TEX.planks.repeat.set(2,2); TEX.leaves.repeat.set(2,2); TEX.sand.repeat.set(5,5);
@@ -449,7 +496,7 @@ function init3d(){
   clock=new THREE.Clock();
 }
 function islandPos(i,total){ const a=i/total*Math.PI*2; return [Math.cos(a)*30,0,Math.sin(a)*30]; }
-function makeIsland(x,z,r,colorName,isCenter){
+function makeIsland(x,z,r,colorName,isCenter,bare=false){
   const g=new THREE.Group(); g.position.set(x,0,z); scene.add(g);
   const top=box(g,0,-.5,0,r*2,1,r*2,isCenter?'sand':'grass',{collider:true});
   top.userData.island=true;
@@ -458,11 +505,13 @@ function makeIsland(x,z,r,colorName,isCenter){
   box(g,0,-4.8,0,r*.55,1.8,r*.55,'stone');
   box(g,0,-6.6,0,r*.22,2,r*.22,'stone');
   if(colorName) box(g,0,.06,r-.6,r*1.5,.12,.7,'wool:'+colorName); // team carpet stripe
-  // tree
+  // tree, skipped on bare generator islands so the crystal stays visible
   const tx=-r+1.6,tz=-r+1.8;
+  if(!bare){
   box(g,tx,1.1,tz,.55,2.2,.55,'planks',{cast:true});
   box(g,tx,3,tz,2.4,1.7,2.4,'leaves',{cast:true});
   box(g,tx,4.2,tz,1.5,1.1,1.5,'leaves',{cast:true});
+  }
   // flowers and grass tufts, hand placed
   const fr=seededRand(Math.floor((x+60)*10+(z+60)));
   const petal=[0xff70a6,0xffd60a,0xffffff,0xff8c42];
@@ -532,6 +581,15 @@ function setupMatch(humanIds,selfId){
   isHost=!net||[...humanIds].sort()[0]===selfId;
   makeIsland(0,0,6.5,null,true);
   makeGenerator(0,0,0x2a9d3f,'emerald');
+  // Hypixel map layout: 4 diamond generator islands between the bases,
+  // emerald generators in the middle, forge at home.
+  diamondGens=[];
+  for(let i=0;i<4;i++){
+    const a=(i+.5)/4*Math.PI*2, dx=Math.cos(a)*20, dz=Math.sin(a)*20;
+    makeIsland(dx,dz,3.4,null,false,true);
+    makeGenerator(dx,dz,0x5ff2e0,'diamond');
+    diamondGens.push({x:dx,z:dz});
+  }
   slots.forEach((s,i)=>{
     const [x,,z]=islandPos(i,slots.length);
     makeIsland(x,z,5.5,s.color,false);
@@ -542,13 +600,19 @@ function setupMatch(humanIds,selfId){
     const p={id:s.human||('bot'+s.team),team:s.team,color:s.color,bot:s.bot,
       nick:s.human===selfId?$('nick').value:(s.bot?('bot '+s.color):'player '+s.color),
       pos:new THREE.Vector3(x,1,z+2.4),vel:new THREE.Vector3(),hp:20,alive:true,deadT:0,eliminated:false,
-      mesh:makeAvatar(s.color),aiT:Math.random()*2,target:null,stage:0,atkCd:0,invuln:0,faceYaw:0};
+      mesh:makeAvatar(s.color),aiT:Math.random()*2,target:null,stage:0,atkCd:0,invuln:0,faceYaw:0,
+      role:s.bot?(['rusher','mid','defender'][s.team%3]):'human',armorTier:s.bot&&s.team%3===2?1:0,slowUntil:0};
     players.set(p.id,p);
     if(s.human===selfId) me=p;
   });
+  // Defender bots build a wool bed defense, like a doubles teammate.
+  // Fortress style modes get a clay layer instead.
+  for(const p of players.values())
+    if(p.bot&&p.role==='defender') buildBedDefense(beds[p.team],p.color,mode.bedHp>=5?'clay':'wool');
   if(!me) me=[...players.values()][0];
   yaw=Math.atan2(-me.pos.x,-me.pos.z); pitch=.12; viewMode=0; updateViewBtn(); // face the middle, first person
-  msg(mode.name+' - protect your '+me.color+' bed! Bridge with wool, green ghost shows where a block lands.');
+  msg(mode.name+' - protect your '+me.color+' bed! First rush, diamonds on side islands, emeralds in the middle.');
+  feed('Bed Wars: last team standing wins'); feed('Diamond generators are on the side islands');
   updateHud(); updateLockHint();
 }
 // ---------- world rules ----------
@@ -563,19 +627,35 @@ function groundTop(x,z){
   return g;
 }
 const blockKey=(x,y,z)=>x+','+y+','+z;
-function placeBlock(x,y,z,color,broadcast=true){
+function blockMaterial(type,color){
+  return type==='wool'?'wool:'+color:(type==='wood'?'planks':type);
+}
+function placeBlock(x,y,z,color,broadcast=true,type='wool'){
   if(isTerrainCell(x,y,z,islands)) return false; // never replace island grass
   const k=blockKey(x,y,z); if(blocks.has(k)) return false;
-  const mesh=box(scene,x,y,z,1,1,1,'wool:'+color,{cast:true,collider:true});
+  const mesh=box(scene,x,y,z,1,1,1,blockMaterial(type,color),{cast:true,collider:true});
   mesh.userData.pop=0; mesh.scale.set(.6,.6,.6);
-  blocks.set(k,{x,y,z,color,mesh});
+  blocks.set(k,{x,y,z,color,type,mesh});
   const ck=x+','+z,top=y+.5;
   if(top>(blockCols.get(ck)??-100)) blockCols.set(ck,top);
-  if(broadcast&&net) net.sendBlock({x,y,z,color});
+  if(broadcast&&net) net.sendBlock({x,y,z,color,btype:type});
   return true;
 }
-function removeBlock(k){
+function buildBedDefense(bed,color,type='wool'){
+  if(!bed) return;
+  for(let dx=-1;dx<=1;dx++) for(let dz=-2;dz<=2;dz++){
+    if(Math.abs(dx)<1&&Math.abs(dz)<2) continue; // ring around the bed
+    placeBlock(Math.round(bed.x+dx),.5,Math.round(bed.z+dz),color,true,type);
+  }
+}
+function bedDefended(bed){
+  for(const b of blocks.values())
+    if(Math.abs(b.x-bed.x)<=1.6&&Math.abs(b.z-bed.z)<=2.6&&b.y>0&&b.y<2) return b;
+  return null;
+}
+function removeBlock(k,broadcast=false){
   const b=blocks.get(k); if(!b) return;
+  if(broadcast&&net) net.sendBreak({key:k});
   scene.remove(b.mesh);
   colliders=colliders.filter(c=>c!==b.mesh);
   blocks.delete(k);
@@ -641,7 +721,7 @@ function computeGhost(){
   const insideMe=Math.abs(t.x-me.pos.x)<.8&&Math.abs(t.z-me.pos.z)<.8&&
     t.y+.5>me.pos.y-1&&t.y-.5<me.pos.y+1.6;
   ghostOccupied=occupied;
-  ghostValid=!occupied&&!insideMe&&inv.wool>0;
+  ghostValid=!occupied&&!insideMe&&inv[blockType]>0;
   ghost.visible=true;
   ghost.position.set(t.x,t.y,t.z);
   ghost.material.color.set(ghostValid?0x7be0a3:0xff5555);
@@ -649,21 +729,21 @@ function computeGhost(){
 }
 function placeInFront(){
   if(!me||!me.alive||placeCd>0) return;
-  if(inv.wool<=0){ if(msgCd<=0){msg('No wool left. Buy more in the shop.'); msgCd=2;} blip(160,.1); return; }
+  if(inv[blockType]<=0){ if(msgCd<=0){msg('No '+BLOCK_TYPES[blockType].name+' left. Buy blocks in the shop, Q cycles type.'); msgCd=2;} blip(160,.1); return; }
   computeGhost();
   if(!ghostValid||!ghostTarget){
     if(msgCd<=0&&!ghostOccupied){ msg('Cannot place there, aim at a block side or bridge ahead.'); msgCd=2; }
     blip(160,.08); return;
   }
   const t=ghostTarget;
-  if(placeBlock(t.x,t.y,t.z,me.color)){
-    inv.wool--; placeCd=.11; handSwing=Math.max(handSwing,.7); selectSlot(1);
+  if(placeBlock(t.x,t.y,t.z,me.color,true,blockType)){
+    inv[blockType]--; placeCd=.11; handSwing=Math.max(handSwing,.7); selectSlot(1);
     burst(t.x,t.y+.5,t.z,COLORHEX[me.color],5,1.6);
     blip(620,.06,'square',.035);
     updateHud();
   }
 }
-function breakBed(team,broadcast=true){
+function breakBed(team,broadcast=true,by=null){
   const bed=beds[team]; if(!bed||!bed.alive||bed.hitCd>0) return false;
   bed.hitCd=.5; bed.hp--; bed.shake=.35;
   burst(bed.x,1.1,bed.z,COLORHEX[bed.color],16,3.4);
@@ -672,6 +752,7 @@ function breakBed(team,broadcast=true){
   else{
     bed.alive=false; bed.mesh.rotation.z=.55; bed.mesh.position.y=-.25;
     msg('💥 '+bed.color+' bed destroyed! No more respawn for '+bed.color+'.');
+    feed('BED DESTRUCTION > '+bed.color+' bed was destroyed'+(by?' by '+by:'')+'!');
     if(broadcast&&net) net.sendBed({team});
   }
   updateHud();
@@ -679,14 +760,14 @@ function breakBed(team,broadcast=true){
 }
 function damage(p,dmg,from){
   if(!p.alive||p.invuln>0) return;
-  const real=Math.max(1,dmg-(p===me?armor:0));
+  const real=Math.max(1,dmg-(p===me?armor+upgrades.prot:(p.armorTier||0)));
   p.hp-=real; p.invuln=.3;
   if(from){ p.lastHitBy=from; p.lastHitAt=performance.now(); }
   burst(p.pos.x,p.pos.y+.6,p.pos.z,0xff5555,8,2.6);
   if(p===me) blip(140,.12,'sawtooth',.05);
   if(from){ const f=players.get(from);
     if(f){ const d=p.pos.clone().sub(f.pos).setY(0);
-      if(d.lengthSq()>0){ d.normalize(); p.vel.add(d.multiplyScalar(6.5)); p.vel.y=Math.max(p.vel.y,4.2); } } }
+      if(d.lengthSq()>0){ d.normalize(); p.vel.add(d.multiplyScalar(p.kbBoost?13:6.5)); p.vel.y=Math.max(p.vel.y,p.kbBoost?5.5:4.2); p.kbBoost=false; } } }
   if(p.hp<=0) kill(p,from);
   updateHud();
 }
@@ -697,12 +778,23 @@ function kill(p,from){
   if(p===me) $('shop').classList.add('hidden');
   burst(p.pos.x,p.pos.y+.5,p.pos.z,COLORHEX[p.color],18,3.6);
   p.alive=false; p.mesh.visible=false; p.vel.set(0,0,0);
+  const voidKill=!killer&&p.pos.y<-10;
+  if(p===me){
+    // Hypixel death: resources and consumables drop, sword and tools
+    // downgrade one tier, armor and shears are permanent.
+    iron=gold=diamond=emerald=0;
+    for(const k of Object.keys(inv)) inv[k]=0;
+    sword=Math.max(1,sword-1); pickTier=Math.max(0,pickTier-1); axeTier=Math.max(0,axeTier-1);
+    kbActive=false;
+  }
   if(bed&&bed.alive){
-    p.deadT=3;
-    msg(p===me?'You died. Respawning in 3s, your bed still lives.':p.nick+' died, respawn in 3s.');
+    p.deadT=RESPAWN_SECONDS;
+    feed(p.nick+(voidKill?' fell into the void':killer?' was killed by '+killer.nick:' died'));
+    msg(p===me?'You died. Respawning in '+RESPAWN_SECONDS+'s, your bed still lives.':p.nick+' died, respawn in '+RESPAWN_SECONDS+'s.');
   }else{
     p.eliminated=true; p.deadT=0;
     msg('☠️ FINAL KILL! '+p.nick+' eliminated'+(killer?' by '+killer.nick:'')+'!');
+    feed(p.nick+(voidKill?' fell into the void':killer?' was killed by '+killer.nick:' died')+'. FINAL KILL!');
     const aliveTeams=[...new Set([...players.values()].filter(q=>!q.eliminated).map(q=>q.team))];
     if(aliveTeams.length===1){
       const w=[...players.values()].find(q=>q.team===aliveTeams[0]);
@@ -724,21 +816,21 @@ function respawn(p){
   burst(p.pos.x,p.pos.y+.5,p.pos.z,0xffffff,12,2.4);
   updateHud();
 }
-function explodeAt(x,y,z,broadcast=true){
+function explodeAt(x,y,z,broadcast=true,power=3){
   burst(x,y,z,0xff8c42,42,6); burst(x,y,z,0x555555,24,4);
   blip(70,.4,'sawtooth',.09);
   for(const [k,b] of [...blocks])
-    if(Math.hypot(b.x-x,b.y-y,b.z-z)<2.6) removeBlock(k);
+    if(Math.hypot(b.x-x,b.y-y,b.z-z)<(power>=3?2.6:2.1)&&blastBreaks(b.type||'wool',power)) removeBlock(k,broadcast);
   for(const bed of beds)
-    if(bed&&bed.alive&&Math.hypot(bed.x-x,1-y,bed.z-z)<3.4){ bed.hitCd=0; breakBed(bed.team,broadcast); }
+    if(bed&&bed.alive&&Math.hypot(bed.x-x,1-y,bed.z-z)<3.4&&!bedDefended(bed)){ bed.hitCd=0; breakBed(bed.team,broadcast); }
   for(const p of players.values()){
     if(!p.alive) continue;
     const d=p.pos.distanceTo(new THREE.Vector3(x,y,z));
     if(d<5){ const dir=p.pos.clone().sub(new THREE.Vector3(x,y,z)).normalize();
       p.vel.add(dir.multiplyScalar(9)); p.vel.y=Math.max(p.vel.y,6);
-      if(p.bot||p===me||!net) damage(p,7,null); }
+      if(p.bot||p===me||!net) damage(p,power>=3?7:5,null); }
   }
-  if(broadcast&&net) net.sendBoom({x,y,z});
+  if(broadcast&&net) net.sendBoom({x,y,z,power});
 }
 function useTnt(){
   if(inv.tnt<=0){ msg('No TNT. Buy it in the shop for 4 gold.'); return; }
@@ -753,6 +845,54 @@ function useTnt(){
   msg('TNT lit, run!');
   updateHud();
 }
+function throwProjectile(kind){
+  if(inv[kind]<=0){ msg('No '+kind+' left. Buy it in the shop.'); return; }
+  inv[kind]--; attackCd=.5; handSwing=1;
+  const dir=new THREE.Vector3(Math.sin(yaw)*Math.cos(pitch),-Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch));
+  const mesh=new THREE.Mesh(new THREE.SphereGeometry(kind==='pearl'?.22:.34,10,8),
+    new THREE.MeshBasicMaterial({color:kind==='pearl'?0x1d7a6f:0xfb8500}));
+  mesh.position.set(me.pos.x+dir.x,me.pos.y+1.2,me.pos.z+dir.z);
+  scene.add(mesh);
+  projectiles.push({kind,mesh,vel:dir.multiplyScalar(kind==='pearl'?21:27).add(new THREE.Vector3(0,kind==='pearl'?4:1,0))});
+  blip(kind==='pearl'?700:300,.12,'triangle',.05);
+  msg(kind==='pearl'?'Ender pearl thrown!':'Fireball!');
+  updateHud();
+}
+function drinkPotion(){
+  if(inv[potionType]<=0){ msg('No '+potionType+' potion. Buy potions for emeralds, Q cycles type.'); return; }
+  inv[potionType]--; attackCd=.6; handSwing=1;
+  if(potionType==='speed') effects.speedUntil=matchT+45;
+  if(potionType==='jump') effects.jumpUntil=matchT+45;
+  if(potionType==='invis') effects.invisUntil=matchT+30;
+  burst(me.pos.x,me.pos.y+1,me.pos.z,0xc77dff,16,2.4);
+  blip(920,.16,'sine',.05);
+  msg('🧪 '+potionType+' potion active'+(potionType==='invis'?' 30s, bots lose you':' 45s'));
+  updateHud();
+}
+let breakState={key:null,progress:0};
+function breakBlockInFront(fx,fz){
+  let best=null,bk=null,bd=4.6;
+  for(const [k,b] of blocks){
+    const dx=b.x-me.pos.x,dz=b.z-me.pos.z,d=Math.hypot(dx,dz);
+    if(d<bd&&Math.abs(b.y-me.pos.y)<2.6&&(dx*fx+dz*fz)/(d||1)>.3){ bd=d; best=b; bk=k; }
+  }
+  if(!best){ breakState={key:null,progress:0}; return false; }
+  if(breakState.key!==bk) breakState={key:bk,progress:0};
+  const need=breakTime(best.type||'wool',{shears,pickTier,axeTier,haste:upgrades.haste});
+  breakState.progress+=attackCd>0?.38:.38;
+  burst(best.x,best.y+.5,best.z,0xffffff,3,1.2);
+  if(breakState.progress>=need){
+    removeBlock(bk,true);
+    burst(best.x,best.y+.5,best.z,COLORHEX[best.color]||0xffffff,12,2.6);
+    blip(500,.08,'square',.05);
+    breakState={key:null,progress:0};
+  }else if(msgCd<=0){
+    msg('Breaking '+BLOCK_TYPES[best.type||'wool'].name+' '+Math.min(99,Math.floor(breakState.progress/need*100))+'%'+
+      ((best.type==='wool'&&!shears)?', shears are faster':(best.type==='obsidian'&&pickTier<3)?', diamond pickaxe wanted':''));
+    msgCd=.5;
+  }
+  return true;
+}
 function attack(){
   if(!me||!me.alive||attackCd>0) return;
   const item=selectedId();
@@ -764,6 +904,8 @@ function attack(){
     blip(880,.12,'sine',.05); msg('🍎 +10 HP'); updateHud(); return;
   }
   if(item==='tnt'){ attackCd=.5; useTnt(); return; }
+  if(item==='fireball'||item==='pearl'){ throwProjectile(item); return; }
+  if(item==='potion'){ drinkPotion(); return; }
   // HIT / E / left click always melee, even with wool selected.
   // Placing is F / right click / BLOCK button, like Minecraft left vs right click.
   attackCd=.38;
@@ -779,68 +921,158 @@ function attack(){
     if(d<bd&&Math.abs(p.pos.y-me.pos.y)<2.4&&facing(p.pos.x,p.pos.z)){ bd=d; best=p; }
   }
   if(best){
-    const dmg=attackDamage(sword);
+    const dmg=kbActive?2:attackDamage(sword)+upgrades.sharp;
+    best.kbBoost=kbActive;
     if(!net||isHost||(!best.bot&&best===me)) damage(best,dmg,me.id);
     else net.sendHit({target:best.id,dmg,from:me.id}); // host applies bot hits, victim applies own
     blip(220,.08,'square',.05);
     msg('Hit '+best.nick+' for '+dmg);
     return;
   }
+  if(breakBlockInFront(fx,fz)) return;
   for(const bed of beds){
     if(bed&&bed.alive&&bed.team!==me.team&&
        Math.hypot(bed.x-me.pos.x,bed.z-me.pos.z)<3.8&&facing(bed.x,bed.z)){
-      breakBed(bed.team); return;
+      if(bedDefended(bed)){ msg('Break the bed defense first, or drop TNT on it.'); return; }
+      breakBed(bed.team,true,me.nick); return;
     }
   }
 }
 // ---------- shop and HUD ----------
-const SHOP={wool:[4,'iron','🧱 Wool x16'],sword:[10,'iron','⚔ Sword+'],armor:[12,'gold','🛡 Armor'],heal:[3,'gold','🍎 Heal apple'],tnt:[4,'gold','🧨 TNT']};
-function refreshShop(){
-  document.querySelectorAll('#shop button').forEach(b=>{
-    const [base,res,label]=SHOP[b.dataset.buy];
-    const cost=Math.ceil(base*mode.shop);
-    const maxed=(b.dataset.buy==='armor'&&armor>=3)||(b.dataset.buy==='sword'&&sword>=5);
-    b.textContent=label+(maxed?' MAX':' - '+cost+' '+res);
-    b.disabled=maxed||!me||!me.alive||(res==='iron'?iron<cost:gold<cost);
-  });
+// Hypixel has two NPCs: Item Shop (iron, gold, emeralds) and Team
+// Upgrades (diamonds). Tab opens items, U opens upgrades.
+const RES_ICON={iron:'⛏',gold:'🪙',emerald:'💎',diamond:'🔷'};
+const resAmount=res=>({iron,gold,emerald,diamond}[res]);
+function pay(cost,res){
+  if(res==='iron') iron-=cost; else if(res==='gold') gold-=cost;
+  else if(res==='emerald') emerald-=cost; else diamond-=cost;
 }
-function toggleShop(){ $('shop').classList.toggle('hidden');
-  if(!$('shop').classList.contains('hidden')&&pointerLocked()) document.exitPointerLock();
-  refreshShop(); updateLockHint(); }
-$('shopToggle').onclick=toggleShop;
-document.querySelectorAll('#shop button').forEach(b=>b.onclick=()=>{
-  if(!me||!me.alive){ msg('Shop works while you are alive.'); return; }
-  if(b.dataset.buy==='armor'&&armor>=3){ msg('Armor already max.'); return; }
-  if(b.dataset.buy==='sword'&&sword>=5){ msg('Sword already max.'); return; }
-  const price=SHOP[b.dataset.buy];
-  const cost=Math.ceil(price[0]*mode.shop);
-  if((price[1]==='iron'&&iron<cost)||(price[1]==='gold'&&gold<cost)){
-    msg('Not enough '+price[1]+', need '+cost+'. Generators are on islands.'); blip(160,.1); return;
+function itemPrice(item){
+  if(item.id==='sword') return SWORD_PRICES[sword]||null;
+  if(item.id==='armor') return ARMOR_PRICES[armor]||null;
+  if(item.id==='pick') return TOOL_PRICES[pickTier]||null;
+  if(item.id==='axe') return TOOL_PRICES[axeTier]||null;
+  return {cost:item.cost,res:item.res};
+}
+function itemMaxed(item){
+  return (item.id==='sword'&&sword>=4)||(item.id==='armor'&&armor>=3)||
+    (item.id==='shears'&&shears)||(item.id==='pick'&&pickTier>=4)||
+    (item.id==='axe'&&axeTier>=4)||(item.id==='kb'&&kbStick);
+}
+function itemLabel(item){
+  if(item.id==='sword') return sword>=4?'Diamond Sword':'⚔ '+(SWORD_TIERS[sword]||'Sword');
+  if(item.id==='armor') return armor>=3?'Diamond Armor':'🛡 '+(ARMOR_TIERS[armor+1]||'Armor')+' (permanent)';
+  if(item.id==='pick') return '⛏ Pickaxe tier '+(pickTier+1);
+  if(item.id==='axe') return '🪓 Axe tier '+(axeTier+1);
+  const icons={wool:'🧱',clay:'🟫',glass:'🪟',endstone:'🟨',wood:'🪵',obsidian:'⬛',kb:'🏏',shears:'✂️',heal:'🍎',fireball:'🔥',tnt:'🧨',pearl:'🟢',speed:'🧪',jump:'🧪',invis:'🧪'};
+  return (icons[item.id]||'')+' '+item.name;
+}
+function buyItem(id){
+  const item=ITEM_SHOP.find(i=>i.id===id); if(!item) return false;
+  if(!me||!me.alive){ msg('Shop works while you are alive.'); return false; }
+  if(itemMaxed(item)){ msg(itemLabel(item)+' already max.'); return false; }
+  const price=itemPrice(item);
+  const cost=Math.ceil(price.cost*mode.shop);
+  if(resAmount(price.res)<cost){
+    msg('Not enough '+price.res+', need '+cost+'. '+(price.res==='emerald'?'Emeralds are in the middle.':'Generators are on islands.'));
+    blip(160,.1); return false;
   }
-  if(price[1]==='iron') iron-=cost; else gold-=cost;
-  if(b.dataset.buy==='wool'){ inv.wool+=16; selectSlot(1); }
-  if(b.dataset.buy==='sword'){ sword++; selectSlot(0); }
-  if(b.dataset.buy==='armor'){ armor=Math.min(3,armor+1); selectSlot(4); }
-  if(b.dataset.buy==='heal'){ inv.heal++; selectSlot(3); }
-  if(b.dataset.buy==='tnt'){ inv.tnt++; selectSlot(2); }
+  pay(cost,price.res);
+  if(BLOCK_TYPES[id]){ inv[id]+=item.amount; blockType=id; selectSlot(1); }
+  else if(id==='sword'){ sword++; kbActive=false; selectSlot(0); }
+  else if(id==='kb'){ kbStick=true; kbActive=true; selectSlot(0); }
+  else if(id==='armor'){ armor=Math.min(3,armor+1); }
+  else if(id==='shears'){ shears=true; selectSlot(3); }
+  else if(id==='pick'){ pickTier++; selectSlot(2); }
+  else if(id==='axe'){ axeTier++; selectSlot(3); }
+  else if(id==='heal'){ inv.heal++; selectSlot(5); }
+  else if(id==='tnt'){ inv.tnt++; selectSlot(4); }
+  else if(id==='fireball'){ inv.fireball++; selectSlot(6); }
+  else if(id==='pearl'){ inv.pearl++; selectSlot(7); }
+  else { inv[id]++; potionType=id; selectSlot(8); }
   blip(990,.1,'sine',.05);
-  msg('Bought '+b.dataset.buy+'. It is in your hotbar.');
-  updateHud(); refreshShop();
-});
+  msg('Bought '+itemLabel(item)+'.');
+  updateHud(); renderShop();
+  return true;
+}
+function buyUpgrade(id){
+  const up=TEAM_UPGRADES.find(u=>u.id===id); if(!up) return false;
+  if(!me||!me.alive){ msg('Upgrades work while you are alive.'); return false; }
+  const level=upgrades[id];
+  if(level>=up.costs.length){ msg(up.name+' already max.'); return false; }
+  const cost=up.costs[level];
+  if(diamond<cost){ msg('Not enough diamonds, need '+cost+'. Diamond generators are on the side islands.'); blip(160,.1); return false; }
+  diamond-=cost; upgrades[id]++;
+  blip(1180,.14,'sine',.06);
+  const extra=id==='forge'?' '+FORGE_NAMES[upgrades.forge]+' online.':id==='trap'?' Trap armed at your bed.':'';
+  msg('💎 '+up.name+' level '+upgrades[id]+'.'+extra);
+  feed(me.nick+' bought '+up.name+' '+upgrades[id]);
+  updateHud(); renderShop();
+  return true;
+}
+function renderShop(){
+  $('tabItems').classList.toggle('on',shopTab==='items');
+  $('tabUpgrades').classList.toggle('on',shopTab==='upgrades');
+  $('res').textContent='⛏ '+iron+' iron · 🪙 '+gold+' gold · 🔷 '+diamond+' diamond · 💎 '+emerald+' emerald';
+  const grid=$('shopGrid'); grid.innerHTML='';
+  if(shopTab==='items'){
+    let cat='';
+    for(const item of ITEM_SHOP){
+      if(item.cat!==cat){ cat=item.cat;
+        const h=document.createElement('div'); h.className='cat'; h.textContent=cat; grid.append(h); }
+      const price=itemPrice(item), maxed=itemMaxed(item);
+      const cost=price?Math.ceil(price.cost*mode.shop):0;
+      const b=document.createElement('button');
+      b.dataset.buy=item.id;
+      b.textContent=itemLabel(item)+(maxed?' MAX':' - '+cost+' '+price.res);
+      b.disabled=maxed||!me||!me.alive||resAmount(price.res)<cost;
+      b.onclick=()=>buyItem(item.id);
+      grid.append(b);
+    }
+  }else{
+    const h=document.createElement('div'); h.className='cat';
+    h.textContent='Team Upgrades, paid in diamonds'; grid.append(h);
+    for(const up of TEAM_UPGRADES){
+      const level=upgrades[up.id], maxed=level>=up.costs.length;
+      const b=document.createElement('button');
+      b.dataset.upgrade=up.id;
+      b.textContent='🔷 '+up.name+' '+'●'.repeat(level)+'○'.repeat(up.costs.length-level)+
+        (maxed?' MAX':' - '+up.costs[level]+' diamond')+' · '+up.desc;
+      b.disabled=maxed||!me||!me.alive||diamond<up.costs[level];
+      b.onclick=()=>buyUpgrade(up.id);
+      grid.append(b);
+    }
+  }
+}
+function refreshShop(){ renderShop(); }
+function toggleShop(tab='items'){
+  const shop=$('shop');
+  if(!shop.classList.contains('hidden')&&(shopTab===tab||tab==='toggle')) shop.classList.add('hidden');
+  else { shopTab=tab==='toggle'?'items':tab; shop.classList.remove('hidden'); }
+  if(!shop.classList.contains('hidden')&&pointerLocked()) document.exitPointerLock();
+  renderShop(); updateLockHint();
+}
+$('shopToggle').onclick=()=>toggleShop('toggle');
+$('tabItems').onclick=()=>{ shopTab='items'; renderShop(); };
+$('tabUpgrades').onclick=()=>{ shopTab='upgrades'; renderShop(); };
 function updateHud(){
   slotEls.forEach((el,i)=>{
     el.classList.toggle('sel',i===selected);
     el.querySelector('.count').textContent=SLOTS[i].count();
+    el.querySelector('.name').textContent=SLOTS[i].name();
+    el.title=SLOTS[i].name();
   });
-  $('resBar').textContent='⛏ '+iron+' iron   🪙 '+gold+' gold   💎 '+emerald+' emerald';
-  $('res').textContent='Iron '+iron+' · Gold '+gold+' · Emerald '+emerald;
+  $('resBar').textContent='⛏ '+iron+' iron  🪙 '+gold+' gold  🔷 '+diamond+' diamond  💎 '+emerald+' emerald';
   if(!me) return;
   const bed=beds[me.team];
-  const hearts='❤️'.repeat(Math.max(0,Math.ceil(me.hp/4)));
+  const hearts='❤️'.repeat(Math.max(0,Math.ceil(me.hp/2)));
+  const ev=nextEvent(matchT);
+  const fx=[effects.speedUntil>matchT?'speed':'',effects.jumpUntil>matchT?'jump':'',effects.invisUntil>matchT?'invis':''].filter(Boolean).join(' ');
   const topHtml='🛏️ '+me.nick+' ('+me.color+') '+hearts+' '+Math.max(0,me.hp)+'/20 Bed '+
-    (bed&&bed.alive?bed.hp+' hp':'GONE')+' · '+fpsNow+'fps '+QUALITY_LEVELS[quality].name+
-    '<br>'+[...players.values()].map(p=>(p.eliminated?'⚫':p.alive?'🟢':'🟡')+p.nick+
-      (beds[p.team]&&beds[p.team].alive?'🛏️':'')).join(' ');
+    (bed&&bed.alive?bed.hp+' hp':'GONE')+' · '+['Leather','Chain','Iron','Diamond'][armor]+(upgrades.prot?' Prot '+upgrades.prot:'')+
+    (upgrades.sharp?' · Sharp':'')+(fx?' · '+fx:'')+' · '+fpsNow+'fps '+QUALITY_LEVELS[quality].name+
+    '<br>'+(ev?('⏱ '+ev.label+' in '+formatClock(ev.t-matchT)):'⏱ Game end')+
+    '<br>'+[...players.values()].map(p=>(p.eliminated?'✖':beds[p.team]&&beds[p.team].alive?'🛏️':'⚠️')+' '+p.color+' '+p.nick).join(' · ');
   if($('top')._html!==topHtml){ $('top')._html=topHtml; $('top').innerHTML=topHtml; }
   if(!$('shop').classList.contains('hidden')) refreshShop();
 }
@@ -858,9 +1090,11 @@ addEventListener('keydown',e=>{
   if(e.key===' '){ e.preventDefault(); if(!e.repeat) jumpBuffer=.14; keys[' ']=true; }
   if(k==='f') setPlacing('key',true);
   if(k==='e') setAttacking('key',true);
-  if(k>='1'&&k<='5') selectSlot(Number(k)-1);
+  if(k>='1'&&k<='9') selectSlot(Number(k)-1);
+  if(k==='q'&&!e.repeat) cycleSelected();
+  if(k==='u'&&!e.repeat&&started) toggleShop('upgrades');
   if(e.key==='F5'||k==='v'){ e.preventDefault(); if(!e.repeat) cycleView(); }
-  if(e.key==='Tab'){ e.preventDefault(); if(started) toggleShop(); }
+  if(e.key==='Tab'){ e.preventDefault(); if(started) toggleShop('items'); }
 });
 addEventListener('keyup',e=>{
   if(typingTarget(e)) return;
@@ -1036,11 +1270,12 @@ function botTick(p,dt){
   p.atkCd-=dt;
   // fight anyone close
   for(const q of players.values()){
+    if(q===me&&effects.invisUntil>matchT&&p.pos.distanceTo(q.pos)>4) continue; // invis potion
     if(q.alive&&q.team!==p.team&&p.pos.distanceTo(q.pos)<2.5){
       p.faceYaw=Math.atan2(q.pos.x-p.pos.x,q.pos.z-p.pos.z);
       if(p.atkCd<=0){ p.atkCd=.8+Math.random()*.5; p.mesh.userData.swing=1;
-        if(q===me||q.bot||!net) damage(q,4,p.id);
-        else net.sendHit({target:q.id,dmg:4,from:p.id}); }
+        if(q===me||q.bot||!net) damage(q,p.role==='defender'?5:4,p.id);
+        else net.sendHit({target:q.id,dmg:p.role==='defender'?5:4,from:p.id}); }
       return;
     }
   }
@@ -1048,9 +1283,17 @@ function botTick(p,dt){
   if(p.aiT<=0||!p.target){
     p.aiT=2.5+Math.random()*2;
     const enemyBeds=beds.filter(b=>b&&b.alive&&b.team!==p.team);
-    const foes=[...players.values()].filter(q=>q.alive&&q.team!==p.team);
-    if(p.stage===0&&Math.hypot(p.pos.x,p.pos.z)>9){
-      p.target=new THREE.Vector3(0,1,0); // bridge to middle first
+    const foes=[...players.values()].filter(q=>q.alive&&q.team!==p.team&&
+      !(q===me&&effects.invisUntil>matchT));
+    if(p.role==='defender'&&beds[p.team]&&beds[p.team].alive){
+      // doubles defender: stay home, guard the bed, rebuild the defense
+      const own=beds[p.team];
+      const intruder=foes.find(q=>Math.hypot(q.pos.x-own.islandX,q.pos.z-own.islandZ)<10);
+      p.target=intruder?intruder.pos.clone():new THREE.Vector3(own.islandX,1,own.islandZ+1);
+      p.targetBed=null;
+      if(!bedDefended(own)&&Math.random()<.5) buildBedDefense(own,p.color,'wool');
+    }else if(p.role==='mid'&&p.stage===0&&Math.hypot(p.pos.x,p.pos.z)>9){
+      p.target=new THREE.Vector3(0,1,0); // mid bot bridges for emeralds first
     }else{
       p.stage=1;
       if(enemyBeds.length){
@@ -1069,7 +1312,10 @@ function botTick(p,dt){
     if(p.stage===0){ p.stage=1; p.aiT=0; }
     if(p.targetBed&&p.targetBed.alive&&p.targetBed.team!==p.team&&
        Math.hypot(p.targetBed.x-p.pos.x,p.targetBed.z-p.pos.z)<3.4&&p.atkCd<=0){
-      p.atkCd=.9; p.mesh.userData.swing=1; breakBed(p.targetBed.team);
+      p.atkCd=.9; p.mesh.userData.swing=1;
+      const defense=bedDefended(p.targetBed);
+      if(defense) removeBlock(blockKey(defense.x,defense.y,defense.z),true); // dig through defense first
+      else breakBed(p.targetBed.team,true,p.nick);
     }
     return;
   }
@@ -1077,7 +1323,8 @@ function botTick(p,dt){
   p.faceYaw=Math.atan2(ux,uz);
   // bridge: make sure the next cell exists before stepping on it
   const nx=p.pos.x+ux*1.05,nz=p.pos.z+uz*1.05;
-  let speed=4.1;
+  if(groundTop(p.pos.x,p.pos.z)<-50) placeBlock(Math.round(p.pos.x),-.5,Math.round(p.pos.z),p.color);
+  let speed=p.slowUntil>matchT?2.1:4.1; // trap slowness
   if(groundTop(nx,nz)<-50){
     for(const d of [.6,1.05,1.5]){
       const bx=p.pos.x+ux*d,bz=p.pos.z+uz*d;
@@ -1092,6 +1339,31 @@ function botTick(p,dt){
   else { p.vel.y-=23*dt; p.pos.y+=p.vel.y*dt; } // knocked off means falling, no teleport rescue
   if(g>-50&&p.pos.y<g+1&&p.vel.y<=0&&p.pos.y>g-.2){ p.pos.y=g+1; p.vel.y=0; }
   if(p.pos.y<-18){ p.hp=0; kill(p); }
+}
+function applyEvent(ev){
+  feed('⏱ '+ev.label+'!');
+  msg('⏱ '+ev.label+'!');
+  blip(760,.2,'sine',.06);
+  if(ev.id==='diamond2') diaTier=1;
+  if(ev.id==='diamond3') diaTier=2;
+  if(ev.id==='emerald2') emTier=1;
+  if(ev.id==='emerald3') emTier=2;
+  if(ev.id==='beds'){
+    for(const bed of beds) if(bed&&bed.alive){ bed.hp=1; bed.hitCd=0; breakBed(bed.team,true,'Bed Destruction'); }
+  }
+  if(ev.id==='sudden'&&!dragon){
+    const g=new THREE.Group();
+    box(g,0,0,0,1.4,1.2,4.6,0x2b2b3a,{cast:true});
+    box(g,0,.5,2.8,.9,.8,1.4,0x3a3a52,{cast:true});
+    const wl=box(g,-2.6,.7,0,3.8,.14,1.7,0x55306e,{cast:true});
+    const wr=box(g,2.6,.7,0,3.8,.14,1.7,0x55306e,{cast:true});
+    box(g,0,.2,-3,.5,.5,2.2,0x2b2b3a);
+    scene.add(g);
+    dragon={mesh:g,wl,wr,angle:0};
+    feed('🐉 Sudden Death dragon is hunting everyone');
+  }
+  if(ev.id==='end') msg('⏱ Game End. Draw, nobody took the last bed in time.');
+  updateHud();
 }
 // ---------- main loop ----------
 const tmpF=new THREE.Vector3(),tmpR=new THREE.Vector3(),tmpMv=new THREE.Vector3(),tmpCam=new THREE.Vector3(),tmpEye=new THREE.Vector3(),tmpDir=new THREE.Vector3();
@@ -1136,20 +1408,100 @@ function animate(){
   for(const c of clouds){ c.position.x+=dt*1.1; if(c.position.x>125) c.position.x=-125; }
   for(const c of crystals){ c.rotation.y+=dt*1.8; c.position.y=1.9+Math.sin(frameNo*.045+c.position.x)*.16; }
   if(me){
-    // generators: iron and gold at home, emerald in the middle
-    genT+=dt*mode.gen;
+    // Hypixel economy: forge at home, diamonds on side islands,
+    // emeralds in the middle, timed generator upgrades.
+    matchT+=dt;
+    while(eventIdx<EVENT_SCHEDULE.length&&matchT>=EVENT_SCHEDULE[eventIdx].t){
+      applyEvent(EVENT_SCHEDULE[eventIdx]); eventIdx++;
+    }
+    if(frameNo%30===0) updateHud();
+    const myBed=beds[me.team];
+    const home=myBed&&Math.hypot(me.pos.x-myBed.islandX,me.pos.z-myBed.islandZ)<8;
+    genT+=dt*mode.gen*FORGE_MULTIPLIERS[upgrades.forge];
     if(genT>1){
       genT=0;
-      const bed=beds[me.team];
-      const home=bed&&Math.hypot(me.pos.x-bed.islandX,me.pos.z-bed.islandZ)<8;
-      if(home&&me.alive){ iron+=2; if(Math.random()<.45) gold++; }
-      if(Math.hypot(me.pos.x,me.pos.z)<7.5&&me.alive) emerald++;
-      updateHud();
+      if(home&&me.alive){ iron+=2; if(Math.random()<.45) gold++; updateHud(); }
+    }
+    if(upgrades.forge>=3&&home&&me.alive){
+      forgeEmeraldT+=dt;
+      if(forgeEmeraldT>(upgrades.forge>=4?12:20)){ forgeEmeraldT=0; emerald++;
+        msg('💎 Emerald Forge produced an emerald'); updateHud(); }
+    }
+    diaGenT+=dt;
+    if(diaGenT>generatorInterval('diamond',diaTier)/mode.gen){
+      diaGenT=0;
+      if(me.alive&&diamondGens.some(g=>Math.hypot(me.pos.x-g.x,me.pos.z-g.z)<5.5)){
+        diamond++; blip(1320,.09,'sine',.045);
+        msg('🔷 +1 diamond, team upgrades are in the shop (U)'); updateHud();
+      }
+    }
+    emGenT+=dt;
+    if(emGenT>generatorInterval('emerald',emTier)/mode.gen){
+      emGenT=0;
+      if(me.alive&&Math.hypot(me.pos.x,me.pos.z)<7.5){
+        emerald++; blip(1560,.1,'sine',.05);
+        msg('💎 +1 emerald from the middle'); updateHud();
+      }
+    }
+    if(upgrades.healpool&&home&&me.alive&&me.hp<20){
+      healPoolT+=dt;
+      if(healPoolT>2){ healPoolT=0; me.hp=Math.min(20,me.hp+1); updateHud(); }
+    }
+    if(upgrades.trap>0&&myBed&&myBed.alive){
+      const intruder=[...players.values()].find(q=>q.alive&&q.team!==me.team&&
+        Math.hypot(q.pos.x-myBed.islandX,q.pos.z-myBed.islandZ)<9);
+      if(intruder){
+        upgrades.trap=0; intruder.slowUntil=matchT+8;
+        msg("🪤 It's a trap! "+intruder.nick+' is blinded and slowed at your base!');
+        feed("It's a trap! "+intruder.nick+' triggered the trap at '+me.color+' base');
+        burst(intruder.pos.x,intruder.pos.y+1,intruder.pos.z,0xc77dff,20,3);
+        updateHud();
+      }
+    }
+    // projectiles: fireballs explode, pearls teleport
+    for(let i=projectiles.length-1;i>=0;i--){
+      const pr=projectiles[i];
+      pr.vel.y-=(pr.kind==='pearl'?18:2.5)*dt;
+      pr.mesh.position.addScaledVector(pr.vel,dt);
+      if(Math.random()<.7) burst(pr.mesh.position.x,pr.mesh.position.y,pr.mesh.position.z,
+        pr.kind==='pearl'?0x7be0d3:0xff8c42,1,.6);
+      const pp=pr.mesh.position;
+      const hitGround=pp.y<=groundTop(pp.x,pp.z)+.4;
+      const hitPlayer=pr.kind==='fireball'&&[...players.values()].some(q=>q.alive&&q!==me&&
+        q.pos.distanceTo(pp)<1.4);
+      if(hitGround||hitPlayer||pp.y<-18){
+        scene.remove(pr.mesh); projectiles.splice(i,1);
+        if(pr.kind==='fireball') explodeAt(pp.x,Math.max(pp.y,.5),pp.z,true,2);
+        else if(me.alive){
+          me.pos.set(pp.x,Math.max(pp.y+1,-17),pp.z); me.vel.set(0,0,0);
+          burst(me.pos.x,me.pos.y+1,me.pos.z,0x7be0d3,18,3);
+          msg('🟢 Pearl landed!');
+          if(me.pos.y<-10){ me.hp=0; kill(me); }
+        }
+      }
+    }
+    if(dragon){
+      dragon.angle+=dt*.22;
+      const dx=Math.cos(dragon.angle)*26,dz=Math.sin(dragon.angle)*26;
+      dragon.mesh.position.set(dx,17+Math.sin(frameNo*.04)*1.6,dz);
+      dragon.mesh.rotation.y=-dragon.angle;
+      const flap=Math.sin(frameNo*.16)*.45;
+      dragon.wl.rotation.z=flap; dragon.wr.rotation.z=-flap;
+      dragonT+=dt;
+      if(dragonT>7){
+        dragonT=0;
+        const alive=[...players.values()].filter(q=>q.alive);
+        if(alive.length){
+          const victim=alive[Math.floor(Math.random()*alive.length)];
+          feed('🐉 Dragon fireball at '+victim.nick+'!');
+          explodeAt(victim.pos.x,victim.pos.y,victim.pos.z,true,2);
+        }
+      }
     }
     if(me.alive){
       const sneaking=sneakTouch||keys['shift']; // Minecraft: Shift sneak, Ctrl sprint
       const sprint=(keys['control']||sprintTouch||Math.hypot(joyVec.x,joyVec.y)>.92)&&!sneaking;
-      const sp=sneaking?2.6:(sprint?8.6:5.8);
+      const sp=(sneaking?2.6:(sprint?8.6:5.8))*(effects.speedUntil>matchT?1.35:1); // Speed II potion
       const f=tmpF.set(Math.sin(yaw),0,Math.cos(yaw));
       const r=tmpR.set(f.z,0,-f.x);
       const mv=tmpMv.set(0,0,0);
@@ -1175,6 +1527,7 @@ function animate(){
       me.vel.x*=.82; me.vel.z*=.82;
       const top=groundTop(me.pos.x,me.pos.z);
       if(top>-50&&me.pos.y<=top+1&&me.vel.y<=0){
+        if(me.vel.y<-15&&!grounded) damage(me,Math.floor((-me.vel.y-13)/2),null); // fall damage
         me.pos.y=top+1; me.vel.y=0; grounded=true; coyote=.13;
       }else{
         grounded=false; coyote-=dt;
@@ -1183,7 +1536,7 @@ function animate(){
         }
       }
       if(keys[' ']&&coyote>0) jumpBuffer=Math.max(jumpBuffer,.05);
-      if(jumpBuffer>0&&coyote>0){ me.vel.y=8.4; jumpBuffer=0; coyote=0; grounded=false; blip(480,.05,'triangle',.025); }
+      if(jumpBuffer>0&&coyote>0){ me.vel.y=effects.jumpUntil>matchT?11.5:8.4; jumpBuffer=0; coyote=0; grounded=false; blip(480,.05,'triangle',.025); }
       if(me.pos.y<-18){ me.hp=0; kill(me); }
       if(placing()) placeInFront();
       if(attacking()) attack();
@@ -1232,12 +1585,14 @@ function animate(){
       hand.visible=viewMode===0&&focus===me&&me.alive;
       if(hand.visible){
         const item=selectedId();
-        const key=item==='wool'?'wool:'+me.color:item;
+        const key=item==='wool'?blockMaterial(blockType,me.color):item+(item==='potion'?potionType:'');
         if(key!==handKey){ handKey=key;
-          const src=item==='wool'?matFor(key):matFor(item==='tnt'||item==='heal'?0xe63946:item==='armor'?0xb8c7dd:0xdfe9f5);
+          const colors={tnt:0xe63946,heal:0xe63946,fireball:0xfb8500,pearl:0x1d7a6f,potion:0xc77dff,pick:0xb8c7dd,axe:0xb8c7dd};
+          const src=item==='wool'?matFor(key):matFor(colors[item]||0xdfe9f5);
           handCube.material=new THREE.MeshBasicMaterial({color:src.color,map:src.map||null});
         }
-        handSword.visible=item==='sword'; handCube.visible=item!=='sword';
+        handSword.visible=['sword','pick','axe'].includes(item); handCube.visible=!handSword.visible;
+        handCube.scale.setScalar(item==='wool'?.3:.17);
         const moving=keys['w']||keys['a']||keys['s']||keys['d']||joyVec.x||joyVec.y;
         handSwing=Math.max(0,handSwing-dt*3.4);
         hand.position.y=-.68+(moving?Math.sin(me.mesh.userData.walkPhase)*.035:Math.sin(frameNo*.05)*.008);
@@ -1266,10 +1621,15 @@ function animate(){
 window.BEDWARS={
   state:()=>({started,fps:fpsNow,quality:QUALITY_LEVELS[quality].name,
     me:me?{x:me.pos.x,y:me.pos.y,z:me.pos.z,hp:me.hp,alive:me.alive,color:me.color}:null,
-    iron,gold,emerald,inv:{...inv},selected:selectedId(),
+    iron,gold,diamond,emerald,inv:{...inv},selected:selectedId(),blockType,potionType,
+    sword,armor,shears,pickTier,axeTier,upgrades:{...upgrades},matchT,
+    nextEvent:nextEvent(matchT)?.label||null,diamondGens:diamondGens.length,
     blocks:blocks.size,view:VIEW_NAMES[viewMode],yaw,pitch,ghost:ghostTarget?{...ghostTarget,valid:ghostValid}:null,players:[...players.values()].map(p=>({nick:p.nick,bot:p.bot,hp:p.hp,alive:p.alive,x:p.pos.x,z:p.pos.z})),
     beds:beds.filter(Boolean).map(b=>({color:b.color,hp:b.hp,alive:b.alive}))}),
-  place:placeInFront, attack, select:selectSlot, cycleView,
+  place:placeInFront, attack, select:selectSlot, cycleView, cycle:cycleSelected,
+  buy:id=>{ if(!net) return buyItem(id); }, upgrade:id=>{ if(!net) return buyUpgrade(id); },
+  give:(res,n)=>{ if(net) return; if(res==='iron')iron+=n; if(res==='gold')gold+=n;
+    if(res==='diamond')diamond+=n; if(res==='emerald')emerald+=n; updateHud(); },
   // solo only test helpers, disabled in multiplayer rooms
   warp:(x,z)=>{ if(!net&&me) me.pos.set(x,1,z); },
   face:(x,z)=>{ if(!net&&me) yaw=Math.atan2(x-me.pos.x,z-me.pos.z); },
