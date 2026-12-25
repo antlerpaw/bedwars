@@ -168,7 +168,9 @@ const COARSE=matchMedia('(pointer:coarse)').matches;
 let mode=modeById(sel.value), scene,camera,renderer,clock,sun,clouds=[],crystals=[],ghost,ghostEdge;
 let me=null, players=new Map(), blocks=new Map(), beds=[], islands=[], colliders=[], particles=[], tnts=[];
 let net=null, isHost=false, started=false;
-let keys={}, yaw=0, pitch=.12, camDist=8, viewMode=0, hand=null, handCube=null, handSword=null, handSwing=0, handKey=''; // viewMode 0 FPP, 1 TPP back, 2 TPP front (F5) joyVec={x:0,y:0}, sprintTouch=false, sneakTouch=false, dpadMode=false;
+let keys={}, yaw=0, pitch=.12, camDist=8, viewMode=0, hand=null, handCube=null, handSword=null, handSwing=0, handKey='';
+// viewMode 0 FPP, 1 TPP back, 2 TPP front (F5)
+let joyVec={x:0,y:0}, sprintTouch=false, sneakTouch=false, dpadMode=false;
 let iron=4,gold=0,emerald=0, sword=1, armor=0, genT=0;
 const inv={wool:32,tnt:0,heal:0};
 let quality=initialQuality({coarse:COARSE,width:innerWidth}), fpsNow=0, fpsFrames=0, fpsStart=performance.now(), goodWindows=0, frameNo=0;

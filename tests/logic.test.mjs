@@ -78,4 +78,6 @@ assert.ok(html.includes('music.js') && html.includes('live2d.js'), 'Audacity mus
 
 assert.ok(html.includes('portrait is playable'), 'portrait compact controller layout');
 assert.ok(html.includes('orientation:portrait') && html.includes('#padBtns{right:8px;bottom:86px'), 'portrait buttons clear the hotbar');
+
+assert.ok(html.includes('let joyVec={x:0,y:0}, sprintTouch=false'), 'joystick state declared, not swallowed by a comment');
 console.log('bedwars tests passed');
