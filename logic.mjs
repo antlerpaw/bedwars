@@ -42,4 +42,9 @@ export function nextQuality(level, fps) {
   return level;
 }
 export function canRespawn(bedAlive) { return bedAlive === true; }
+// Melee damage by sword level. Level 1 kills a 20 hp player in 4 hits.
+export function attackDamage(swordLevel) { return 3 + Math.max(1, swordLevel) * 2; }
+// Respawn is decided when the timer ends, not when the player died:
+// a bed destroyed during the countdown means final elimination.
+export function shouldRespawn(bedAlive, deadT) { return bedAlive === true && deadT <= 0; }
 export function winner(aliveTeams) { return aliveTeams.length === 1 ? aliveTeams[0] : null; }

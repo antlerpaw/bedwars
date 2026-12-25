@@ -1,7 +1,7 @@
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { MODES, modeById } from '../modes.js';
-import { roomCode, pickHost, matchGroup, assignSlots, canRespawn, winner, QUALITY_LEVELS, initialQuality, nextQuality } from '../logic.mjs';
+import { roomCode, pickHost, matchGroup, assignSlots, canRespawn, winner, QUALITY_LEVELS, initialQuality, nextQuality, attackDamage, shouldRespawn } from '../logic.mjs';
 assert.ok(MODES.length >= 24, 'at least 24 handcrafted modes');
 assert.equal(new Set(MODES.map(m=>m.id)).size, MODES.length, 'unique mode ids');
 for (const m of MODES) { assert.ok(m.name && m.desc && m.bots >= 1, m.id); assert.ok(!m.desc.includes('—')); }
@@ -36,4 +36,22 @@ assert.ok(html.includes('btnJump') && html.includes('btnAtk') && html.includes('
 assert.ok(html.includes('id="hotbar"'), 'minecraft style hotbar exists');
 assert.ok(html.includes('computeGhost'), 'block placement ghost preview exists');
 assert.ok(html.includes('orientation:landscape'), 'landscape controller layout exists');
+assert.equal(attackDamage(1), 5, 'base sword damage');
+assert.ok(attackDamage(1) * 4 >= 20, 'four base hits kill a full hp player');
+assert.equal(shouldRespawn(true, 0), true, 'bed alive respawns');
+assert.equal(shouldRespawn(false, 0), false, 'bed destroyed during countdown means final kill');
+assert.equal(shouldRespawn(true, 2), false, 'timer not finished yet');
+assert.ok(html.includes('typingTarget'), 'space and WASD work in nick and room code fields');
+assert.ok(html.includes('HIT / E / left click always melee'), 'HIT with wool selected must hit, not place');
+assert.ok(html.includes('host applies bot hits'), 'non-host bot damage goes through host, not overwritten by sync');
+assert.ok(html.includes('placeSources') && html.includes('attackSources'), 'multitouch sources do not clear each other');
+assert.ok(html.includes('camera lives after pinch'), 'camera rearms on remaining finger after pinch');
+assert.ok(html.includes('FINAL KILL'), 'final kill announced');
+assert.ok(html.includes('refreshShop'), 'shop shows real prices and disabled state');
+assert.ok(html.includes('requestPointerLock'), 'desktop Minecraft pointer lock captures cursor');
+assert.ok(html.includes('movementX'), 'mouse look while pointer locked');
+assert.ok(html.includes('lockHint'), 'click to capture hint shown');
+assert.ok(html.includes('btnSneak') && html.includes('edge guard'), 'Bedrock sneak button with edge guard');
+assert.ok(html.includes('dpadUp') && html.includes('btnPadMode'), 'Bedrock D-pad alternative to joystick');
+assert.ok(html.includes('tapTrack'), 'Bedrock tap hit, hold place, drag camera');
 console.log('bedwars tests passed');

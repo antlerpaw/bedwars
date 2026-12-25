@@ -19,7 +19,7 @@ Honest limits: peer to peer means no central server, the first player simulates 
 
 Desktop: WASD move, Space jump, drag camera, F or right click place block, click or E attack and break beds, 1 to 5 select hotbar slot, wheel switches item, Shift plus wheel zooms, B bug report.
 
-Phone: left virtual joystick moves, drag the right side to turn the camera, pinch zooms, and controller buttons jump, hit, place blocks, sprint and open the shop. Landscape layout is the intended phone layout, portrait shows a rotate hint. Tap hotbar slots to pick sword, wool, TNT, heal apple or armor.
+Phone Bedrock controls: left virtual joystick or D-pad (toggle above the joystick), drag the right side to turn the camera, pinch zooms, tap the right side to hit, hold the right side to place blocks, and controller buttons jump, sneak with edge guard, hit, place blocks, sprint and open the shop. Landscape layout is the intended phone layout, portrait shows a rotate hint. Tap hotbar slots to pick sword, wool, TNT, heal apple or armor.
 
 Block placing shows a ghost preview where the block will land, green when valid and red when blocked, using a crosshair raycast with a scaffold fallback for bridging over the void. Holding block, attack or F repeats.
 
@@ -32,6 +32,8 @@ Minecraft style hotbar with hand drawn icons: sword level, wool count, TNT, heal
 All assets are hand drawn in code, no AI generated graphics: procedural canvas textures for grass, dirt, stone, planks, leaves, sand and team wool, gradient sky dome with sun, drifting blocky clouds and stars on night modes, layered islands with trees and flowers, detailed beds with pillows and banners, generator crystals, avatars with antlers and swords, particles, block pop-in and real time shadows that auto quality can disable on weak phones.
 
 ## News
+
+- 2026-12-25: Minecraft controls. Desktop click captures the cursor with pointer lock, mouse look, left hit, right block, Ctrl sprint, Shift sneak, Tab shop. Phone copies Bedrock: joystick or D-pad, tap right side to hit, hold to place, sneak button with edge guard. Bug fixes from player reports and a Bedwars gameplay study: HIT with wool selected now melees instead of placing, non-host bot damage goes through the host instead of being overwritten by state sync, space and WASD work in nick and room code fields, respawn is decided when the timer ends so a bed destroyed during the countdown is a final kill, shop shows real mode prices with disabled and MAX states and fits landscape, multitouch sources no longer clear each other, camera rearms after pinch, joystick cannot be stolen by a second finger, TNT does one bed damage instead of deleting any bed, bots fall when knocked off instead of teleporting back.
 
 - Kawaii anime SFX pack: 12 original synthesized sounds (click, pop, eat, coin, sparkle, jump, hit, hurt, win, lose, bed, power) in `sounds/`, generated from scratch with `tools/make-sfx.py`, no samples and no AI audio. Shared player `sfx.js`.
 

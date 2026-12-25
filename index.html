@@ -9,12 +9,13 @@ canvas{display:block}
 #top{position:absolute;top:8px;left:8px;background:#000a;color:#fff;padding:8px 12px;border-radius:12px;font-size:14px;border:2px solid #fff5}
 #cross{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);color:#fff;font-size:22px;font-weight:900;text-shadow:1px 1px 2px #000;opacity:.9}
 #msg{position:absolute;bottom:132px;left:0;right:0;text-align:center;color:#fff;font-size:21px;font-weight:800;text-shadow:2px 2px #000;padding:0 12px}
-#shopWrap{position:absolute;right:8px;top:8px;pointer-events:auto;text-align:right}
+#shopWrap{position:absolute;right:8px;top:8px;pointer-events:auto;text-align:right;z-index:8}
 #shopToggle{width:52px;height:52px;border-radius:14px;border:3px solid #222;background:#ffd166;font-size:24px;cursor:pointer;box-shadow:0 3px 0 #222}
 #shop{margin-top:6px;background:#fffdf5f2;border:3px solid #222;border-radius:14px;padding:10px;width:196px;text-align:left;box-shadow:0 6px 20px #0005}
 #shop.hidden{display:none}
 #shop button{display:block;width:100%;margin:4px 0;padding:9px;border:2px solid #333;border-radius:10px;background:#ffe9a8;font-weight:700;cursor:pointer;touch-action:manipulation}
 #shop button:active{transform:translateY(1px)}
+#shop button:disabled{opacity:.45;cursor:not-allowed}
 #res{font-size:13px;font-weight:700;margin:4px 0}
 #hotbar{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);display:flex;gap:4px;pointer-events:auto;background:#0007;padding:5px;border-radius:12px;border:2px solid #fff6}
 .slot{width:56px;height:56px;border:3px solid #555;border-radius:9px;background:#2b2b2bcc;color:#fff;position:relative;cursor:pointer;padding:4px;touch-action:manipulation}
@@ -44,7 +45,16 @@ input,select{width:100%;padding:11px;margin:5px 0;border:2px solid #333;border-r
 #padBtns small{display:block;font-size:9px;line-height:1}
 #btnShop{grid-column:2;background:#ffd166}#btnBlock{grid-column:1;grid-row:2;background:#8ecbff}
 #btnSprint{grid-column:2;grid-row:2;background:#fffdf5;font-size:16px}
-#btnAtk{grid-column:3;grid-row:2;background:#ff9ecb}#btnJump{grid-column:2;grid-row:3;background:#7be0a3}
+#btnAtk{grid-column:3;grid-row:2;background:#ff9ecb}#btnJump{grid-column:3;grid-row:3;background:#7be0a3;width:68px;height:68px}
+#btnSneak{grid-column:1;grid-row:3;background:#cdb4f6}
+#lockHint{position:absolute;left:50%;top:58%;transform:translateX(-50%);background:#000c;color:#fff;
+ padding:10px 18px;border-radius:12px;font-size:16px;font-weight:800;border:2px solid #fff6;display:none;pointer-events:none;text-align:center}
+#dpad{position:absolute;left:18px;bottom:26px;width:150px;height:150px;display:none;pointer-events:none}
+#dpad button{position:absolute;width:50px;height:50px;border-radius:12px;border:3px solid #222;background:#fffdf5d9;
+ font-size:20px;font-weight:900;pointer-events:auto;touch-action:none;user-select:none;-webkit-user-select:none}
+#dpadUp{left:50px;top:0}#dpadLeft{left:0;top:50px}#dpadRight{right:0;top:50px}#dpadDown{left:50px;bottom:0}
+#btnPadMode{position:absolute;left:18px;bottom:172px;pointer-events:auto;border-radius:999px;border:3px solid #222;
+ background:#fffdf5;padding:6px 12px;font-weight:900;font-size:12px;touch-action:none}
 #rotateHint{position:absolute;top:8px;left:50%;transform:translateX(-50%);background:#000a;color:#fff;padding:5px 12px;border-radius:999px;font-size:12px;font-weight:800;display:none;white-space:nowrap}
 @media(pointer:coarse){
  #touch{display:block}
@@ -57,6 +67,7 @@ input,select{width:100%;padding:11px;margin:5px 0;border:2px solid #333;border-r
 @media(pointer:coarse) and (orientation:portrait){
  #rotateHint{display:block}
  #joy{width:112px;height:112px;bottom:96px}
+ #dpad{bottom:88px}#btnPadMode{bottom:252px}
  #padBtns{bottom:88px;grid-template-columns:repeat(3,54px);grid-template-rows:repeat(3,54px)}
  #hotbar{bottom:8px}
 }
@@ -67,6 +78,10 @@ input,select{width:100%;padding:11px;margin:5px 0;border:2px solid #333;border-r
  #resBar{bottom:82px}
  #top{max-width:34vw}
  #msg{bottom:104px}
+ #shop{width:304px;max-height:calc(100dvh - 76px);overflow:auto;display:grid;grid-template-columns:1fr 1fr;gap:4px}
+ #shop.hidden{display:none}
+ #shop b,#shop #res,#shop .sub{grid-column:1/-1}
+ #shop button{margin:0;padding:8px 6px;font-size:12px}
 }
 </style></head><body>
 <div id="hud">
@@ -82,16 +97,20 @@ input,select{width:100%;padding:11px;margin:5px 0;border:2px solid #333;border-r
 <button data-buy="tnt">🧨 TNT - 4 gold</button>
 <div class="sub" style="margin:6px 0 0">Iron and gold at your island generator, emeralds in the middle.</div>
 </div></div>
+<div id="lockHint">🖱 Click to capture mouse<br><small>WASD move · mouse look · left hit · right block · Space jump · Ctrl sprint · Shift sneak · Tab shop · Esc release</small></div>
 <div id="msg"></div>
 <div id="resBar"></div>
 <div id="hotbar"></div>
 <div id="touch">
 <div id="joy"><div id="knob"></div></div>
+<button id="btnPadMode">D-PAD</button>
+<div id="dpad"><button id="dpadUp">▲</button><button id="dpadLeft">◀</button><button id="dpadRight">▶</button><button id="dpadDown">▼</button></div>
 <div id="padBtns">
 <button id="btnShop">🛒<small>SHOP</small></button>
 <button id="btnBlock">🧱<small>BLOCK</small></button>
 <button id="btnSprint">⚡<small>RUN</small></button>
 <button id="btnAtk">⚔<small>HIT</small></button>
+<button id="btnSneak">⬇<small>SNEAK</small></button>
 <button id="btnJump">⤒<small>JUMP</small></button>
 </div></div>
 </div>
@@ -105,13 +124,13 @@ input,select{width:100%;padding:11px;margin:5px 0;border:2px solid #333;border-r
 <input id="code" maxlength="6" placeholder="ROOM CODE" style="text-transform:uppercase">
 <button class="big pink" id="join">Join room code</button>
 <button class="big alt" id="solo">Solo vs bots</button>
-<div class="sub">Desktop: WASD move, Space jump, drag camera, F or right click place block, click or E attack, 1 to 5 hotbar, wheel switch item, B bug report.<br>
-Phone: left joystick moves, drag right side for camera, controller buttons jump, hit, block and shop. Landscape works best. Multiplayer needs no server and no account, bots fill empty slots.</div>
+<div class="sub">Desktop Minecraft controls: click captures the mouse (pointer lock), WASD move, mouse look, left click hit, right click place block, Space jump, Ctrl sprint, Shift sneak, 1 to 5 and wheel hotbar, Tab shop, Esc releases cursor.<br>
+Phone Bedrock controls: left joystick or D-pad, drag right side for camera, tap right side to hit, hold right side to place blocks, jump, sneak with edge guard, sprint, tap hotbar. Landscape works best. Multiplayer needs no server and no account, bots fill empty slots.</div>
 </div></div>
 <script type="module">
 import * as THREE from './vendor/three.module.js';
 import { MODES, modeById } from './modes.js';
-import { roomCode, matchGroup, assignSlots, COLORS, QUALITY_LEVELS, initialQuality, nextQuality } from './logic.mjs';
+import { roomCode, matchGroup, assignSlots, COLORS, QUALITY_LEVELS, initialQuality, nextQuality, attackDamage, shouldRespawn } from './logic.mjs';
 const $=id=>document.getElementById(id);
 const msg=t=>{ $('msg').textContent=t; };
 const sel=$('mode'); MODES.forEach(m=>{const o=document.createElement('option');o.value=m.id;o.textContent=m.name;sel.append(o)});
@@ -123,12 +142,16 @@ const COARSE=matchMedia('(pointer:coarse)').matches;
 let mode=modeById(sel.value), scene,camera,renderer,clock,sun,clouds=[],crystals=[],ghost,ghostEdge;
 let me=null, players=new Map(), blocks=new Map(), beds=[], islands=[], colliders=[], particles=[], tnts=[];
 let net=null, isHost=false, started=false;
-let keys={}, yaw=0, pitch=.38, camDist=11, joyVec={x:0,y:0}, sprintTouch=false;
+let keys={}, yaw=0, pitch=.38, camDist=11, joyVec={x:0,y:0}, sprintTouch=false, sneakTouch=false, dpadMode=false;
 let iron=4,gold=0,emerald=0, sword=1, armor=0, genT=0;
 const inv={wool:32,tnt:0,heal:0};
 let quality=initialQuality({coarse:COARSE,width:innerWidth}), fpsNow=0, fpsFrames=0, fpsStart=performance.now(), goodWindows=0, frameNo=0;
 const blockCols=new Map();
-let attackCd=0, placeCd=0, jumpBuffer=0, coyote=0, grounded=false, msgCd=0, placing=false, attacking=false;
+let attackCd=0, placeCd=0, jumpBuffer=0, coyote=0, grounded=false, msgCd=0;
+const placeSources=new Set(), attackSources=new Set();
+const placing=()=>placeSources.size>0, attacking=()=>attackSources.size>0;
+const setPlacing=(src,on)=>{ on?placeSources.add(src):placeSources.delete(src); };
+const setAttacking=(src,on)=>{ on?attackSources.add(src):attackSources.delete(src); };
 const RELAYS=['wss://nos.lol','wss://nostr.mom','wss://relay.primal.net','wss://offchain.pub','wss://eu.purplerelay.com','wss://nostr.data.haus'];
 let nostrMod=null;
 async function joinChannel(tag,onMsg){
@@ -217,7 +240,8 @@ async function startGame(code){
       if(d.type==='states') for(const st of d.list) if(st.id!==selfId) applyRemote(st);
       if(d.type==='block') placeBlock(d.x,d.y,d.z,d.color,false);
       if(d.type==='boom') explodeAt(d.x,d.y,d.z,false);
-      if(d.type==='hit'&&d.target===selfId&&me) damage(me,d.dmg,d.from);
+      if(d.type==='hit'&&me){ if(d.target===selfId) damage(me,d.dmg,d.from);
+        else if(isHost){ const t=players.get(d.target); if(t&&t.bot) damage(t,d.dmg,d.from); } }
       if(d.type==='bed') breakBed(d.team,false);
     });
     net={selfId,
@@ -482,7 +506,7 @@ function setupMatch(humanIds,selfId){
   if(!me) me=[...players.values()][0];
   yaw=Math.atan2(-me.pos.x,-me.pos.z); // face the middle
   msg(mode.name+' - protect your '+me.color+' bed! Bridge with wool, green ghost shows where a block lands.');
-  updateHud();
+  updateHud(); updateLockHint();
 }
 // ---------- world rules ----------
 function groundTop(x,z){
@@ -557,7 +581,7 @@ function computeGhost(){
     // not build a staircase wall in your own face.
     if(n.y>.5&&hit.point.y<=feetY+.15) break;
     ghostTarget={x:Math.round(hit.point.x+n.x*.6),
-      y:Math.floor(hit.point.y+n.y*.6)+.5,
+      y:Math.round(hit.point.y+n.y*.6-.5)+.5,
       z:Math.round(hit.point.z+n.z*.6)};
     break;
   }
@@ -593,7 +617,7 @@ function placeInFront(){
   }
   const t=ghostTarget;
   if(placeBlock(t.x,t.y,t.z,me.color)){
-    inv.wool--; placeCd=.2; selectSlot(1);
+    inv.wool--; placeCd=.11; selectSlot(1);
     burst(t.x,t.y+.5,t.z,COLORHEX[me.color],5,1.6);
     blip(620,.06,'square',.035);
     updateHud();
@@ -616,17 +640,21 @@ function breakBed(team,broadcast=true){
 function damage(p,dmg,from){
   if(!p.alive||p.invuln>0) return;
   const real=Math.max(1,dmg-(p===me?armor:0));
-  p.hp-=real; p.invuln=.35;
+  p.hp-=real; p.invuln=.3;
+  if(from){ p.lastHitBy=from; p.lastHitAt=performance.now(); }
   burst(p.pos.x,p.pos.y+.6,p.pos.z,0xff5555,8,2.6);
   if(p===me) blip(140,.12,'sawtooth',.05);
   if(from){ const f=players.get(from);
     if(f){ const d=p.pos.clone().sub(f.pos).setY(0);
       if(d.lengthSq()>0){ d.normalize(); p.vel.add(d.multiplyScalar(6.5)); p.vel.y=Math.max(p.vel.y,4.2); } } }
-  if(p.hp<=0) kill(p);
+  if(p.hp<=0) kill(p,from);
   updateHud();
 }
-function kill(p){
+function kill(p,from){
   const bed=beds[p.team];
+  const killerId=from||(p.lastHitAt&&performance.now()-p.lastHitAt<10000?p.lastHitBy:null);
+  const killer=killerId?players.get(killerId):null;
+  if(p===me) $('shop').classList.add('hidden');
   burst(p.pos.x,p.pos.y+.5,p.pos.z,COLORHEX[p.color],18,3.6);
   p.alive=false; p.mesh.visible=false; p.vel.set(0,0,0);
   if(bed&&bed.alive){
@@ -634,7 +662,7 @@ function kill(p){
     msg(p===me?'You died. Respawning in 3s, your bed still lives.':p.nick+' died, respawn in 3s.');
   }else{
     p.eliminated=true; p.deadT=0;
-    msg('☠️ '+p.nick+' eliminated!');
+    msg('☠️ FINAL KILL! '+p.nick+' eliminated'+(killer?' by '+killer.nick:'')+'!');
     const aliveTeams=[...new Set([...players.values()].filter(q=>!q.eliminated).map(q=>q.team))];
     if(aliveTeams.length===1){
       const w=[...players.values()].find(q=>q.team===aliveTeams[0]);
@@ -646,6 +674,10 @@ function kill(p){
 }
 function respawn(p){
   const bed=beds[p.team]; if(!bed) return;
+  if(!shouldRespawn(bed.alive,p.deadT)){ p.eliminated=true; p.deadT=0; p.alive=false; p.mesh.visible=false;
+    msg('☠️ FINAL KILL! '+p.nick+' eliminated, bed gone during respawn.');
+    if(p===me) msg('You are out, your bed is gone. Camera follows the survivors.');
+    updateHud(); return; }
   p.hp=20; p.alive=true; p.deadT=0; p.invuln=1;
   p.pos.set(...bed.spawn); p.vel.set(0,0,0); p.mesh.visible=true;
   if(p===me){ yaw=Math.atan2(-p.pos.x,-p.pos.z); msg('Respawned. Defend the bed!'); }
@@ -658,7 +690,7 @@ function explodeAt(x,y,z,broadcast=true){
   for(const [k,b] of [...blocks])
     if(Math.hypot(b.x-x,b.y-y,b.z-z)<2.6) removeBlock(k);
   for(const bed of beds)
-    if(bed&&bed.alive&&Math.hypot(bed.x-x,bed.z-z)<5.5){ bed.hp=Math.min(bed.hp,1); bed.hitCd=0; breakBed(bed.team,broadcast); }
+    if(bed&&bed.alive&&Math.hypot(bed.x-x,1-y,bed.z-z)<3.4){ bed.hitCd=0; breakBed(bed.team,broadcast); }
   for(const p of players.values()){
     if(!p.alive) continue;
     const d=p.pos.distanceTo(new THREE.Vector3(x,y,z));
@@ -692,35 +724,55 @@ function attack(){
     blip(880,.12,'sine',.05); msg('🍎 +10 HP'); updateHud(); return;
   }
   if(item==='tnt'){ attackCd=.5; useTnt(); return; }
-  if(item==='wool'){ placeInFront(); return; }
-  attackCd=.42;
+  // HIT / E / left click always melee, even with wool selected.
+  // Placing is F / right click / BLOCK button, like Minecraft left vs right click.
+  attackCd=.38;
   me.mesh.userData.swing=1;
   blip(340,.05,'triangle',.03);
   const fx=Math.sin(yaw),fz=Math.cos(yaw);
   const facing=(tx,tz)=>{ const dx=tx-me.pos.x,dz=tz-me.pos.z,l=Math.hypot(dx,dz)||1;
-    return (dx*fx+dz*fz)/l>.25; };
+    return (dx*fx+dz*fz)/l>.05; };
+  let best=null,bd=4.1;
+  for(const p of players.values()){
+    if(p===me||!p.alive||p.team===me.team) continue;
+    const d=Math.hypot(p.pos.x-me.pos.x,p.pos.z-me.pos.z);
+    if(d<bd&&Math.abs(p.pos.y-me.pos.y)<2.4&&facing(p.pos.x,p.pos.z)){ bd=d; best=p; }
+  }
+  if(best){
+    const dmg=attackDamage(sword);
+    if(!net||isHost||(!best.bot&&best===me)) damage(best,dmg,me.id);
+    else net.sendHit({target:best.id,dmg,from:me.id}); // host applies bot hits, victim applies own
+    blip(220,.08,'square',.05);
+    msg('Hit '+best.nick+' for '+dmg);
+    return;
+  }
   for(const bed of beds){
     if(bed&&bed.alive&&bed.team!==me.team&&
-       Math.hypot(bed.x-me.pos.x,bed.z-me.pos.z)<3.6&&facing(bed.x,bed.z)){
+       Math.hypot(bed.x-me.pos.x,bed.z-me.pos.z)<3.8&&facing(bed.x,bed.z)){
       breakBed(bed.team); return;
     }
   }
-  let best=null,bd=3.7;
-  for(const p of players.values()){
-    if(p===me||!p.alive) continue;
-    const d=me.pos.distanceTo(p.pos);
-    if(d<bd&&facing(p.pos.x,p.pos.z)){ bd=d; best=p; }
-  }
-  if(best){
-    if(best.bot||!net) damage(best,3+sword*2,me.id);
-    else net.sendHit({target:best.id,dmg:3+sword*2,from:me.id});
-    blip(220,.08,'square',.05);
-  }
 }
 // ---------- shop and HUD ----------
-$('shopToggle').onclick=()=>$('shop').classList.toggle('hidden');
+const SHOP={wool:[4,'iron','🧱 Wool x16'],sword:[10,'iron','⚔ Sword+'],armor:[12,'gold','🛡 Armor'],heal:[3,'gold','🍎 Heal apple'],tnt:[4,'gold','🧨 TNT']};
+function refreshShop(){
+  document.querySelectorAll('#shop button').forEach(b=>{
+    const [base,res,label]=SHOP[b.dataset.buy];
+    const cost=Math.ceil(base*mode.shop);
+    const maxed=(b.dataset.buy==='armor'&&armor>=3)||(b.dataset.buy==='sword'&&sword>=5);
+    b.textContent=label+(maxed?' MAX':' - '+cost+' '+res);
+    b.disabled=maxed||!me||!me.alive||(res==='iron'?iron<cost:gold<cost);
+  });
+}
+function toggleShop(){ $('shop').classList.toggle('hidden');
+  if(!$('shop').classList.contains('hidden')&&pointerLocked()) document.exitPointerLock();
+  refreshShop(); updateLockHint(); }
+$('shopToggle').onclick=toggleShop;
 document.querySelectorAll('#shop button').forEach(b=>b.onclick=()=>{
-  const price={wool:[4,'iron'],sword:[10,'iron'],armor:[12,'gold'],heal:[3,'gold'],tnt:[4,'gold']}[b.dataset.buy];
+  if(!me||!me.alive){ msg('Shop works while you are alive.'); return; }
+  if(b.dataset.buy==='armor'&&armor>=3){ msg('Armor already max.'); return; }
+  if(b.dataset.buy==='sword'&&sword>=5){ msg('Sword already max.'); return; }
+  const price=SHOP[b.dataset.buy];
   const cost=Math.ceil(price[0]*mode.shop);
   if((price[1]==='iron'&&iron<cost)||(price[1]==='gold'&&gold<cost)){
     msg('Not enough '+price[1]+', need '+cost+'. Generators are on islands.'); blip(160,.1); return;
@@ -733,7 +785,7 @@ document.querySelectorAll('#shop button').forEach(b=>b.onclick=()=>{
   if(b.dataset.buy==='tnt'){ inv.tnt++; selectSlot(2); }
   blip(990,.1,'sine',.05);
   msg('Bought '+b.dataset.buy+'. It is in your hotbar.');
-  updateHud();
+  updateHud(); refreshShop();
 });
 function updateHud(){
   slotEls.forEach((el,i)=>{
@@ -750,34 +802,69 @@ function updateHud(){
     '<br>'+[...players.values()].map(p=>(p.eliminated?'⚫':p.alive?'🟢':'🟡')+p.nick+
       (beds[p.team]&&beds[p.team].alive?'🛏️':'')).join(' ');
   if($('top')._html!==topHtml){ $('top')._html=topHtml; $('top').innerHTML=topHtml; }
+  if(!$('shop').classList.contains('hidden')) refreshShop();
 }
 // ---------- controls ----------
 addEventListener('contextmenu',e=>e.preventDefault());
+const typingTarget=e=>{ const t=e.target;
+  return t&&(t.tagName==='INPUT'||t.tagName==='TEXTAREA'||t.tagName==='SELECT'||t.isContentEditable); };
 addEventListener('keydown',e=>{
+  if(typingTarget(e)) return; // space, WASD etc belong to nick and room code fields
   const k=e.key.toLowerCase(); keys[k]=true;
-  if(e.key===' '){ e.preventDefault(); jumpBuffer=.14; }
-  if(k==='f') placing=true;
-  if(k==='e') attacking=true;
+  if(e.key===' '){ e.preventDefault(); if(!e.repeat) jumpBuffer=.14; keys[' ']=true; }
+  if(k==='f') setPlacing('key',true);
+  if(k==='e') setAttacking('key',true);
   if(k>='1'&&k<='5') selectSlot(Number(k)-1);
+  if(e.key==='Tab'){ e.preventDefault(); if(started) toggleShop(); }
 });
 addEventListener('keyup',e=>{
+  if(typingTarget(e)) return;
   const k=e.key.toLowerCase(); keys[k]=false;
-  if(k==='f') placing=false;
-  if(k==='e') attacking=false;
+  if(k==='f') setPlacing('key',false);
+  if(k==='e') setAttacking('key',false);
 });
+const resetInputs=()=>{ keys={}; placeSources.clear(); attackSources.clear(); sneakTouch=false; tapTrack.clear();
+  joyPointer=null; joyVec.x=0; joyVec.y=0; pointers.clear(); drag=null; pinchDist=0; };
+addEventListener('blur',resetInputs);
+document.addEventListener('visibilitychange',()=>{ if(document.hidden) resetInputs(); });
 addEventListener('wheel',e=>{
   if(!started) return;
   if(e.shiftKey){ camDist=Math.max(6,Math.min(17,camDist+Math.sign(e.deltaY)*1.2)); }
   else selectSlot(selected+Math.sign(e.deltaY));
 },{passive:true});
+// ---------- Minecraft pointer lock (desktop) ----------
+const lockHintEl=$('lockHint');
+const pointerLocked=()=>!!document.pointerLockElement;
+function updateLockHint(){
+  lockHintEl.style.display=(started&&!COARSE&&!pointerLocked()&&
+    $('shop').classList.contains('hidden'))?'block':'none';
+}
+function captureMouse(){
+  if(COARSE||!started||pointerLocked()) return;
+  const el=renderer?renderer.domElement:document.body;
+  try{ const r=el.requestPointerLock({unadjustedMovement:true});
+    if(r&&r.catch) r.catch(()=>{ try{el.requestPointerLock();}catch(e){} });
+  }catch(e){ try{el.requestPointerLock();}catch(err){} }
+}
+document.addEventListener('pointerlockchange',updateLockHint);
+document.addEventListener('pointerlockerror',updateLockHint);
+addEventListener('mousemove',e=>{
+  if(!pointerLocked()||!started) return;
+  yaw-=e.movementX*.0023; // mouse look, cursor captured like Minecraft
+  pitch=Math.max(-.18,Math.min(1.15,pitch+e.movementY*.0023));
+});
 // camera drag plus pinch zoom, multi touch safe
 const pointers=new Map();
 let drag=null, pinchDist=0;
+const tapTrack=new Map(); // Bedrock: tap right side hit, hold place, drag camera
 addEventListener('pointerdown',e=>{
   if(e.target.closest('#shopWrap,#menu,#touch,#hotbar,#bugbtn,#bugwrap')) return;
+  if(e.pointerType==='mouse'&&started&&!COARSE&&!pointerLocked()&&
+     $('shop').classList.contains('hidden')){ captureMouse(); return; }
+  if(e.pointerType==='mouse'&&e.button===2){ setPlacing('mouse',true); placeInFront(); return; }
   pointers.set(e.pointerId,{x:e.clientX,y:e.clientY,type:e.pointerType});
-  if(e.pointerType==='mouse'&&e.button===2){ placing=true; return; }
-  if(e.pointerType==='mouse'&&e.button===0){ attacking=true; }
+  if(e.pointerType==='touch') tapTrack.set(e.pointerId,{x:e.clientX,y:e.clientY,t:performance.now(),moved:false,held:false});
+  if(e.pointerType==='mouse'&&e.button===0){ setAttacking('mouse',true); attack(); }
   if(!drag) drag={id:e.pointerId,x:e.clientX,y:e.clientY,sx:e.clientX,sy:e.clientY,type:e.pointerType};
   if(pointers.size===2){
     const [a,b]=[...pointers.values()];
@@ -785,6 +872,9 @@ addEventListener('pointerdown',e=>{
   }
 });
 addEventListener('pointermove',e=>{
+  const tt=tapTrack.get(e.pointerId);
+  if(tt&&Math.hypot(e.clientX-tt.x,e.clientY-tt.y)>12){ tt.moved=true;
+    if(tt.held){ tt.held=false; setPlacing('tap'+e.pointerId,false); } }
   if(!pointers.has(e.pointerId)) return;
   pointers.set(e.pointerId,{x:e.clientX,y:e.clientY,type:e.pointerType});
   if(pointers.size===2){
@@ -794,17 +884,24 @@ addEventListener('pointermove',e=>{
     pinchDist=d; return;
   }
   if(!drag||e.pointerId!==drag.id) return;
+  if(drag.type==='mouse'&&Math.hypot(e.clientX-drag.sx,e.clientY-drag.sy)>9)
+    setAttacking('mouse',false); // camera drag is not hold attack
   const s=COARSE?.0095:.0052;
   yaw-=(e.clientX-drag.x)*s;
   pitch=Math.max(-.18,Math.min(1.15,pitch+(e.clientY-drag.y)*s)); // drag up looks up
   drag.x=e.clientX; drag.y=e.clientY;
 });
 const endPointer=e=>{
+  const tt=tapTrack.get(e.pointerId); tapTrack.delete(e.pointerId);
+  if(tt){ setPlacing('tap'+e.pointerId,false);
+    if(!tt.moved&&!tt.held&&performance.now()-tt.t<280&&started) attack(); }
   pointers.delete(e.pointerId);
-  if(e.pointerType==='mouse'&&e.button===2) placing=false;
-  if(e.pointerType==='mouse'&&e.button===0) attacking=false;
+  if(e.pointerType==='mouse'&&e.button===2) setPlacing('mouse',false);
+  if(e.pointerType==='mouse'&&e.button===0) setAttacking('mouse',false);
   if(drag&&e.pointerId===drag.id) drag=null;
   if(pointers.size<2) pinchDist=0;
+  if(!drag&&pointers.size===1){ const [id,pt]=[...pointers.entries()][0];
+    drag={id,x:pt.x,y:pt.y,sx:pt.x,sy:pt.y,type:pt.type}; } // camera lives after pinch
 };
 addEventListener('pointerup',endPointer);
 addEventListener('pointercancel',endPointer);
@@ -822,7 +919,7 @@ function joyMove(e){
   knobEl.style.transform='translate(calc(-50% + '+(dx*36)+'px), calc(-50% + '+(dy*36)+'px))';
 }
 joyEl.addEventListener('pointerdown',e=>{
-  e.preventDefault(); joyPointer=e.pointerId;
+  e.preventDefault(); if(joyPointer!==null) return; joyPointer=e.pointerId;
   try{ joyEl.setPointerCapture(e.pointerId); }catch(err){}
   joyMove(e);
 });
@@ -834,6 +931,7 @@ const joyEnd=e=>{
 };
 joyEl.addEventListener('pointerup',joyEnd);
 joyEl.addEventListener('pointercancel',joyEnd);
+joyEl.addEventListener('lostpointercapture',joyEnd);
 // controller buttons
 function bindButton(id,down,up){
   const el=$(id), active=new Set();
@@ -855,12 +953,22 @@ function bindButton(id,down,up){
 // stop scroll, zoom and callouts stealing touches mid game
 for(const ev of ['touchstart','touchmove','gesturestart'])
   $('touch').addEventListener(ev,e=>e.preventDefault(),{passive:false});
-bindButton('btnJump',()=>{ jumpBuffer=.14; });
-bindButton('btnBlock',()=>{ placing=true; placeInFront(); },()=>{ placing=false; });
-bindButton('btnAtk',()=>{ attacking=true; attack(); },()=>{ attacking=false; });
-bindButton('btnShop',()=>$('shop').classList.toggle('hidden'));
+bindButton('btnJump',()=>{ jumpBuffer=.16; keys[' ']=true; },()=>{ keys[' ']=false; });
+bindButton('btnBlock',()=>{ setPlacing('btn',true); placeInFront(); },()=>setPlacing('btn',false));
+bindButton('btnAtk',()=>{ setAttacking('btn',true); attack(); },()=>setAttacking('btn',false));
+bindButton('btnShop',()=>toggleShop());
+bindButton('btnSneak',()=>{ sneakTouch=true; $('btnSneak').style.background='#a685e2'; },
+  ()=>{ sneakTouch=false; $('btnSneak').style.background='#cdb4f6'; });
 bindButton('btnSprint',()=>{ sprintTouch=!sprintTouch;
   $('btnSprint').style.background=sprintTouch?'#ffd166':'#fffdf5'; });
+// Bedrock D-pad alternative to the joystick
+for(const [id,key] of [['dpadUp','w'],['dpadDown','s'],['dpadLeft','a'],['dpadRight','d']])
+  bindButton(id,()=>{ keys[key]=true; },()=>{ keys[key]=false; });
+$('btnPadMode').addEventListener('pointerdown',e=>{ e.preventDefault(); dpadMode=!dpadMode;
+  $('dpad').style.display=dpadMode?'block':'none';
+  $('joy').style.display=dpadMode?'none':'block';
+  $('btnPadMode').textContent=dpadMode?'JOYSTICK':'D-PAD';
+  joyVec.x=0; joyVec.y=0; });
 function applyRemote(d){
   let p=players.get(d.id);
   if(!p){
@@ -871,6 +979,8 @@ function applyRemote(d){
     players.set(d.id,p);
   }
   p.pos.set(d.x,d.y,d.z); p.hp=d.hp; p.alive=d.alive; p.nick=d.nick;
+  if(typeof d.deadT==='number') p.deadT=d.deadT;
+  if(typeof d.eliminated==='boolean') p.eliminated=d.eliminated;
   p.mesh.visible=d.alive;
   if(d.bedAlive===false&&beds[d.team]&&beds[d.team].alive){
     beds[d.team].hp=1; beds[d.team].hitCd=0; breakBed(d.team,false);
@@ -930,10 +1040,12 @@ function botTick(p,dt){
     }
     speed=2.3; // careful bridging pace, no gaps
   }
-  p.pos.x+=ux*speed*dt; p.pos.z+=uz*speed*dt;
+  p.pos.x+=ux*speed*dt+p.vel.x*dt; p.pos.z+=uz*speed*dt+p.vel.z*dt;
+  p.vel.x*=.86; p.vel.z*=.86;
   const g=groundTop(p.pos.x,p.pos.z);
-  if(g>-50) p.pos.y+=((g+1)-p.pos.y)*Math.min(1,dt*10);
-  else p.pos.y-=9*dt;
+  if(g>-50&&p.pos.y>=g-.2) p.pos.y+=((g+1)-p.pos.y)*Math.min(1,dt*10);
+  else { p.vel.y-=23*dt; p.pos.y+=p.vel.y*dt; } // knocked off means falling, no teleport rescue
+  if(g>-50&&p.pos.y<g+1&&p.vel.y<=0&&p.pos.y>g-.2){ p.pos.y=g+1; p.vel.y=0; }
   if(p.pos.y<-18){ p.hp=0; kill(p); }
 }
 // ---------- main loop ----------
@@ -953,6 +1065,9 @@ function animate(){
     updateHud();
   }
   attackCd-=dt; placeCd-=dt; msgCd-=dt; jumpBuffer-=dt;
+  for(const [id,tt] of tapTrack)
+    if(!tt.moved&&!tt.held&&performance.now()-tt.t>360){ tt.held=true; setPlacing('tap'+id,true); }
+  if(frameNo%30===0) updateLockHint();
   for(const bed of beds) if(bed){ bed.hitCd-=dt;
     if(bed.shake>0){ bed.shake-=dt; bed.mesh.rotation.z=Math.sin(frameNo*2.2)*.05*bed.shake*3; }
     else if(bed.alive) bed.mesh.rotation.z=0;
@@ -987,8 +1102,9 @@ function animate(){
       updateHud();
     }
     if(me.alive){
-      const sprint=keys['shift']||sprintTouch||Math.hypot(joyVec.x,joyVec.y)>.92;
-      const sp=sprint?8.6:5.8;
+      const sneaking=sneakTouch||keys['shift']; // Minecraft: Shift sneak, Ctrl sprint
+      const sprint=(keys['control']||sprintTouch||Math.hypot(joyVec.x,joyVec.y)>.92)&&!sneaking;
+      const sp=sneaking?2.6:(sprint?8.6:5.8);
       const f=tmpF.set(Math.sin(yaw),0,Math.cos(yaw));
       const r=tmpR.set(f.z,0,-f.x);
       const mv=tmpMv.set(0,0,0);
@@ -1004,6 +1120,7 @@ function animate(){
           const nx=me.pos.x+(axis==='x'?mv.x:0),nz=me.pos.z+(axis==='z'?mv.z:0);
           const top=groundTop(nx,nz);
           if(top-feet>1.02&&me.vel.y<=0) continue;
+          if(sneaking&&grounded&&top<feet-.55) continue; // Bedrock sneak edge guard
           me.pos.x=nx; me.pos.z=nz;
         }
         me.faceYaw=Math.atan2(mv.x,mv.z);
@@ -1020,10 +1137,11 @@ function animate(){
           me.pos.y=top+1; me.vel.y=0; grounded=true; coyote=.13; // step up
         }
       }
+      if(keys[' ']&&coyote>0) jumpBuffer=Math.max(jumpBuffer,.05);
       if(jumpBuffer>0&&coyote>0){ me.vel.y=8.4; jumpBuffer=0; coyote=0; grounded=false; blip(480,.05,'triangle',.025); }
       if(me.pos.y<-18){ me.hp=0; kill(me); }
-      if(placing) placeInFront();
-      if(attacking) attack();
+      if(placing()) placeInFront();
+      if(attacking()) attack();
     }
     if(isHost) for(const p of players.values())
       if(p.bot&&p.alive&&(frameNo+p.team)%2===0) botTick(p,dt*2);
@@ -1065,11 +1183,11 @@ function animate(){
     if(net&&netT>.25){
       netT=0;
       const list=[{id:net.selfId,nick:me.nick,team:me.team,color:me.color,
-        x:me.pos.x,y:me.pos.y,z:me.pos.z,hp:me.hp,alive:me.alive,
+        x:me.pos.x,y:me.pos.y,z:me.pos.z,hp:me.hp,alive:me.alive,deadT:me.deadT,eliminated:me.eliminated,
         bedAlive:beds[me.team]?.alive}];
       if(isHost) for(const p of players.values()) if(p.bot)
         list.push({id:p.id,nick:p.nick,team:p.team,color:p.color,x:p.pos.x,y:p.pos.y,
-          z:p.pos.z,hp:p.hp,alive:p.alive,bedAlive:beds[p.team]?.alive});
+          z:p.pos.z,hp:p.hp,alive:p.alive,deadT:p.deadT,eliminated:p.eliminated,bedAlive:beds[p.team]?.alive});
       net.sendStates(list);
     }
   }
@@ -1083,6 +1201,9 @@ window.BEDWARS={
     blocks:blocks.size,players:[...players.values()].map(p=>({nick:p.nick,bot:p.bot,hp:p.hp,alive:p.alive,x:p.pos.x,z:p.pos.z})),
     beds:beds.filter(Boolean).map(b=>({color:b.color,hp:b.hp,alive:b.alive}))}),
   place:placeInFront, attack, select:selectSlot,
+  // solo only test helpers, disabled in multiplayer rooms
+  warp:(x,z)=>{ if(!net&&me) me.pos.set(x,1,z); },
+  face:(x,z)=>{ if(!net&&me) yaw=Math.atan2(x-me.pos.x,z-me.pos.z); },
 };
 updateHud();
 </script>
