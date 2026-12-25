@@ -130,7 +130,7 @@ Phone Bedrock controls: left joystick or D-pad, drag right side for camera, tap 
 <script type="module">
 import * as THREE from './vendor/three.module.js';
 import { MODES, modeById } from './modes.js';
-import { roomCode, matchGroup, assignSlots, COLORS, QUALITY_LEVELS, initialQuality, nextQuality, attackDamage, shouldRespawn } from './logic.mjs';
+import { roomCode, matchGroup, assignSlots, COLORS, QUALITY_LEVELS, initialQuality, nextQuality, attackDamage, shouldRespawn, isTerrainCell, resolvePlacementTarget, scaffoldTarget } from './logic.mjs';
 const $=id=>document.getElementById(id);
 const msg=t=>{ $('msg').textContent=t; };
 const sel=$('mode'); MODES.forEach(m=>{const o=document.createElement('option');o.value=m.id;o.textContent=m.name;sel.append(o)});
@@ -521,6 +521,7 @@ function groundTop(x,z){
 }
 const blockKey=(x,y,z)=>x+','+y+','+z;
 function placeBlock(x,y,z,color,broadcast=true){
+  if(isTerrainCell(x,y,z,islands)) return false; // never replace island grass
   const k=blockKey(x,y,z); if(blocks.has(k)) return false;
   const mesh=box(scene,x,y,z,1,1,1,'wool:'+color,{cast:true,collider:true});
   mesh.userData.pop=0; mesh.scale.set(.6,.6,.6);
@@ -580,24 +581,20 @@ function computeGhost(){
     // Aiming at the ground you stand on means bridge ahead at feet level,
     // not build a staircase wall in your own face.
     if(n.y>.5&&hit.point.y<=feetY+.15) break;
-    ghostTarget={x:Math.round(hit.point.x+n.x*.6),
+    ghostTarget=resolvePlacementTarget({x:Math.round(hit.point.x+n.x*.6),
       y:Math.round(hit.point.y+n.y*.6-.5)+.5,
-      z:Math.round(hit.point.z+n.z*.6)};
+      z:Math.round(hit.point.z+n.z*.6)},islands);
     break;
   }
   if(!ghostTarget){
-    // scaffold: block ahead under your feet, the bridging move
-    const fx=Math.sin(yaw),fz=Math.cos(yaw);
-    for(const dist of [1.25,2.25]){
-      const cell={x:Math.round(me.pos.x+fx*dist),
-        y:Math.floor(feetY-.5)+.5,
-        z:Math.round(me.pos.z+fz*dist)};
-      ghostTarget=cell;
-      if(!blocks.has(blockKey(cell.x,cell.y,cell.z))) break;
-    }
+    // scaffold: block ahead under your feet, the bridging move.
+    // Grass cells are skipped, never replaced: over the void the block sits
+    // at bridge level, deep on an island it lands on top of the grass.
+    ghostTarget=scaffoldTarget({x:me.pos.x,z:me.pos.z,yaw,feetY,islands,
+      occupied:c=>blocks.has(blockKey(c.x,c.y,c.z))});
   }
   const t=ghostTarget;
-  const occupied=blocks.has(blockKey(t.x,t.y,t.z));
+  const occupied=blocks.has(blockKey(t.x,t.y,t.z))||isTerrainCell(t.x,t.y,t.z,islands);
   const insideMe=Math.abs(t.x-me.pos.x)<.8&&Math.abs(t.z-me.pos.z)<.8&&
     t.y+.5>me.pos.y-1&&t.y-.5<me.pos.y+1.6;
   ghostOccupied=occupied;
@@ -705,7 +702,7 @@ function useTnt(){
   inv.tnt--;
   const fx=Math.sin(yaw),fz=Math.cos(yaw);
   const x=Math.round(me.pos.x+fx*1.6),z=Math.round(me.pos.z+fz*1.6);
-  const y=Math.floor(me.pos.y-1-.5)+.5;
+  const y=Math.round(me.pos.y-1)+.5; // on top of grass or bridge, never inside it
   const g=new THREE.Group(); g.position.set(x,y,z); scene.add(g);
   box(g,0,0,0,.92,.92,.92,0xe63946,{cast:true});
   box(g,0,0,0,.94,.34,.94,0xfff3d6);

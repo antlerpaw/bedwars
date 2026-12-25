@@ -1,7 +1,7 @@
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { MODES, modeById } from '../modes.js';
-import { roomCode, pickHost, matchGroup, assignSlots, canRespawn, winner, QUALITY_LEVELS, initialQuality, nextQuality, attackDamage, shouldRespawn } from '../logic.mjs';
+import { roomCode, pickHost, matchGroup, assignSlots, canRespawn, winner, QUALITY_LEVELS, initialQuality, nextQuality, attackDamage, shouldRespawn, isTerrainCell, resolvePlacementTarget, scaffoldTarget } from '../logic.mjs';
 assert.ok(MODES.length >= 24, 'at least 24 handcrafted modes');
 assert.equal(new Set(MODES.map(m=>m.id)).size, MODES.length, 'unique mode ids');
 for (const m of MODES) { assert.ok(m.name && m.desc && m.bots >= 1, m.id); assert.ok(!m.desc.includes('—')); }
@@ -54,4 +54,18 @@ assert.ok(html.includes('lockHint'), 'click to capture hint shown');
 assert.ok(html.includes('btnSneak') && html.includes('edge guard'), 'Bedrock sneak button with edge guard');
 assert.ok(html.includes('dpadUp') && html.includes('btnPadMode'), 'Bedrock D-pad alternative to joystick');
 assert.ok(html.includes('tapTrack'), 'Bedrock tap hit, hold place, drag camera');
+
+// Blocks must never replace island grass (grass slab center y=-0.5, top y=0)
+const isl=[{x:0,z:0,r:5.5}];
+assert.equal(isTerrainCell(1,-.5,0,isl), true, 'cell inside grass slab is terrain');
+assert.equal(isTerrainCell(6,-.5,0,isl), false, 'cell beside island is void');
+assert.equal(isTerrainCell(1,.5,0,isl), false, 'cell on top of grass is free');
+assert.deepEqual(resolvePlacementTarget({x:1,y:-.5,z:0},isl), {x:1,y:.5,z:0}, 'aimed grass cell resolves on top of grass');
+assert.deepEqual(resolvePlacementTarget({x:6,y:-.5,z:0},isl), {x:6,y:-.5,z:0}, 'void cell stays at bridge level');
+const sc=(x)=>scaffoldTarget({x,z:0,yaw:Math.PI/2,feetY:0,islands:isl,occupied:()=>false});
+assert.deepEqual(sc(4.6), {x:6,y:-.5,z:0}, 'scaffold at island edge bridges over void at grass height');
+assert.deepEqual(sc(3.4), {x:6,y:-.5,z:0}, 'scaffold skips grass cells ahead, grass stays walkable');
+assert.deepEqual(sc(0), {x:1,y:.5,z:0}, 'scaffold deep on island lands on top of grass, not inside it');
+assert.ok(html.includes('never replace island grass'), 'placeBlock refuses terrain cells');
+assert.ok(html.includes('scaffoldTarget'), 'ghost uses grass-safe scaffold');
 console.log('bedwars tests passed');

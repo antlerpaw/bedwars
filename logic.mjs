@@ -48,3 +48,31 @@ export function attackDamage(swordLevel) { return 3 + Math.max(1, swordLevel) * 
 // a bed destroyed during the countdown means final elimination.
 export function shouldRespawn(bedAlive, deadT) { return bedAlive === true && deadT <= 0; }
 export function winner(aliveTeams) { return aliveTeams.length === 1 ? aliveTeams[0] : null; }
+
+// Island grass slab occupies the cell layer centered at y=-0.5 (top at y=0).
+// A wool block must never land inside that slab: beside the island it sits at
+// bridge level y=-0.5, on the island it sits on top of the grass at y=0.5.
+export function isTerrainCell(x, y, z, islands) {
+  if (y < -1 || y > 0) return false;
+  return islands.some(isl => Math.abs(x - isl.x) < isl.r + 0.5 && Math.abs(z - isl.z) < isl.r + 0.5);
+}
+export function resolvePlacementTarget(cell, islands) {
+  return isTerrainCell(cell.x, cell.y, cell.z, islands) ? { ...cell, y: cell.y + 1 } : cell;
+}
+// Scaffold fallback for bridging: first free void cell ahead at feet level.
+// Grass cells ahead are skipped (the grass itself is walkable), and when the
+// player is deep on an island the block lands on top of the grass instead of
+// replacing it.
+export function scaffoldTarget({ x, z, yaw, feetY, islands, occupied }) {
+  const fx = Math.sin(yaw), fz = Math.cos(yaw);
+  const bridgeY = Math.floor(feetY - 0.5) + 0.5;
+  let fallback = null;
+  for (const dist of [1.25, 2.25, 3.25]) {
+    const cell = { x: Math.round(x + fx * dist), y: bridgeY, z: Math.round(z + fz * dist) };
+    if (!fallback) fallback = { ...cell, y: bridgeY + 1 };
+    if (isTerrainCell(cell.x, cell.y, cell.z, islands)) continue;
+    if (occupied && occupied(cell)) continue;
+    return cell;
+  }
+  return fallback;
+}
