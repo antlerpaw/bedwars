@@ -9,29 +9,88 @@ canvas{display:block}
 #top{position:absolute;top:8px;left:8px;background:#000a;color:#fff;padding:8px 12px;border-radius:12px;font-size:14px;border:2px solid #fff5}
 #cross{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);color:#fff;font-size:22px;font-weight:900;text-shadow:1px 1px 2px #000;opacity:.9}
 #msg{position:absolute;bottom:132px;left:0;right:0;text-align:center;color:#fff;font-size:21px;font-weight:800;text-shadow:2px 2px #000;padding:0 12px}
-#shopWrap{position:absolute;right:8px;top:8px;pointer-events:auto;text-align:right;z-index:8}
-#shopToggle{width:52px;height:52px;border-radius:14px;border:3px solid #222;background:#ffd166;font-size:24px;cursor:pointer;box-shadow:0 3px 0 #222}
-#shop{margin-top:6px;background:#fffdf5f2;border:3px solid #222;border-radius:14px;padding:10px;width:min(430px,94vw);max-height:calc(100dvh - 76px);overflow:auto;text-align:left;box-shadow:0 6px 20px #0005}
-#shop .cat{grid-column:1/-1;font-weight:900;margin:7px 0 1px;color:#7a4a00}
-#shopTabs{display:grid;grid-template-columns:1fr 1fr;gap:4px}
-#shopTabs button{background:#d9ecff}#shopTabs button.on{background:#ffd166;outline:3px solid #222}
-#shopGrid{display:grid;grid-template-columns:1fr 1fr;gap:4px}
-#feed{position:absolute;left:64px;top:118px;max-width:46vw;color:#fff;font-size:13px;font-weight:700;text-shadow:1px 1px 2px #000;line-height:1.5}
-#feed div{background:#0008;border-radius:8px;padding:2px 8px;margin:3px 0;width:fit-content}
+#shopWrap{position:absolute;right:8px;top:8px;pointer-events:auto;text-align:right;z-index:9}
+/* Minecraft inventory UI: gray #c6c6c6 panel, beveled borders, square slots.
+   No rounded pastel slop. Hand drawn icons only. */
+.mcBtn{font-family:ui-monospace,'Courier New',monospace;background:#7d7d7d;color:#fff;
+ border:3px solid;border-color:#e8e8e8 #3a3a3a #3a3a3a #e8e8e8;border-radius:0;cursor:pointer;
+ text-shadow:2px 2px 0 #383838;touch-action:manipulation}
+.mcBtn:active{border-color:#3a3a3a #e8e8e8 #e8e8e8 #3a3a3a}
+.mcBtn.on{background:#5b8c3e}
+#shopToggle{width:52px;height:52px;font-size:24px}
+#shopBackdrop{position:fixed;inset:0;background:#0009;z-index:8;display:none;pointer-events:auto}
+#shopBackdrop.open{display:block}
+#shop{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:9;
+ background:#c6c6c6;border:4px solid;border-color:#ffffff #555555 #555555 #ffffff;border-radius:0;
+ box-shadow:inset 2px 2px 0 #ffffff88,inset -2px -2px 0 #55555588,0 10px 40px #000a;
+ padding:10px 12px;width:min(560px,97vw);max-height:97dvh;overflow:hidden;text-align:left;
+ font-family:ui-monospace,'Courier New',monospace;color:#3f3f3f;pointer-events:auto}
 #shop.hidden{display:none}
-#shop button{display:block;width:100%;margin:4px 0;padding:9px;border:2px solid #333;border-radius:10px;background:#ffe9a8;font-weight:700;cursor:pointer;touch-action:manipulation}
-#shop button:active{transform:translateY(1px)}
-#shop button:disabled{opacity:.45;cursor:not-allowed}
-#res{font-size:13px;font-weight:700;margin:4px 0}
-#hotbar{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);display:flex;gap:4px;pointer-events:auto;background:#0007;padding:5px;border-radius:12px;border:2px solid #fff6}
-.slot{width:56px;height:56px;border:3px solid #555;border-radius:9px;background:#2b2b2bcc;color:#fff;position:relative;cursor:pointer;padding:4px;touch-action:manipulation}
-.slot.sel{border-color:#fff;box-shadow:0 0 0 2px #ffd166,0 0 14px #ffd166}
+.mcTitle{display:flex;align-items:center;justify-content:space-between;font-size:19px;font-weight:900;
+ letter-spacing:.5px;margin:0 2px 7px;color:#3f3f3f}
+#shopClose{width:34px;height:34px;font-size:16px;line-height:1;padding:0}
+#shopTabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:7px}
+#shopTabs button{padding:7px 4px;font-size:15px;font-weight:900}
+#shopCats{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:7px}
+.catBtn{flex:1 1 0;min-width:58px;padding:3px 1px 2px;font-size:10px;font-weight:900;line-height:1.15;
+ display:flex;flex-direction:column;align-items:center;gap:1px}
+.catBtn svg{width:22px;height:22px;pointer-events:none}
+#shopGrid{display:grid;grid-template-columns:repeat(9,52px);gap:3px;justify-content:center;
+ background:#a8a8a8;border:3px solid;border-color:#555555 #ffffff #ffffff #555555;padding:6px;
+ overflow-y:auto;max-height:calc(100dvh - 300px);min-height:58px}
+.mcSlot{position:relative;width:52px;height:52px;padding:3px;background:#8b8b8b;border:3px solid;
+ border-color:#373737 #ffffff #ffffff #373737;border-radius:0;cursor:pointer;touch-action:manipulation;
+ font-family:ui-monospace,'Courier New',monospace}
+.mcSlot:hover,.mcSlot:focus-visible{outline:3px solid #ffffff;outline-offset:-3px;background:#a5a5a5;z-index:2}
+.mcSlot svg{width:34px;height:34px;display:block;margin:1px auto;pointer-events:none}
+.mcSlot .amt{position:absolute;left:3px;top:1px;font-size:11px;font-weight:900;color:#fff;
+ text-shadow:2px 2px 0 #222;pointer-events:none}
+.mcSlot .cost{position:absolute;right:2px;bottom:1px;font-size:13px;font-weight:900;
+ text-shadow:2px 2px 0 #222;pointer-events:none;display:flex;align-items:center;gap:2px}
+.mcSlot .cost i{width:9px;height:9px;display:inline-block;border:1px solid #222}
+.mcSlot .cost.ok{color:#55ff55}.mcSlot .cost.no{color:#ff5555}
+.mcSlot.cant svg{filter:grayscale(.85);opacity:.5}
+.mcSlot.maxed svg{opacity:.75}
+.mcSlot .maxTag{position:absolute;left:0;right:0;top:15px;text-align:center;font-size:12px;
+ font-weight:900;color:#ffff55;text-shadow:2px 2px 0 #222;pointer-events:none}
+.mcSlot .lvl{position:absolute;left:3px;bottom:1px;font-size:10px;font-weight:900;color:#55ffff;
+ text-shadow:2px 2px 0 #222;pointer-events:none}
+#shopTip{position:absolute;z-index:20;display:none;max-width:250px;pointer-events:none;
+ background:#100010f2;border:3px solid #5000ff;border-radius:0;padding:7px 9px;color:#fff;
+ font-size:13px;line-height:1.45;box-shadow:4px 4px 0 #0008}
+#shopTip .tName{font-size:15px;font-weight:900;color:#ffff55}
+#shopTip .tCost.ok{color:#55ff55}#shopTip .tCost.no{color:#ff5555}
+#shopTip .tDesc{color:#aaaaaa}
+.invLabel{font-size:13px;font-weight:900;margin:8px 2px 4px}
+#shopInv{display:grid;grid-template-columns:repeat(9,52px);gap:3px;justify-content:center}
+#shopInv .mcSlot{cursor:pointer}
+#shopInv .mcSlot.sel{outline:3px solid #ffffff;outline-offset:-3px;background:#b5b5b5}
+#res{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.resChip{display:flex;align-items:center;gap:5px;background:#8b8b8b;border:3px solid;
+ border-color:#373737 #ffffff #ffffff #373737;padding:2px 8px 2px 3px;font-size:14px;font-weight:900;color:#fff;
+ text-shadow:2px 2px 0 #222}
+.resChip svg{width:22px;height:22px}
+.shopHint{font-size:11px;margin-top:7px;color:#555}
+#npcPrompt{position:absolute;left:50%;bottom:118px;transform:translateX(-50%);display:none;
+ background:#000c;color:#fff;border:3px solid #fff;border-radius:0;padding:6px 14px;
+ font-family:ui-monospace,'Courier New',monospace;font-size:15px;font-weight:900;white-space:nowrap;
+ text-shadow:2px 2px 0 #222;z-index:7}
+#feed{position:absolute;left:64px;top:118px;max-width:46vw;color:#fff;font-size:13px;font-weight:700;text-shadow:1px 1px 2px #000;line-height:1.5}
+#feed div{background:#0008;border-radius:0;padding:2px 8px;margin:3px 0;width:fit-content}
+#hotbar{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);display:flex;gap:3px;pointer-events:auto;
+ background:#0008;padding:4px;border:3px solid;border-color:#ffffff88 #373737 #373737 #ffffff88;border-radius:0}
+.slot{width:56px;height:56px;border:3px solid;border-color:#373737 #ffffffaa #ffffffaa #373737;
+ border-radius:0;background:#8b8b8bcc;color:#fff;position:relative;cursor:pointer;padding:4px;touch-action:manipulation;
+ font-family:ui-monospace,'Courier New',monospace}
+.slot.sel{outline:3px solid #ffffff;outline-offset:-1px;background:#b5b5b5}
 .slot svg{width:34px;height:34px;display:block;margin:0 auto}
-.slot .count{position:absolute;right:4px;bottom:2px;font-weight:900;font-size:15px;text-shadow:1px 1px #000}
-.slot .key{position:absolute;left:4px;top:2px;font-size:11px;opacity:.85;font-weight:800}
-.slot .name{position:absolute;left:0;right:0;top:-19px;text-align:center;font-size:10px;font-weight:800;color:#fff;text-shadow:1px 1px #000;display:none}
+.slot .count{position:absolute;right:4px;bottom:2px;font-weight:900;font-size:15px;text-shadow:2px 2px 0 #222}
+.slot .key{position:absolute;left:4px;top:2px;font-size:11px;opacity:.9;font-weight:900;text-shadow:1px 1px 0 #222}
+.slot .name{position:absolute;left:0;right:0;top:-22px;text-align:center;font-size:11px;font-weight:900;color:#fff;text-shadow:2px 2px 0 #222;display:none;white-space:nowrap}
 .slot.sel .name{display:block}
-#resBar{position:absolute;left:50%;bottom:98px;transform:translateX(-50%);background:#000a;color:#fff;border-radius:999px;padding:4px 12px;font-size:13px;font-weight:800;border:2px solid #fff5;white-space:nowrap}
+#resBar{position:absolute;left:50%;bottom:98px;transform:translateX(-50%);background:#000a;color:#fff;border-radius:0;
+ padding:4px 12px;font-size:13px;font-weight:900;border:3px solid;border-color:#ffffff88 #373737 #373737 #ffffff88;
+ white-space:nowrap;font-family:ui-monospace,'Courier New',monospace;text-shadow:2px 2px 0 #222}
 #menu{position:fixed;inset:0;z-index:10;display:flex;align-items:center;justify-content:center;background:#10233d88;padding:12px}
 .card{touch-action:pan-y;background:linear-gradient(#fffdf5,#ffeec9);border:4px solid #222;border-radius:22px;padding:20px;max-width:560px;width:100%;max-height:94dvh;overflow:auto;box-shadow:0 14px 44px #0008}
 h1{margin:0 0 4px;font-size:36px}.sub{color:#555;margin-bottom:12px;line-height:1.45}
@@ -71,7 +130,6 @@ input,select{width:100%;padding:11px;margin:5px 0;border:2px solid #333;border-r
 @media(pointer:coarse){
  #touch{display:block}
  #top{font-size:12px;max-width:46vw;padding:6px 8px}
- #shop{width:172px;font-size:13px}
  #hotbar{bottom:6px;padding:4px}.slot{width:48px;height:48px}.slot svg{width:28px;height:28px}
  #resBar{bottom:86px;font-size:12px}
  #msg{bottom:150px;font-size:17px}
@@ -88,10 +146,6 @@ input,select{width:100%;padding:11px;margin:5px 0;border:2px solid #333;border-r
  #resBar{bottom:82px}
  #top{max-width:34vw}
  #msg{bottom:104px}
- #shop{width:304px;max-height:calc(100dvh - 76px);overflow:auto;display:grid;grid-template-columns:1fr 1fr;gap:4px}
- #shop.hidden{display:none}
- #shop b,#shop #res,#shop .sub{grid-column:1/-1}
- #shop button{margin:0;padding:8px 6px;font-size:12px}
  #feed{top:96px;left:56px;font-size:11px;max-width:34vw}
  #btnView{right:64px;top:8px;padding:7px 8px;font-size:11px}
  #shopToggle{width:46px;height:46px;font-size:21px}
@@ -100,19 +154,45 @@ input,select{width:100%;padding:11px;margin:5px 0;border:2px solid #333;border-r
  #oguriMascot{display:none!important} /* phone landscape: controls first, mascot stays in menu and portrait */
  #msg{font-size:15px;padding:0 205px}
 }
+
+@media(max-height:520px){
+ #shop{padding:6px 8px;width:min(540px,98vw)}
+ .mcTitle{font-size:15px;margin-bottom:4px}
+ #shopClose{width:30px;height:30px}
+ #shopTabs{margin-bottom:4px}#shopTabs button{padding:4px 2px;font-size:13px}
+ #shopCats{margin-bottom:4px;flex-wrap:nowrap;overflow-x:auto}
+ .catBtn{min-width:52px;font-size:9px}.catBtn svg{width:17px;height:17px}
+ #shopGrid{grid-template-columns:repeat(9,44px);max-height:calc(100dvh - 238px);padding:4px}
+ .mcSlot{width:44px;height:44px}.mcSlot svg{width:28px;height:28px}
+ #shopInv{grid-template-columns:repeat(9,44px)}
+ .invLabel{margin:5px 2px 3px;font-size:12px}
+ #res{margin-top:5px}.resChip{font-size:12px;padding:1px 6px 1px 2px}.resChip svg{width:18px;height:18px}
+ .shopHint{display:none}
+ #npcPrompt{bottom:96px;font-size:13px}
+}
 </style></head><body>
 <div id="hud">
 <div id="top">Bedwars</div>
 <div id="feed"></div>
 <div id="cross">+</div>
 <button id="btnView" title="Camera view (F5)">👁 FPP</button>
-<div id="shopWrap"><button id="shopToggle" title="Shop (Tab items, U upgrades)">🛒</button>
-<div id="shop"><div id="shopTabs">
-<button id="tabItems" class="on">🧑 Item Shop</button>
-<button id="tabUpgrades">💎 Team Upgrades</button>
-</div><div id="res"></div><div id="shopGrid"></div>
-<div class="sub" style="margin:6px 0 0">Hypixel style: iron and gold at your forge, diamonds on the side islands for team upgrades, emeralds in the middle. Armor and shears are permanent. Q cycles block and potion type.</div>
+<div id="shopBackdrop"></div>
+<div id="shopWrap"><button id="shopToggle" class="mcBtn" title="Shop (Tab items, U upgrades)">🛒</button>
+<div id="shop" class="hidden" role="dialog" aria-label="Shop">
+<div class="mcTitle"><span id="shopTitle">Item Shop</span><button id="shopClose" class="mcBtn" aria-label="Close shop">✕</button></div>
+<div id="shopTabs">
+<button id="tabItems" class="mcBtn on">Item Shop</button>
+<button id="tabUpgrades" class="mcBtn">Team Upgrades</button>
+</div>
+<div id="shopCats"></div>
+<div id="shopGrid"></div>
+<div id="shopTip"></div>
+<div class="invLabel">Inventory</div>
+<div id="shopInv"></div>
+<div id="res"></div>
+<div class="shopHint">Click a slot to buy. Tab = Item Shop, U = Team Upgrades, Esc = close. Iron and gold at your forge, diamonds on the side islands, emeralds in the middle.</div>
 </div></div>
+<div id="npcPrompt"></div>
 <div id="lockHint">🖱 Click to capture mouse<br><small>WASD move · mouse look · left hit · right block · Space jump · Ctrl sprint · Shift sneak · Tab item shop · U upgrades · Q cycle · F5 view · Esc release</small></div>
 <div id="msg"></div>
 <div id="resBar"></div>
@@ -220,6 +300,27 @@ const ICONS={
  fireball:'<svg viewBox="0 0 32 32"><circle cx="16" cy="18" r="10" fill="#fb8500" stroke="#222" stroke-width="2"/><path d="M16 3 Q22 10 18 15 Q13 9 16 3Z" fill="#ffd166" stroke="#222"/><circle cx="13" cy="17" r="3" fill="#fff3d6"/></svg>',
  pearl:'<svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="10" fill="#1d7a6f" stroke="#222" stroke-width="2"/><path d="M9 12 Q16 6 23 12 M9 21 Q16 27 23 21" stroke="#7be0d3" fill="none" stroke-width="2"/><circle cx="12" cy="11" r="2.5" fill="#d8fff8"/></svg>',
  potion:'<svg viewBox="0 0 32 32"><path d="M13 3 h6 v6 l5 7 q3 11 -8 11 q-11 0 -8 -11 l5 -7Z" fill="#c77dff" stroke="#222" stroke-width="2"/><path d="M10 20 h12" stroke="#fff" stroke-width="3"/></svg>',
+ clay:'<svg viewBox="0 0 32 32"><path d="M16 3 L28 9 L16 15 L4 9 Z" fill="#c08a72" stroke="#222" stroke-width="2"/><path d="M4 9 L16 15 L16 29 L4 23 Z" fill="#9c6b5a" stroke="#222" stroke-width="2"/><path d="M28 9 L16 15 L16 29 L28 23 Z" fill="#7a4f40" stroke="#222" stroke-width="2"/></svg>',
+ glass:'<svg viewBox="0 0 32 32"><path d="M16 3 L28 9 L16 15 L4 9 Z" fill="#e8fbff" stroke="#222" stroke-width="2"/><path d="M4 9 L16 15 L16 29 L4 23 Z" fill="#bdeffc" stroke="#222" stroke-width="2"/><path d="M28 9 L16 15 L16 29 L28 23 Z" fill="#8fd4ee" stroke="#222" stroke-width="2"/><path d="M8 20 L13 13 M20 25 L25 18" stroke="#fff" stroke-width="2"/></svg>',
+ endstone:'<svg viewBox="0 0 32 32"><path d="M16 3 L28 9 L16 15 L4 9 Z" fill="#f2ecc0" stroke="#222" stroke-width="2"/><path d="M4 9 L16 15 L16 29 L4 23 Z" fill="#e3dda8" stroke="#222" stroke-width="2"/><path d="M28 9 L16 15 L16 29 L28 23 Z" fill="#cfc78e" stroke="#222" stroke-width="2"/><circle cx="11" cy="20" r="1.6" fill="#a89e68"/><circle cx="21" cy="13" r="1.6" fill="#a89e68"/></svg>',
+ wood:'<svg viewBox="0 0 32 32"><path d="M16 3 L28 9 L16 15 L4 9 Z" fill="#c4965e" stroke="#222" stroke-width="2"/><path d="M4 9 L16 15 L16 29 L4 23 Z" fill="#b0814a" stroke="#222" stroke-width="2"/><path d="M28 9 L16 15 L16 29 L28 23 Z" fill="#966c38" stroke="#222" stroke-width="2"/><path d="M4 16 L16 22 M16 22 L28 16" stroke="#7a5527" stroke-width="2"/></svg>',
+ obsidian:'<svg viewBox="0 0 32 32"><path d="M16 3 L28 9 L16 15 L4 9 Z" fill="#3a1f52" stroke="#111" stroke-width="2"/><path d="M4 9 L16 15 L16 29 L4 23 Z" fill="#241332" stroke="#111" stroke-width="2"/><path d="M28 9 L16 15 L16 29 L28 23 Z" fill="#170b24" stroke="#111" stroke-width="2"/><path d="M9 19 l4 2 M20 12 l4-2" stroke="#7b4fa6" stroke-width="2"/></svg>',
+ kb:'<svg viewBox="0 0 32 32"><path d="M7 27 L24 6" stroke="#8a5a2b" stroke-width="5"/><path d="M7 27 L24 6" stroke="#b0814a" stroke-width="2"/><circle cx="25" cy="5" r="3.5" fill="#ffd166" stroke="#222" stroke-width="2"/></svg>',
+ shears:'<svg viewBox="0 0 32 32"><path d="M8 4 L22 20 M24 4 L10 20" stroke="#dfe9f5" stroke-width="3"/><circle cx="9" cy="25" r="4" fill="none" stroke="#e63946" stroke-width="3"/><circle cx="23" cy="25" r="4" fill="none" stroke="#e63946" stroke-width="3"/></svg>',
+ speed:'<svg viewBox="0 0 32 32"><path d="M13 3 h6 v6 l5 7 q3 11 -8 11 q-11 0 -8 -11 l5 -7Z" fill="#7be0d3" stroke="#222" stroke-width="2"/><path d="M10 20 h12" stroke="#fff" stroke-width="3"/></svg>',
+ jump:'<svg viewBox="0 0 32 32"><path d="M13 3 h6 v6 l5 7 q3 11 -8 11 q-11 0 -8 -11 l5 -7Z" fill="#a7e05a" stroke="#222" stroke-width="2"/><path d="M10 20 h12" stroke="#fff" stroke-width="3"/></svg>',
+ invis:'<svg viewBox="0 0 32 32"><path d="M13 3 h6 v6 l5 7 q3 11 -8 11 q-11 0 -8 -11 l5 -7Z" fill="#cfd8e3" stroke="#222" stroke-width="2"/><path d="M10 20 h12" stroke="#fff" stroke-width="3"/><circle cx="16" cy="15" r="2" fill="#fff"/></svg>',
+ sharp:'<svg viewBox="0 0 32 32"><path d="M6 26 L22 6 L27 3 L28 8 L12 24 Z" fill="#7be0d3" stroke="#222" stroke-width="2"/><path d="M7 21 L12 26" stroke="#8a5a2b" stroke-width="4"/><path d="M24 14 l1 4 M27 17 l-4-1" stroke="#ffff55" stroke-width="2"/></svg>',
+ prot:'<svg viewBox="0 0 32 32"><path d="M16 3 L27 7 V16 Q27 25 16 29 Q5 25 5 16 V7 Z" fill="#4361ee" stroke="#222" stroke-width="2"/><path d="M16 6 V26 M8 10 H24" stroke="#bcd2ff" stroke-width="2"/></svg>',
+ haste:'<svg viewBox="0 0 32 32"><path d="M5 12 Q16 2 28 8 L26 12 Q16 7 8 15 Z" fill="#ffd166" stroke="#222" stroke-width="2"/><path d="M15 11 L10 27" stroke="#8a5a2b" stroke-width="4"/><path d="M4 20 h6 M3 25 h7" stroke="#55ff55" stroke-width="2"/></svg>',
+ forge:'<svg viewBox="0 0 32 32"><rect x="5" y="7" width="22" height="20" fill="#6e747c" stroke="#222" stroke-width="2"/><rect x="10" y="14" width="12" height="9" fill="#2b2b2b" stroke="#222" stroke-width="2"/><path d="M16 22 Q12 17 16 13 Q20 17 16 22Z" fill="#fb8500"/><circle cx="16" cy="19" r="2" fill="#ffd166"/></svg>',
+ healpool:'<svg viewBox="0 0 32 32"><path d="M16 4 C11 11 7 15 7 20 a9 8 0 0 0 18 0 C25 15 21 11 16 4Z" fill="#ff70a6" stroke="#222" stroke-width="2"/><path d="M13 19 h6 M16 16 v6" stroke="#fff" stroke-width="3"/></svg>',
+ trap:'<svg viewBox="0 0 32 32"><path d="M16 4 L29 27 H3 Z" fill="#ffd60a" stroke="#222" stroke-width="2"/><text x="16" y="24" font-size="15" font-weight="900" text-anchor="middle">!</text></svg>',
+ iron:'<svg viewBox="0 0 32 32"><path d="M5 21 L11 12 H25 L27 21 Z" fill="#e8e8e8" stroke="#222" stroke-width="2"/><path d="M11 12 L14 21 M25 12 L22 21" stroke="#a8a8a8" stroke-width="2"/></svg>',
+ gold:'<svg viewBox="0 0 32 32"><path d="M5 21 L11 12 H25 L27 21 Z" fill="#ffd83d" stroke="#222" stroke-width="2"/><path d="M11 12 L14 21 M25 12 L22 21" stroke="#c79a00" stroke-width="2"/></svg>',
+ diamond:'<svg viewBox="0 0 32 32"><path d="M16 3 L26 12 L16 29 L6 12 Z" fill="#5ff2e0" stroke="#222" stroke-width="2"/><path d="M6 12 H26 M16 3 L12 12 L16 29 L20 12" fill="none" stroke="#1d9e8f" stroke-width="2"/></svg>',
+ emerald:'<svg viewBox="0 0 32 32"><path d="M16 3 L26 12 L16 29 L6 12 Z" fill="#2ee66b" stroke="#222" stroke-width="2"/><path d="M6 12 H26 M16 3 L12 12 L16 29 L20 12" fill="none" stroke="#159947" stroke-width="2"/></svg>',
+ all:'<svg viewBox="0 0 32 32"><rect x="4" y="4" width="11" height="11" fill="#ff8fab" stroke="#222" stroke-width="2"/><rect x="17" y="4" width="11" height="11" fill="#5ff2e0" stroke="#222" stroke-width="2"/><rect x="4" y="17" width="11" height="11" fill="#ffd83d" stroke="#222" stroke-width="2"/><rect x="17" y="17" width="11" height="11" fill="#2ee66b" stroke="#222" stroke-width="2"/></svg>',
  armor:'<svg viewBox="0 0 32 32"><path d="M10 4 L4 8 L7 14 L9 12 L9 27 L23 27 L23 12 L25 14 L28 8 L22 4 Q16 9 10 4Z" fill="#b8c7dd" stroke="#222" stroke-width="2"/><path d="M9 18 L23 18 M16 10 L16 27" stroke="#5b6b82" stroke-width="2"/></svg>'};
 const SLOTS=[
  {id:'sword',name:()=>kbActive?'Knockback Stick':SWORD_TIERS[sword-1],count:()=>kbActive?'KB':sword},
@@ -277,7 +378,7 @@ async function startGame(code){
   $('menu').style.display='none';
   clearInterval(lobbyTimer);
   if(lobby){ try{lobby.close()}catch(e){} lobby=null; }
-  $('shop').classList.add('hidden');
+  $('shop').classList.add('hidden'); $('shopBackdrop').classList.remove('open');
   init3d();
   let humanIds=['solo'], selfId='solo';
   if(code){
@@ -951,12 +1052,62 @@ function itemMaxed(item){
     (item.id==='axe'&&axeTier>=4)||(item.id==='kb'&&kbStick);
 }
 function itemLabel(item){
-  if(item.id==='sword') return sword>=4?'Diamond Sword':'⚔ '+(SWORD_TIERS[sword]||'Sword');
-  if(item.id==='armor') return armor>=3?'Diamond Armor':'🛡 '+(ARMOR_TIERS[armor+1]||'Armor')+' (permanent)';
-  if(item.id==='pick') return '⛏ Pickaxe tier '+(pickTier+1);
-  if(item.id==='axe') return '🪓 Axe tier '+(axeTier+1);
-  const icons={wool:'🧱',clay:'🟫',glass:'🪟',endstone:'🟨',wood:'🪵',obsidian:'⬛',kb:'🏏',shears:'✂️',heal:'🍎',fireball:'🔥',tnt:'🧨',pearl:'🟢',speed:'🧪',jump:'🧪',invis:'🧪'};
-  return (icons[item.id]||'')+' '+item.name;
+  if(item.id==='sword') return sword>=4?'Diamond Sword':(SWORD_TIERS[sword]||'Sword');
+  if(item.id==='armor') return armor>=3?'Diamond Armor':(ARMOR_TIERS[armor+1]||'Armor')+' (permanent)';
+  if(item.id==='pick') return 'Pickaxe tier '+(pickTier+1);
+  if(item.id==='axe') return 'Axe tier '+(axeTier+1);
+  return item.name;
+}
+const ITEM_DESC={
+ wool:'Bridge and bed defense. Team colored.',
+ clay:'Bed defense layer. Pickaxe breaks it.',
+ glass:'Blast-proof. TNT and fireballs cannot break it.',
+ endstone:'Tough bed defense. Needs a pickaxe.',
+ wood:'Bed defense layer. Axe breaks it.',
+ obsidian:'Hardest defense. Diamond pickaxe work.',
+ sword:'Next sword tier. Drops one tier on death.',
+ kb:'Huge knockback. Q cycles sword and stick.',
+ armor:'Permanent armor, kept on death.',
+ shears:'Permanent. Cuts wool fast.',
+ pick:'Next pickaxe tier for digging defenses.',
+ axe:'Next axe tier for wood defenses.',
+ heal:'Golden apple. Heals you in a fight.',
+ fireball:'Launch it. Blows up soft blocks and players.',
+ tnt:'Drop it on a bed defense. Boom.',
+ pearl:'Throw and teleport where it lands.',
+ speed:'Speed II potion. Run them down.',
+ jump:'Jump V potion. Leap over defenses.',
+ invis:'Invisibility potion. Sneak to the bed.'};
+const RES_COLOR={iron:'#e8e8e8',gold:'#ffd83d',diamond:'#5ff2e0',emerald:'#2ee66b'};
+const SHOP_CATS=['All','Blocks','Melee','Armor','Tools','Utility','Potions'];
+const CAT_ICON={All:'all',Blocks:'wool',Melee:'sword',Armor:'armor',Tools:'pick',Utility:'tnt',Potions:'potion'};
+let shopCat='All', shopSig='';
+function showTip(slot,name,costLine,costOk,desc){
+  const tip=$('shopTip'), shop=$('shop');
+  tip.innerHTML='<div class="tName"></div><div class="tCost '+(costOk?'ok':'no')+'"></div><div class="tDesc"></div>';
+  tip.children[0].textContent=name; tip.children[1].textContent=costLine; tip.children[2].textContent=desc;
+  tip.style.display='block';
+  const sr=shop.getBoundingClientRect(), br=slot.getBoundingClientRect();
+  let x=br.left-sr.left+br.width/2-110, y=br.top-sr.top-tip.offsetHeight-8;
+  x=Math.max(4,Math.min(x,sr.width-tip.offsetWidth-4));
+  if(y<4) y=br.bottom-sr.top+8;
+  tip.style.left=x+'px'; tip.style.top=y+'px';
+}
+function hideTip(){ $('shopTip').style.display='none'; }
+function mcSlot(icon,opts){
+  const b=document.createElement('button'); b.className='mcSlot'+(opts.cls?' '+opts.cls:'');
+  b.innerHTML=(ICONS[icon]||ICONS.wool)+
+    (opts.amt?'<span class="amt">'+opts.amt+'</span>':'')+
+    (opts.lvl?'<span class="lvl">'+opts.lvl+'</span>':'')+
+    (opts.maxed?'<span class="maxTag">MAX</span>':'')+
+    (opts.cost!==undefined?'<span class="cost '+(opts.ok?'ok':'no')+'"><i style="background:'+RES_COLOR[opts.res]+'"></i>'+opts.cost+'</span>':'');
+  b.setAttribute('aria-label',opts.label);
+  const tip=()=>showTip(b,opts.label,opts.costLine,opts.ok,opts.desc);
+  b.addEventListener('mouseenter',tip); b.addEventListener('focus',tip);
+  b.addEventListener('pointerdown',tip);
+  b.addEventListener('mouseleave',hideTip); b.addEventListener('blur',hideTip);
+  b.onclick=opts.onclick;
+  return b;
 }
 function buyItem(id){
   const item=ITEM_SHOP.find(i=>i.id===id); if(!item) return false;
@@ -1002,50 +1153,79 @@ function buyUpgrade(id){
   return true;
 }
 function renderShop(){
+  const sig=[shopTab,shopCat,iron,gold,diamond,emerald,sword,armor,shears,pickTier,axeTier,kbStick,
+    selected,blockType,potionType,me&&me.alive,Object.values(inv).join(','),Object.values(upgrades).join(',')].join('|');
+  if(sig===shopSig&&!$('shop').classList.contains('hidden')) return; // keep tooltip alive
+  shopSig=sig;
   $('tabItems').classList.toggle('on',shopTab==='items');
   $('tabUpgrades').classList.toggle('on',shopTab==='upgrades');
-  $('res').textContent='⛏ '+iron+' iron · 🪙 '+gold+' gold · 🔷 '+diamond+' diamond · 💎 '+emerald+' emerald';
+  $('shopTitle').textContent=shopTab==='items'?'Item Shop':'Team Upgrades';
+  $('shopBackdrop').classList.toggle('open',!$('shop').classList.contains('hidden'));
+  // category row, Hypixel quick-buy style
+  const cats=$('shopCats'); cats.innerHTML='';
+  cats.style.display=shopTab==='items'?'flex':'none';
+  if(shopTab==='items') for(const c of SHOP_CATS){
+    const b=document.createElement('button');
+    b.className='mcBtn catBtn'+(shopCat===c?' on':''); b.dataset.cat=c;
+    b.innerHTML=ICONS[CAT_ICON[c]]+'<span>'+c+'</span>';
+    b.onclick=()=>{ shopCat=c; shopSig=''; hideTip(); renderShop(); };
+    cats.append(b);
+  }
   const grid=$('shopGrid'); grid.innerHTML='';
   if(shopTab==='items'){
-    let cat='';
     for(const item of ITEM_SHOP){
-      if(item.cat!==cat){ cat=item.cat;
-        const h=document.createElement('div'); h.className='cat'; h.textContent=cat; grid.append(h); }
+      if(shopCat!=='All'&&item.cat!==shopCat) continue;
       const price=itemPrice(item), maxed=itemMaxed(item);
       const cost=price?Math.ceil(price.cost*mode.shop):0;
-      const b=document.createElement('button');
+      const ok=!maxed&&me&&me.alive&&resAmount(price.res)>=cost;
+      const b=mcSlot(item.id,{amt:item.amount?'x'+item.amount:'',cost:maxed?undefined:cost,res:price.res,ok,
+        maxed,cls:maxed?'maxed':(ok?'':'cant'),label:itemLabel(item),
+        costLine:maxed?'MAX':('Cost: '+cost+' '+price.res+(ok?'':' (not enough)')),
+        desc:ITEM_DESC[item.id]||item.cat,onclick:()=>buyItem(item.id)});
       b.dataset.buy=item.id;
-      b.textContent=itemLabel(item)+(maxed?' MAX':' - '+cost+' '+price.res);
-      b.disabled=maxed||!me||!me.alive||resAmount(price.res)<cost;
-      b.onclick=()=>buyItem(item.id);
       grid.append(b);
     }
   }else{
-    const h=document.createElement('div'); h.className='cat';
-    h.textContent='Team Upgrades, paid in diamonds'; grid.append(h);
     for(const up of TEAM_UPGRADES){
       const level=upgrades[up.id], maxed=level>=up.costs.length;
-      const b=document.createElement('button');
+      const cost=maxed?0:up.costs[level];
+      const ok=!maxed&&me&&me.alive&&diamond>=cost;
+      const b=mcSlot(up.id,{lvl:'Lv '+level,cost:maxed?undefined:cost,res:'diamond',ok,
+        maxed,cls:maxed?'maxed':(ok?'':'cant'),label:up.name+' '+'●'.repeat(level)+'○'.repeat(up.costs.length-level),
+        costLine:maxed?'MAX':('Cost: '+cost+' diamond'+(ok?'':' (not enough)')),
+        desc:up.desc,onclick:()=>buyUpgrade(up.id)});
       b.dataset.upgrade=up.id;
-      b.textContent='🔷 '+up.name+' '+'●'.repeat(level)+'○'.repeat(up.costs.length-level)+
-        (maxed?' MAX':' - '+up.costs[level]+' diamond')+' · '+up.desc;
-      b.disabled=maxed||!me||!me.alive||diamond<up.costs[level];
-      b.onclick=()=>buyUpgrade(up.id);
       grid.append(b);
     }
   }
+  // bottom: player inventory row mirroring the hotbar, plus resources
+  const invRow=$('shopInv'); invRow.innerHTML='';
+  SLOTS.forEach((sl,i)=>{
+    const b=mcSlot(sl.id,{amt:sl.count()!==''?sl.count():'',ok:true,label:sl.name(),
+      costLine:'Hotbar slot '+(i+1),desc:'Click to select. Q cycles block and potion type.',
+      cls:i===selected?'sel':'',onclick:()=>{ if(i===selected) cycleSelected(); else selectSlot(i); shopSig=''; renderShop(); }});
+    invRow.append(b);
+  });
+  $('res').innerHTML=['iron','gold','diamond','emerald'].map(r=>
+    '<span class="resChip">'+ICONS[r]+resAmount(r)+' '+r+'</span>').join('');
 }
 function refreshShop(){ renderShop(); }
+function closeShop(){
+  $('shop').classList.add('hidden'); $('shopBackdrop').classList.remove('open');
+  hideTip(); shopSig=''; updateLockHint();
+}
 function toggleShop(tab='items'){
   const shop=$('shop');
-  if(!shop.classList.contains('hidden')&&(shopTab===tab||tab==='toggle')) shop.classList.add('hidden');
-  else { shopTab=tab==='toggle'?'items':tab; shop.classList.remove('hidden'); }
-  if(!shop.classList.contains('hidden')&&pointerLocked()) document.exitPointerLock();
+  if(!shop.classList.contains('hidden')&&(shopTab===tab||tab==='toggle')){ closeShop(); return; }
+  shopTab=tab==='toggle'?'items':tab; shop.classList.remove('hidden'); shopSig='';
+  if(pointerLocked()) document.exitPointerLock();
   renderShop(); updateLockHint();
 }
 $('shopToggle').onclick=()=>toggleShop('toggle');
-$('tabItems').onclick=()=>{ shopTab='items'; renderShop(); };
-$('tabUpgrades').onclick=()=>{ shopTab='upgrades'; renderShop(); };
+$('tabItems').onclick=()=>{ shopTab='items'; shopSig=''; renderShop(); };
+$('tabUpgrades').onclick=()=>{ shopTab='upgrades'; shopSig=''; renderShop(); };
+$('shopClose').onclick=closeShop;
+$('shopBackdrop').addEventListener('pointerdown',closeShop);
 function updateHud(){
   slotEls.forEach((el,i)=>{
     el.classList.toggle('sel',i===selected);
@@ -1086,6 +1266,7 @@ addEventListener('keydown',e=>{
   if(k==='u'&&!e.repeat&&started) toggleShop('upgrades');
   if(e.key==='F5'||k==='v'){ e.preventDefault(); if(!e.repeat) cycleView(); }
   if(e.key==='Tab'){ e.preventDefault(); if(started) toggleShop('items'); }
+  if(e.key==='Escape'&&!$('shop').classList.contains('hidden')) closeShop();
 });
 addEventListener('keyup',e=>{
   if(typingTarget(e)) return;
