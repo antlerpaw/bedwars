@@ -68,4 +68,11 @@ assert.deepEqual(sc(3.4), {x:6,y:-.5,z:0}, 'scaffold skips grass cells ahead, gr
 assert.deepEqual(sc(0), {x:1,y:.5,z:0}, 'scaffold deep on island lands on top of grass, not inside it');
 assert.ok(html.includes('never replace island grass'), 'placeBlock refuses terrain cells');
 assert.ok(html.includes('scaffoldTarget'), 'ghost uses grass-safe scaffold');
+
+assert.ok(html.includes('viewMode=0') && html.includes('first person'), 'FPP is the default camera');
+assert.ok(html.includes("e.key==='F5'") && html.includes('cycleView'), 'F5 cycles FPP and TPP like Minecraft');
+assert.ok(html.includes('hand viewmodel') && html.includes('handCube') && html.includes('handSword'), 'first person hand with held item');
+assert.ok(html.includes('own body hidden in first person'), 'own avatar hidden in FPP');
+assert.ok(html.includes('btnView'), 'phone eye button switches view');
+assert.ok(html.includes('music.js') && html.includes('live2d.js'), 'Audacity music and Live2D mascot wired');
 console.log('bedwars tests passed');
