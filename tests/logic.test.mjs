@@ -1,0 +1,20 @@
+import assert from 'node:assert';
+import { MODES, modeById } from '../modes.js';
+import { roomCode, pickHost, matchGroup, assignSlots, canRespawn, winner } from '../logic.mjs';
+assert.ok(MODES.length >= 24, 'at least 24 handcrafted modes');
+assert.equal(new Set(MODES.map(m=>m.id)).size, MODES.length, 'unique mode ids');
+for (const m of MODES) { assert.ok(m.name && m.desc && m.bots >= 1, m.id); assert.ok(!m.desc.includes('—')); }
+assert.equal(modeById('classic').name, 'Classic Solo');
+assert.equal(roomCode(()=>0).length, 6);
+assert.equal(pickHost(['b','a','c']), 'a');
+const g = matchGroup([{peerId:'b',mode:'classic'},{peerId:'a',mode:'classic'},{peerId:'c',mode:'duel'}], 'classic');
+assert.equal(g.ready, true); assert.equal(g.host, 'a'); assert.equal(g.players.length, 2);
+assert.equal(matchGroup([{peerId:'a',mode:'classic'}], 'classic').ready, false);
+const slots = assignSlots(['p2','p1'], 4);
+assert.equal(slots.length, 4);
+assert.equal(slots[0].human, 'p1'); assert.equal(slots[1].human, 'p2');
+assert.equal(slots[2].bot, true); assert.equal(slots[3].bot, true);
+assert.equal(assignSlots(['a','b','c','d','e','f','g','h','i'], 4).length, 8);
+assert.equal(canRespawn(true), true); assert.equal(canRespawn(false), false);
+assert.equal(winner([2]), 2); assert.equal(winner([1,2]), null);
+console.log('bedwars tests passed');

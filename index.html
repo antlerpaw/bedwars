@@ -1,0 +1,300 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Bedwars - Antler &amp; Paw Labs</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:#87ceeb;overflow:hidden;color:#222}
+#hud{position:fixed;inset:0;pointer-events:none;z-index:5}
+#top{position:absolute;top:8px;left:8px;background:#0008;color:#fff;padding:8px 12px;border-radius:12px;font-size:14px}
+#shop{position:absolute;right:8px;top:8px;background:#fffdf5ee;border-radius:14px;padding:10px;pointer-events:auto;max-width:190px}
+#shop button{display:block;width:100%;margin:4px 0;padding:8px;border:2px solid #333;border-radius:10px;background:#ffe9a8;font-weight:700;cursor:pointer}
+#menu{position:fixed;inset:0;z-index:10;display:flex;align-items:center;justify-content:center;background:#0006;padding:12px}
+.card{background:#fffdf5;border-radius:20px;padding:20px;max-width:560px;width:100%;max-height:92dvh;overflow:auto;box-shadow:0 10px 40px #0006}
+h1{margin:0 0 4px;font-size:34px}.sub{color:#555;margin-bottom:12px}
+input,select{width:100%;padding:10px;margin:5px 0;border:2px solid #333;border-radius:10px;font-size:16px}
+.big{width:100%;padding:13px;margin:6px 0;border:3px solid #222;border-radius:14px;font-size:18px;font-weight:800;cursor:pointer;background:#7be0a3}
+.big.alt{background:#ffd166}.big.pink{background:#ff9ecb}
+#queue{font-weight:700;color:#0a6c3c;min-height:22px}
+#touch{position:absolute;bottom:14px;left:14px;right:14px;display:none;justify-content:space-between;pointer-events:none}
+#touch button{pointer-events:auto;width:62px;height:62px;border-radius:50%;border:3px solid #222;background:#fffc;font-size:22px;font-weight:800}
+@media(pointer:coarse){#touch{display:flex}#shop{max-width:150px;font-size:13px}}
+#msg{position:absolute;bottom:90px;width:100%;text-align:center;color:#fff;font-size:22px;font-weight:800;text-shadow:2px 2px #000}
+</style></head><body>
+<div id="hud"><div id="top">Bedwars</div>
+<div id="shop"><b>Shop</b><div id="res"></div>
+<button data-buy="wool">Wool x16 - 4 iron</button>
+<button data-buy="sword">Sword+ - 10 iron</button>
+<button data-buy="armor">Armor - 12 gold</button>
+<button data-buy="heal">Heal - 3 gold</button>
+<button data-buy="tnt">TNT bed blast - 4 gold</button></div>
+<div id="msg"></div>
+<div id="touch"><div><button id="tl">◀</button><button id="tf">▲</button><button id="tr">▶</button></div>
+<div><button id="tj">⤒</button><button id="tb">🧱</button><button id="ta">⚔</button></div></div></div>
+<div id="menu"><div class="card">
+<h1>🛏️ Bedwars</h1><div class="sub">Antler &amp; Paw Labs. Protect your bed, break theirs. Respawn only while your bed lives.</div>
+<label>Nickname</label><input id="nick" maxlength="16" value="puppy">
+<label>Mode</label><select id="mode"></select><div id="modedesc" class="sub"></div>
+<button class="big" id="quick">⚡ Quick Match (public queue)</button>
+<div id="queue"></div>
+<button class="big alt" id="create">Create room code</button>
+<input id="code" maxlength="6" placeholder="ROOM CODE" style="text-transform:uppercase">
+<button class="big pink" id="join">Join room code</button>
+<button class="big alt" id="solo">Solo vs bots</button>
+<div class="sub">WASD move, Space jump, drag mouse camera, F place block, click or E attack, B bug report. Multiplayer is peer to peer WebRTC, no server, no account. Bots fill empty team slots.</div>
+</div></div>
+<script type="module">
+import * as THREE from './vendor/three.module.js';
+import { MODES, modeById } from './modes.js';
+import { roomCode, matchGroup, assignSlots, COLORS } from './logic.mjs';
+const $=id=>document.getElementById(id);
+const sel=$('mode'); MODES.forEach(m=>{const o=document.createElement('option');o.value=m.id;o.textContent=m.name;sel.append(o)});
+const qp=new URLSearchParams(location.search); if(qp.get('mode')) sel.value=qp.get('mode');
+const showDesc=()=>$('modedesc').textContent=modeById(sel.value).desc; sel.onchange=showDesc; showDesc();
+if(qp.get('room')) $('code').value=qp.get('room').toUpperCase();
+const COLORHEX={red:0xe63946,blue:0x4361ee,green:0x2a9d3f,yellow:0xffd60a,pink:0xff70a6,cyan:0x00b4d8,orange:0xfb8500,purple:0x8338ec};
+let mode=modeById(sel.value), scene,camera,renderer,clock;
+let me=null, players=new Map(), blocks=new Map(), beds=[], islands=[], net=null, isHost=false, started=false;
+let keys={}, yaw=0, pitch=.35, iron=0,gold=0,emerald=0, wool=32, sword=1, armor=0, genT=0;
+const relayUrls=['relay.damus.io','nos.lol','relay.nostr.band','nostr.mom','relay.primal.net','offchain.pub','eu.purplerelay.com','nostr.data.haus'];
+async function trystero(){ const m=await import('./vendor/trystero-nostr.mjs?v=1'); return m; }
+function msg(t){ $('msg').textContent=t; setTimeout(()=>{if($('msg').textContent===t)$('msg').textContent=''},3500); }
+// ---------- matchmaking ----------
+let lobby=null;
+$('quick').onclick=async()=>{
+  mode=modeById(sel.value); $('queue').textContent='In public queue for '+mode.name+'... waiting for another player. Solo button works any time.';
+  const {joinRoom,selfId}=await trystero();
+  lobby=joinRoom({appId:'antlerpaw-bedwars-v1',relayUrls},'antlerpaw-bedwars-queue');
+  const [sendQ,getQ]=lobby.makeAction('queue'); const [sendM,getM]=lobby.makeAction('match');
+  const queue=new Map([[selfId,{peerId:selfId,nick:$('nick').value,mode:mode.id}]]);
+  const announce=()=>sendQ({nick:$('nick').value,mode:mode.id});
+  lobby.onPeerJoin(()=>announce()); announce(); setInterval(announce,2000);
+  getQ((d,id)=>{ queue.set(id,{peerId:id,...d});
+    const g=matchGroup([...queue.values()],mode.id);
+    $('queue').textContent='Queue: '+g.players.length+' player(s) for '+mode.name;
+    if(g.ready && g.host===selfId){ const code=roomCode(); sendM({code,mode:mode.id}); startGame(code); }
+  });
+  getM(d=>{ if(d.mode===mode.id) startGame(d.code); });
+};
+$('create').onclick=()=>startGame(roomCode());
+$('join').onclick=()=>{ const c=$('code').value.trim().toUpperCase(); if(c.length>=4) startGame(c); else msg('Enter a room code'); };
+$('solo').onclick=()=>startGame(null);
+// ---------- game ----------
+async function startGame(code){
+  if(started) return; started=true; mode=modeById(sel.value);
+  $('menu').style.display='none';
+  if(lobby){ try{lobby.leave()}catch(e){} lobby=null; }
+  init3d();
+  let humanIds=['solo'], selfId='solo';
+  if(code){
+    const {joinRoom,selfId:sid}=await trystero(); selfId=sid;
+    const room=joinRoom({appId:'antlerpaw-bedwars-v1',relayUrls},'antlerpaw-bedwars-'+code);
+    net={room}; humanIds=[sid];
+    history.replaceState(null,'','?mode='+mode.id+'&room='+code);
+    msg('Room '+code+' - share the code. Bots fill empty slots.');
+    const [sendHello,getHello]=room.makeAction('hello');
+    const [sendState,getState]=room.makeAction('state');
+    const [sendBlock,getBlock]=room.makeAction('block');
+    const [sendHit,getHit]=room.makeAction('hit');
+    const [sendBed,getBed]=room.makeAction('bed');
+    Object.assign(net,{sendState,sendBlock,sendHit,sendBed,selfId});
+    let begun=false;
+    const begin=()=>{ if(begun) return; begun=true; setupMatch(humanIds,selfId); };
+    room.onPeerJoin(id=>{ sendHello({nick:$('nick').value}); });
+    getHello((d,id)=>{ if(!humanIds.includes(id)) humanIds.push(id); if(!begun && humanIds.length>=2) begin(); });
+    getState(d=>applyRemote(d));
+    getBlock(d=>placeBlock(d.x,d.y,d.z,d.color,false));
+    getHit(d=>{ if(d.target===selfId && me) damage(me,d.dmg,d.from); });
+    getBed(d=>breakBed(d.team,false));
+    setTimeout(begin,6000); // host starts with whoever arrived, bots fill
+  } else setupMatch(humanIds,selfId);
+  animate();
+}
+function init3d(){
+  scene=new THREE.Scene(); scene.background=new THREE.Color(mode.sky); scene.fog=new THREE.Fog(mode.sky,60,160);
+  camera=new THREE.PerspectiveCamera(70,innerWidth/innerHeight,.1,300);
+  renderer=new THREE.WebGLRenderer({antialias:innerWidth>700,preserveDrawingBuffer:true});
+  renderer.setSize(innerWidth,innerHeight); document.body.append(renderer.domElement);
+  addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+  scene.add(new THREE.HemisphereLight(0xffffff,0x446644,1.1));
+  const sun=new THREE.DirectionalLight(0xffffff,1.6); sun.position.set(30,50,20); scene.add(sun);
+  clock=new THREE.Clock();
+}
+function box(x,y,z,w,h,d,color,parent=scene){ const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),new THREE.MeshLambertMaterial({color})); m.position.set(x,y,z); parent.add(m); return m; }
+function islandPos(i,total){ const a=i/total*Math.PI*2; return [Math.cos(a)*30,0,Math.sin(a)*30]; }
+function setupMatch(humanIds,selfId){
+  const total=Math.min(8,mode.bots+1);
+  const slots=assignSlots(humanIds,total);
+  isHost = !net || [...humanIds].sort()[0]===selfId;
+  // center island with emerald generator
+  box(0,-1,0,12,2,12,0x7a9e43); box(0,1,0,2,2,2,0x2a9d3f); islands.push({x:0,z:0,r:6,top:0});
+  slots.forEach((s,i)=>{
+    const [x,,z]=islandPos(i,slots.length);
+    box(x,-1,z,11,2,11,0x8a9a5b); box(x,-3,z,7,2,7,0x6b7c4a); box(x,-5,z,3,2,3,0x55663a);
+    islands.push({x,z,r:5.5,top:0});
+    const bedG=new THREE.Group(); bedG.position.set(x,0.4,z-3);
+    box(0,0,0,1.6,.7,3,COLORHEX[s.color],bedG); box(0,.45,-1.1,1.4,.3,.8,0xffffff,bedG);
+    scene.add(bedG);
+    beds[s.team]={team:s.team,color:s.color,hp:mode.bedHp,alive:mode.bedHp>0,mesh:bedG,x,z:z-3,spawn:[x,1.5,z+2]};
+    if(mode.bedHp===0 && humanIds.includes(selfId) && s.human===selfId) beds[s.team].alive=false;
+    box(x+3,1,z+3,.8,2,.8,0xffd60a); // generator pillar
+    const p={id:s.human||('bot'+s.team),team:s.team,color:s.color,bot:s.bot,
+      nick:s.human===selfId?$('nick').value:(s.bot?('bot '+s.color):'player '+s.color),
+      pos:new THREE.Vector3(x,1.5,z+2),vel:new THREE.Vector3(),hp:20,alive:true,mesh:makeAvatar(s.color),aiT:Math.random()*2,target:null,bridgeT:0};
+    players.set(p.id,p);
+    if(s.human===selfId) me=p;
+  });
+  if(!me) me=[...players.values()][0];
+  msg(mode.name+' - protect your '+me.color+' bed!');
+  updateHud();
+}
+function makeAvatar(color){
+  const g=new THREE.Group();
+  box(0,.9,0,.7,1.1,.45,COLORHEX[color],g); box(0,1.75,0,.55,.55,.55,0xffd9b3,g);
+  box(-.18,1.15,0,.22,.7,.22,COLORHEX[color],g); box(.18,1.15,0,.22,.7,.22,COLORHEX[color],g);
+  box(-.2,2.15,0,.12,.35,.12,0x8a5a2b,g); box(.2,2.15,0,.12,.35,.12,0x8a5a2b,g); // antler ears
+  scene.add(g); return g;
+}
+function groundY(x,z){
+  let g=-100;
+  for(const isl of islands) if(Math.abs(x-isl.x)<=isl.r && Math.abs(z-isl.z)<=isl.r) g=Math.max(g,isl.top);
+  for(const b of blocks.values()) if(Math.abs(x-b.x)<.6 && Math.abs(z-b.z)<.6) g=Math.max(g,b.y+.5);
+  return g;
+}
+function placeBlock(x,y,z,color,broadcast=true){
+  const k=x+','+y+','+z; if(blocks.has(k)) return;
+  const mesh=box(x,y,z,1,1,1,COLORHEX[color]||0xffffff);
+  blocks.set(k,{x,y,z,color,mesh});
+  if(broadcast && net) net.sendBlock({x,y,z,color});
+}
+function breakBed(team,broadcast=true){
+  const bed=beds[team]; if(!bed||!bed.alive) return;
+  bed.hp--; if(bed.hp>0){ msg(bed.color+' bed hit! '+bed.hp+' hp left'); return; }
+  bed.alive=false; bed.mesh.rotation.z=.6; bed.mesh.position.y=-.2;
+  msg('💥 '+bed.color+' bed destroyed! No more respawn for '+bed.color+'.');
+  if(broadcast && net) net.sendBed({team});
+}
+function damage(p,dmg,from){
+  if(!p.alive) return; const real=Math.max(1,dmg-(p===me?armor:0)); p.hp-=real;
+  if(from){ const f=players.get(from); if(f){ const d=p.pos.clone().sub(f.pos).setY(0).normalize(); p.vel.add(d.multiplyScalar(7)); p.vel.y=5; } }
+  if(p.hp<=0) kill(p);
+  updateHud();
+}
+function kill(p){
+  const bed=beds[p.team];
+  if(bed && bed.alive){ p.hp=20; p.pos.set(...bed.spawn); p.vel.set(0,0,0); msg(p.nick+' respawned (bed alive)'); }
+  else { p.alive=false; p.mesh.visible=false; msg('☠️ '+p.nick+' eliminated!');
+    const alive=[...players.values()].filter(q=>q.alive);
+    if(alive.length===1) msg('🏆 '+alive[0].nick+' ('+alive[0].color+') wins Bedwars!');
+    if(p===me) msg('You are out. Your bed is gone. Watch the bots finish.');
+  }
+}
+function attack(){
+  if(!me||!me.alive) return;
+  // bed first if close to enemy bed
+  for(const bed of beds){ if(bed && bed.alive && bed.team!==me.team && me.pos.distanceTo(new THREE.Vector3(bed.x,1,bed.z))<3.4){ breakBed(bed.team); return; } }
+  let best=null,bd=3.6;
+  for(const p of players.values()){ if(p===me||!p.alive) continue; const d=me.pos.distanceTo(p.pos); if(d<bd){bd=d;best=p;} }
+  if(best){ if(best.bot||!net) damage(best,3+sword*2,me.id); else net.sendHit({target:best.id,dmg:3+sword*2,from:me.id}); }
+}
+function placeInFront(){
+  if(!me||wool<=0) return; wool--;
+  const dir=new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw));
+  const p=me.pos.clone().add(dir.multiplyScalar(1.4));
+  placeBlock(Math.round(p.x),Math.floor(me.pos.y)-1,Math.round(p.z),me.color);
+  updateHud();
+}
+document.querySelectorAll('#shop button').forEach(b=>b.onclick=()=>{
+  const price={wool:[4,'iron'],sword:[10,'iron'],armor:[12,'gold'],heal:[3,'gold'],tnt:[4,'gold']}[b.dataset.buy];
+  const cost=Math.ceil(price[0]*mode.shop);
+  if(price[1]==='iron'&&iron<cost||price[1]==='gold'&&gold<cost){msg('Not enough '+price[1]+' ('+cost+')');return;}
+  if(price[1]==='iron')iron-=cost; else gold-=cost;
+  if(b.dataset.buy==='wool')wool+=16;
+  if(b.dataset.buy==='sword')sword++;
+  if(b.dataset.buy==='armor')armor=Math.min(3,armor+1);
+  if(b.dataset.buy==='heal'&&me)me.hp=Math.min(20,me.hp+10);
+  if(b.dataset.buy==='tnt'){ for(const bed of beds) if(bed&&bed.alive&&bed.team!==me.team&&me.pos.distanceTo(new THREE.Vector3(bed.x,1,bed.z))<6){bed.hp=1;breakBed(bed.team);} }
+  updateHud();
+});
+function updateHud(){
+  if(!me) return;
+  $('res').textContent='Iron '+iron+' Gold '+gold+' Emerald '+emerald+' Wool '+wool+' Sword lv'+sword+' Armor '+armor;
+  const bed=beds[me.team];
+  $('top').innerHTML='🛏️ '+me.nick+' ('+me.color+') HP '+Math.max(0,me.hp)+'/20 Bed '+(bed&&bed.alive?bed.hp+' hp':'GONE')+
+   '<br>'+[...players.values()].map(p=>(p.alive?'🟢':'⚫')+p.nick+(beds[p.team]&&beds[p.team].alive?'🛏️':'')).join(' ');
+}
+addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true; if(e.key===' '){e.preventDefault();jump();}
+  if(e.key.toLowerCase()==='f')placeInFront(); if(e.key.toLowerCase()==='e')attack();});
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+let drag=null;
+addEventListener('pointerdown',e=>{ if(e.target.closest('#shop,#menu,#touch'))return; drag=[e.clientX,e.clientY]; });
+addEventListener('pointermove',e=>{ if(!drag)return; yaw-=(e.clientX-drag[0])*.005; pitch=Math.max(.05,Math.min(1.2,pitch+(e.clientY-drag[1])*.005)); drag=[e.clientX,e.clientY]; });
+addEventListener('pointerup',e=>{ if(drag&&Math.hypot(e.clientX-drag[0],e.clientY-drag[1])<5&&started)attack(); drag=null; });
+function jump(){ if(me&&me.alive&&Math.abs(me.pos.y-groundY(me.pos.x,me.pos.z)-1)<.3) me.vel.y=8; }
+const hold=(id,k)=>{const el=$(id);el.ontouchstart=e=>{e.preventDefault();keys[k]=true};el.ontouchend=()=>keys[k]=false;el.onclick=()=>{keys[k]=true;setTimeout(()=>keys[k]=false,250)}};
+hold('tf','w');hold('tl','a');hold('tr','d'); $('tj').onclick=jump; $('tb').onclick=placeInFront; $('ta').onclick=attack;
+function applyRemote(d){
+  let p=players.get(d.id);
+  if(!p){ p={id:d.id,team:d.team,color:d.color,bot:false,nick:d.nick,pos:new THREE.Vector3(),vel:new THREE.Vector3(),hp:d.hp,alive:d.alive,mesh:makeAvatar(d.color)}; players.set(d.id,p); }
+  p.pos.set(d.x,d.y,d.z); p.hp=d.hp; p.alive=d.alive; p.nick=d.nick; p.mesh.visible=d.alive;
+  if(d.bedAlive===false&&beds[d.team]&&beds[d.team].alive) breakBed(d.team,false);
+}
+let netT=0;
+function animate(){
+  requestAnimationFrame(animate);
+  const dt=Math.min(.05,clock.getDelta());
+  if(me){
+    // generators: iron everywhere, gold slower, emerald at center
+    genT+=dt*mode.gen;
+    if(genT>1){ genT=0; iron+=2; if(Math.random()<.4)gold++; if(Math.hypot(me.pos.x,me.pos.z)<7)emerald++; updateHud(); }
+    if(me.alive){
+      const sp=keys['shift']?9:6, f=new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw)), r=new THREE.Vector3(f.z,0,-f.x);
+      const mv=new THREE.Vector3();
+      if(keys['w'])mv.add(f); if(keys['s'])mv.sub(f); if(keys['a'])mv.add(r); if(keys['d'])mv.sub(r);
+      if(mv.length()) me.pos.add(mv.normalize().multiplyScalar(sp*dt));
+      me.vel.y-=22*dt; me.pos.addScaledVector(me.vel,dt); me.vel.x*=.85; me.vel.z*=.85;
+      const g=groundY(me.pos.x,me.pos.z)+1;
+      if(me.pos.y<g){me.pos.y=g;me.vel.y=0;}
+      if(me.pos.y<-18){ me.hp=0; kill(me); }
+    }
+    // bots, host simulates
+    if(isHost) for(const p of players.values()) if(p.bot&&p.alive) botTick(p,dt);
+    for(const p of players.values()){ p.mesh.position.copy(p.pos).y-=1; p.mesh.visible=p.alive; }
+    const cam=new THREE.Vector3(me.pos.x-Math.sin(yaw)*11,me.pos.y+4+pitch*6,me.pos.z-Math.cos(yaw)*11);
+    camera.position.lerp(cam,.2); camera.lookAt(me.pos.x,me.pos.y+1.5,me.pos.z);
+    netT+=dt;
+    if(net&&netT>.1){ netT=0;
+      net.sendState({id:net.selfId,nick:me.nick,team:me.team,color:me.color,x:me.pos.x,y:me.pos.y,z:me.pos.z,hp:me.hp,alive:me.alive,bedAlive:beds[me.team]?.alive});
+      if(isHost) for(const p of players.values()) if(p.bot) net.sendState({id:p.id,nick:p.nick,team:p.team,color:p.color,x:p.pos.x,y:p.pos.y,z:p.pos.z,hp:p.hp,alive:p.alive,bedAlive:beds[p.team]?.alive});
+    }
+  }
+  renderer.render(scene,camera);
+}
+function botTick(p,dt){
+  p.aiT-=dt;
+  if(p.aiT<=0){ p.aiT=2+Math.random()*2;
+    const foes=[...players.values()].filter(q=>q.alive&&q.team!==p.team);
+    const bedsAlive=beds.filter(b=>b&&b.alive&&b.team!==p.team);
+    p.target = bedsAlive.length&&Math.random()<.6 ? new THREE.Vector3(bedsAlive[0].x,1,bedsAlive[0].z)
+      : foes.length?foes[0].pos.clone():new THREE.Vector3(0,1,0);
+  }
+  if(!p.target) return;
+  const d=p.target.clone().sub(p.pos); d.y=0; const dist=d.length();
+  if(dist>1.6){
+    const step=d.normalize().multiplyScalar(4.2*dt);
+    const nx=p.pos.x+step.x, nz=p.pos.z+step.z;
+    if(groundY(nx,nz)<-50){ // bridge over void
+      p.bridgeT-=dt;
+      if(p.bridgeT<=0){ p.bridgeT=.35; placeBlock(Math.round(nx),-1,Math.round(nz),p.color); }
+    }
+    p.pos.x=nx; p.pos.z=nz;
+    const g=groundY(p.pos.x,p.pos.z)+1; p.pos.y+= (g-p.pos.y)*Math.min(1,dt*8);
+    if(p.pos.y<-18){p.hp=0;kill(p);}
+  } else {
+    for(const bed of beds) if(bed&&bed.alive&&bed.team!==p.team&&p.pos.distanceTo(new THREE.Vector3(bed.x,1,bed.z))<3){ if(Math.random()<dt*.5)breakBed(bed.team); }
+    for(const q of players.values()) if(q.alive&&q.team!==p.team&&p.pos.distanceTo(q.pos)<2.2&&Math.random()<dt*1.2){
+      if(q===me||q.bot||!net) damage(q,4,p.id); else net.sendHit({target:q.id,dmg:4,from:p.id});
+    }
+  }
+}
+</script>
+<script src="./bug-report.js?v=1"></script>
+</body></html>
