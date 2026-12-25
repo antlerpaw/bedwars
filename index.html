@@ -372,6 +372,7 @@ $('quick').onclick=async()=>{
 $('create').onclick=()=>startGame(roomCode());
 $('join').onclick=()=>{ const c=$('code').value.trim().toUpperCase(); if(c.length>=4) startGame(c); else msg('Enter a room code'); };
 $('solo').onclick=()=>startGame(null);
+if(qp.get('shot')) setTimeout(()=>startGame(null),60); // screenshot autostart
 async function startGame(code){
   if(started||isPortraitBlocked()) return; started=true; mode=modeById(sel.value);
   try{ await screen.orientation?.lock?.('landscape'); }catch(e){} // best effort, rotate screen is the hard block
@@ -460,6 +461,14 @@ const TEX={
  obsidian:makeTex((x,r)=>{ x.fillStyle='#241332'; x.fillRect(0,0,64,64);
    speckle(x,r,['#3a1f52','#170b24','#55306e'],260,4);
    x.strokeStyle='#7b4fa6'; x.lineWidth=2; x.strokeRect(4,4,56,56); },83),
+ stonebrick:makeTex((x,r)=>{ x.fillStyle='#7d8288'; x.fillRect(0,0,64,64);
+   speckle(x,r,['#6e747c','#8d9299','#5c6167'],200,4);
+   x.fillStyle='#4c5054';
+   for(let row=0;row<=4;row++) x.fillRect(0,row*16-1,64,3);
+   for(let row=0;row<4;row++) for(let i=0;i<3;i++) x.fillRect(((row%2)*16+i*32)%64,row*16,3,16); },89),
+ log:makeTex((x,r)=>{ x.fillStyle='#6b4a2a'; x.fillRect(0,0,64,64);
+   for(let i=0;i<8;i++){ x.fillStyle=i%2?'#5d3f24':'#7a5527'; x.fillRect(i*8,0,4,64); }
+   speckle(x,r,['#4c3319','#8a6535'],120,3); },97),
 };
 TEX.grass.repeat.set(5,5); TEX.dirt.repeat.set(3,3); TEX.stone.repeat.set(2,2);
 TEX.planks.repeat.set(2,2); TEX.leaves.repeat.set(2,2); TEX.sand.repeat.set(5,5);
@@ -588,6 +597,136 @@ function init3d(){
   clock=new THREE.Clock();
 }
 function islandPos(i,total){ const a=i/total*Math.PI*2; return [Math.cos(a)*30,0,Math.sin(a)*30]; }
+
+// ---------- Hypixel style team base ----------
+// Layout like a Hypixel Bed Wars spawn island, axis aligned so bed defense
+// rings and bot logic keep working: bed exposed at the front on a team pad,
+// spawn deck and stone path in the middle, Item Shop NPC next to the ender
+// chest on one side, Team Upgrades NPC next to the team chest on the other,
+// forge shelter with the generator behind spawn, banners and torches.
+function labelSprite(text,sub){
+  const c=document.createElement('canvas'); c.width=512; c.height=128;
+  const x=c.getContext('2d');
+  x.fillStyle='rgba(0,0,0,.55)'; x.fillRect(56,14,400,sub?100:72);
+  x.textAlign='center'; x.font='900 44px ui-monospace,monospace';
+  x.fillStyle='#222'; x.fillText(text,259,66);
+  x.fillStyle='#ffffff'; x.fillText(text,256,63);
+  if(sub){ x.font='900 34px ui-monospace,monospace';
+    x.fillStyle='#3a2f00'; x.fillText(sub,259,108);
+    x.fillStyle='#ffff55'; x.fillText(sub,256,105); }
+  const t=new THREE.CanvasTexture(c); t.colorSpace=THREE.SRGBColorSpace;
+  const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:t,transparent:true,depthWrite:false}));
+  sp.scale.set(3.4,.85,1);
+  return sp;
+}
+function makeVillager(parent,x,z,faceYaw,robe,hat,label,sub){
+  const g=new THREE.Group(); g.position.set(x,0,z); g.rotation.y=faceYaw; parent.add(g);
+  box(g,0,.45,0,.62,.9,.5,robe,{cast:true}); // robe skirt
+  box(g,0,1.15,0,.68,.62,.48,robe,{cast:true}); // torso
+  box(g,0,.92,.26,.5,.14,.08,0x3a2a18); // belt front
+  const armL=box(g,-.24,1.18,.3,.2,.62,.2,robe,{cast:true}); armL.rotation.x=-.9; // folded arms
+  const armR=box(g,.24,1.18,.3,.2,.62,.2,robe,{cast:true}); armR.rotation.x=-.9;
+  box(g,0,1.18,.52,.34,.18,.14,0xc98e64); // clasped hands
+  box(g,0,1.82,0,.56,.62,.56,0xc98e64,{cast:true}); // head
+  box(g,0,1.72,.36,.16,.34,.18,0xb57a52); // big villager nose
+  box(g,0,2.02,.29,.5,.09,.03,0x2b1c10); // unibrow
+  box(g,-.15,1.88,.29,.09,.13,.03,0x1d7a4f);
+  box(g,.15,1.88,.29,.09,.13,.03,0x1d7a4f);
+  box(g,0,2.2,0,.62,.16,.62,hat,{cast:true}); // hat brim
+  box(g,0,2.38,0,.44,.24,.44,hat,{cast:true}); // hat top
+  const sp=labelSprite(label,sub); sp.position.set(0,3.15,0); g.add(sp);
+  return g;
+}
+function makeChest(parent,x,z,ender){
+  const g=new THREE.Group(); g.position.set(x,0,z); parent.add(g);
+  box(g,0,.42,0,.95,.84,.95,ender?'obsidian':'planks',{cast:true,collider:true});
+  box(g,0,.95,0,1.0,.24,1.0,ender?0x3a1f52:0x8a5a2b,{cast:true}); // lid
+  if(ender){ box(g,0,.62,0,.99,.1,.99,0x7b4fa6); // ender glow seam
+    box(g,0,1.12,0,.5,.1,.5,0x9d6bff); }
+  const latchX=x<0?.52:-.52; // latch faces the spawn deck
+  box(g,latchX,.78,0,.08,.3,.2,0xffd166,{cast:true});
+  return g;
+}
+function torch(parent,x,z){
+  box(parent,x,.5,z,.1,1.0,.1,'log',{cast:true});
+  box(parent,x,1.12,z,.24,.24,.24,0xffc94d,{cast:true});
+  box(parent,x,1.12,z,.3,.1,.3,0xfb8500);
+}
+function makeBase(g,r,colorName){
+  // stone brick rim and a decorative prow under the bed front, so the
+  // island reads elongated toward the fight without changing terrain cells
+  box(g,0,-.28,0,r*2+.35,.55,r*2+.35,'stonebrick');
+  box(g,0,-.95,-r-.55,3.4,.7,1.7,'stonebrick');
+  box(g,0,-.95,-r-1.35,2.2,.55,.5,'wool:'+colorName);
+  box(g,0,-.95,r+.4,3.0,.7,1.3,'stonebrick');
+  for(const [cx,cz] of [[-1,-1],[1,-1],[-1,1],[1,1]])
+    box(g,cx*(r-.55),.06,cz*(r-.55),1.1,.12,1.1,'wool:'+colorName); // team corner tiles
+  // bed pad at the front, bed exposed like Hypixel (defense is built by players)
+  box(g,0,.04,-3,4.0,.08,5.2,'stonebrick');
+  box(g,0,.09,-3,3.4,.1,4.6,'wool:'+colorName);
+  // banner poles flanking the bed
+  for(const sx of [-1.65,1.65]){
+    box(g,sx,1.5,-4.75,.16,3.0,.16,'log',{cast:true});
+    box(g,sx,2.95,-4.75,1.0,.14,.14,'log');
+    box(g,sx,2.15,-4.75,.85,1.45,.08,'wool:'+colorName,{cast:true});
+    box(g,sx,2.15,-4.69,.85,.3,.03,0xffffff);
+  }
+  // stone path spawn -> bed with team wool edges
+  box(g,0,.05,.35,1.8,.1,2.3,'stonebrick');
+  box(g,-1.05,.06,.35,.3,.12,2.3,'wool:'+colorName);
+  box(g,1.05,.06,.35,.3,.12,2.3,'wool:'+colorName);
+  // spawn deck
+  box(g,0,.05,2.35,5.6,.1,2.0,'planks');
+  box(g,0,.11,2.4,1.7,.06,1.3,'wool:'+colorName); // spawn carpet
+  // shopkeeper NPCs under team wool canopies, chests beside them
+  const npcs=[];
+  const shops=[
+    {x:-3.7,robe:0x5d7a3a,hat:0x8a5a2b,label:'ITEM SHOP',sub:'Tab',tab:'items',ender:true},
+    {x:3.7,robe:0x4a3a6b,hat:0x2b2b4a,label:'TEAM UPGRADES',sub:'U',tab:'upgrades',ender:false}];
+  for(const sh of shops){
+    box(g,sh.x,.04,1.5,2.9,.08,2.5,'stonebrick'); // shop pad
+    for(const [px,pz] of [[-1.25,.45],[1.25,.45],[-1.25,2.55],[1.25,2.55]])
+      box(g,sh.x+px,1.3,pz,.18,2.6,.18,'log',{cast:true});
+    box(g,sh.x,2.68,1.5,3.15,.12,2.75,'planks',{cast:true});
+    box(g,sh.x,2.84,1.5,2.95,.18,2.55,'wool:'+colorName,{cast:true}); // canopy
+    const faceYaw=Math.atan2(0-sh.x,2.4-1.5); // face the spawn deck
+    makeVillager(g,sh.x,1.5,faceYaw,sh.robe,sh.hat,sh.label,sh.sub);
+    makeChest(g,sh.x+(sh.x<0?-1.15:1.15),1.5,sh.ender);
+    npcs.push({dx:sh.x,dz:1.5,tab:sh.tab,label:sh.label});
+  }
+  // forge shelter behind spawn: stone brick walls, furnace, chimney,
+  // anvil and ingot piles around the iron and gold generator
+  box(g,0,.04,4.45,4.8,.08,2.2,'stonebrick');
+  box(g,0,1.4,5.32,4.8,2.8,.35,'stonebrick',{cast:true,collider:true}); // back wall
+  box(g,-2.22,1.1,4.5,.35,2.2,1.9,'stonebrick',{cast:true});
+  box(g,2.22,1.1,4.5,.35,2.2,1.9,'stonebrick',{cast:true});
+  box(g,-2.22,1.5,3.6,.3,3.0,.3,'log',{cast:true});
+  box(g,2.22,1.5,3.6,.3,3.0,.3,'log',{cast:true});
+  box(g,0,3.05,4.5,5.2,.22,2.7,'planks',{cast:true}); // roof
+  box(g,0,3.24,4.5,5.2,.16,.7,'wool:'+colorName); // team ridge
+  box(g,1.4,.55,4.85,1.15,1.1,1.0,'stone',{cast:true,collider:true}); // furnace
+  box(g,1.4,.55,4.32,.66,.56,.08,0x2b2b2b);
+  box(g,1.4,.5,4.3,.44,.38,.06,0xfb8500); // furnace fire
+  box(g,1.4,.48,4.27,.22,.2,.05,0xffd166);
+  box(g,1.4,3.85,4.85,.5,1.5,.5,'stonebrick',{cast:true}); // chimney
+  box(g,1.4,4.68,4.85,.72,.18,.72,'stone');
+  box(g,-1.4,.25,4.7,.6,.5,.6,'log',{cast:true}); // anvil stump
+  box(g,-1.4,.68,4.7,.95,.34,.45,0x3a3f45,{cast:true}); // anvil
+  box(g,-1.45,.12,3.95,.55,.14,.3,0xe8e8e8); // iron ingots
+  box(g,-1.3,.26,3.95,.5,.14,.28,0xd8d8d8);
+  box(g,1.5,.12,3.95,.55,.14,.3,0xffd83d); // gold ingots
+  const forgeLabel=labelSprite('FORGE',''); forgeLabel.scale.set(2.2,.55,1);
+  forgeLabel.position.set(0,3.85,4.2); g.add(forgeLabel);
+  // torches along the path and bed
+  torch(g,-1.45,-.95); torch(g,1.45,-.95);
+  torch(g,-2.7,3.15); torch(g,2.7,3.15);
+  torch(g,-2.7,-4.9); torch(g,2.7,-4.9);
+  // one small tree in the front corner, clear of the bed defense ring
+  box(g,-4.6,.8,-4.6,.45,1.6,.45,'log',{cast:true});
+  box(g,-4.6,2.2,-4.6,1.7,1.3,1.7,'leaves',{cast:true});
+  box(g,-4.6,3.15,-4.6,1.1,.9,1.1,'leaves',{cast:true});
+  g.userData.npcs=npcs;
+}
 function makeIsland(x,z,r,colorName,isCenter,bare=false){
   const g=new THREE.Group(); g.position.set(x,0,z); scene.add(g);
   const top=box(g,0,-.5,0,r*2,1,r*2,isCenter?'sand':'grass',{collider:true});
@@ -596,7 +735,7 @@ function makeIsland(x,z,r,colorName,isCenter,bare=false){
   box(g,0,-3.2,0,r*1.05,1.6,r*1.05,'dirt');
   box(g,0,-4.8,0,r*.55,1.8,r*.55,'stone');
   box(g,0,-6.6,0,r*.22,2,r*.22,'stone');
-  if(colorName) box(g,0,.06,r-.6,r*1.5,.12,.7,'wool:'+colorName); // team carpet stripe
+  if(colorName){ makeBase(g,r,colorName); islands.push({x,z,r,top:0}); return g; }
   // tree, skipped on bare generator islands so the crystal stays visible
   const tx=-r+1.6,tz=-r+1.8;
   if(!bare){
@@ -684,11 +823,12 @@ function setupMatch(humanIds,selfId){
   }
   slots.forEach((s,i)=>{
     const [x,,z]=islandPos(i,slots.length);
-    makeIsland(x,z,5.5,s.color,false);
+    const islGroup=makeIsland(x,z,5.5,s.color,false);
     const bedMesh=makeBed(x,z-3,s.color);
     beds[s.team]={team:s.team,color:s.color,hp:mode.bedHp,alive:mode.bedHp>0,
-      mesh:bedMesh,x,z:z-3,islandX:x,islandZ:z,spawn:[x,1,z+2.4],hitCd:0,shake:0};
-    makeGenerator(x+3.2,z+3.2,0xffd60a,'iron');
+      mesh:bedMesh,x,z:z-3,islandX:x,islandZ:z,spawn:[x,1,z+2.4],hitCd:0,shake:0,
+      npcs:(islGroup.userData.npcs||[]).map(n=>({x:x+n.dx,z:z+n.dz,tab:n.tab,label:n.label}))};
+    makeGenerator(x,z+4.35,0xffd60a,'iron'); // forge generator behind spawn
     const p={id:s.human||('bot'+s.team),team:s.team,color:s.color,bot:s.bot,
       nick:s.human===selfId?$('nick').value:(s.bot?('bot '+s.color):'player '+s.color),
       pos:new THREE.Vector3(x,1,z+2.4),vel:new THREE.Vector3(),hp:20,alive:true,deadT:0,eliminated:false,
@@ -706,6 +846,16 @@ function setupMatch(humanIds,selfId){
   msg(mode.name+' - protect your '+me.color+' bed! First rush, diamonds on side islands, emeralds in the middle.');
   feed('Bed Wars: last team standing wins'); feed('Diamond generators are on the side islands');
   updateHud(); updateLockHint();
+  const shot=qp.get('shot'); // screenshot hooks, solo only, harmless in normal play
+  if(shot&&!net){
+    $('lockHint').style.display='none';
+    iron=24; gold=9; diamond=6; emerald=3;
+    if(shot==='shop') toggleShop('items');
+    if(shot==='upgrades') toggleShop('upgrades');
+    if(shot==='base'){ const b=beds[me.team];
+      me.pos.set(b.islandX,1,b.islandZ-4.4); yaw=0; pitch=.16; viewMode=1; camDist=10; updateViewBtn(); }
+    updateHud();
+  }
 }
 // ---------- world rules ----------
 function groundTop(x,z){
@@ -1587,6 +1737,14 @@ function animate(){
       applyEvent(EVENT_SCHEDULE[eventIdx]); eventIdx++;
     }
     if(frameNo%30===0) updateHud();
+    if(frameNo%10===0){ // shopkeeper proximity prompt, like walking up to the NPC
+      const prompt=$('npcPrompt');
+      const npc=beds[me.team]&&me.alive&&$('shop').classList.contains('hidden')?
+        (beds[me.team].npcs||[]).find(n=>Math.hypot(me.pos.x-n.x,me.pos.z-n.z)<3.4):null;
+      if(npc){ prompt.textContent=npc.label+(COARSE?' - tap SHOP':' - press '+(npc.tab==='items'?'Tab':'U'));
+        prompt.style.display='block'; }
+      else prompt.style.display='none';
+    }
     const myBed=beds[me.team];
     const home=myBed&&Math.hypot(me.pos.x-myBed.islandX,me.pos.z-myBed.islandZ)<8;
     genT+=dt*mode.gen*FORGE_MULTIPLIERS[upgrades.forge];
