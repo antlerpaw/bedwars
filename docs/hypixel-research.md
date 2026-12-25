@@ -35,6 +35,32 @@ timers compressed to 2.5 minute steps, upgrades and potion effects are
 local per player in multiplayer, bots do not run their own economy yet,
 and the dragon is a simple circling fireball hunter, not a full mob.
 
+## Base layout and shop UI
+
+What a Hypixel spawn island looks like, from gameplay footage and the
+wiki: the bed sits exposed at the front of the island facing the fight,
+players build the defense layers around it themselves. Behind the bed is
+the spawn platform. Two shopkeeper NPC villagers stand in the base: the
+Item Shop next to the ender chest, Team Upgrades next to the team chest.
+The forge (iron and gold generator) sits behind spawn, usually inside a
+small shelter or house structure at the back of the island, with chests,
+team colored wool and clay accents, torches and a path from spawn to the
+bed. The shop itself is a Minecraft inventory screen: gray panel, square
+slots in a 9 wide grid, item icons, prices in the lore tooltip, category
+icons across the top (quick buy, blocks, melee, armor, tools, utility,
+potions), and your own inventory along the bottom.
+
+Implemented: bed on a team pad at the front with banner poles, stone
+path spawn to bed, both villager NPCs with floating labels under team
+wool canopies, ender chest and team chest beside them, forge shelter
+behind spawn with furnace, chimney, anvil and ingots around the
+generator, torches, team corner tiles. Shop rebuilt as the Minecraft
+inventory UI described above. Honest limits: the island stays axis
+aligned instead of rotated toward map center, so bed defense rings and
+bot logic keep working; NPCs are decorative prompts (Tab and U still
+open the shops anywhere), and chests are visual, resources stay in your
+inventory as before.
+
 Sources:
 - https://hypixel.minecraft.wiki/w/Bed_Wars
 - https://hypixel.net/threads/the-complete-guide-to-winning-bed-wars-gameplay-strategy-quests-achievements-and-more.1220728/

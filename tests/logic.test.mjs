@@ -133,3 +133,19 @@ assert.ok(html.includes('RESPAWN_SECONDS'), 'respawn uses the Hypixel 5 second t
 assert.ok(html.includes("me.vel.y=effects.jumpUntil>matchT?11.5:8.4; jumpBuffer=0;"), 'jump line not swallowed by a comment');
 assert.ok(html.includes("k>='1'&&k<='9'"), 'nine slot hotbar keys');
 console.log('hypixel wiring tests passed');
+
+// Minecraft inventory UI and Hypixel base
+assert.ok(html.includes('#c6c6c6') && html.includes('repeat(9,52px)'), 'Minecraft gray panel, 9 column slot grid');
+assert.ok(html.includes('data-buy') || html.includes('dataset.buy'), 'shop slots keep data-buy');
+assert.ok(html.includes('dataset.upgrade'), 'upgrade slots keep data-upgrade');
+assert.ok(html.includes('SHOP_CATS') && html.includes("'Blocks','Melee','Armor','Tools','Utility','Potions'"), 'Hypixel category row');
+assert.ok(html.includes('showTip') && html.includes('ITEM_DESC'), 'tooltip lore on hover, focus and tap');
+assert.ok(html.includes('shopInv') && html.includes('Inventory'), 'bottom inventory row mirrors hotbar');
+assert.ok(html.includes('shopClose') && html.includes("e.key==='Escape'"), 'close button and Esc close the shop');
+assert.ok(!html.includes('#fffdf5f2'), 'no rounded pastel shop panel');
+assert.ok(html.includes('makeBase') && html.includes('ITEM SHOP') && html.includes('TEAM UPGRADES'), 'shopkeeper NPCs with labels');
+assert.ok(html.includes('makeVillager') && html.includes('makeChest') && html.includes('ender'), 'villagers, ender chest and team chest');
+assert.ok(html.includes('forge shelter behind spawn') && html.includes('chimney'), 'forge shelter at the back of the base');
+assert.ok(html.includes('npcPrompt') && html.includes('shopkeeper proximity prompt'), 'NPC proximity prompt');
+assert.ok(html.includes('bed exposed at the front'), 'bed at the front like Hypixel');
+console.log('minecraft UI and base tests passed');
