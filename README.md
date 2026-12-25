@@ -19,7 +19,7 @@ Honest limits: peer to peer means no central server, the first player simulates 
 
 Desktop Minecraft controls: first person camera with hand and hotbar, click captures the mouse (pointer lock), WASD move, mouse look, left click hit, right click or F place block, Space jump, Ctrl sprint, Shift sneak, 1 to 5 and wheel hotbar, Tab shop, F5 switches first person, third person back and third person front, Esc releases cursor, B bug report.
 
-Phone Bedrock controls: left virtual joystick or D-pad (toggle above the joystick), drag the right side to turn the camera, pinch zooms, tap the right side to hit, hold the right side to place blocks, and controller buttons jump, sneak with edge guard, hit, place blocks, sprint and open the shop. First person by default, eye button switches view. Landscape layout is the intended phone layout, portrait is playable with a compact controller layout and a rotate hint. Tap hotbar slots to pick sword, wool, TNT, heal apple or armor.
+Phone Bedrock controls: left virtual joystick or D-pad (toggle above the joystick), drag the right side to turn the camera, pinch zooms, tap the right side to hit, hold the right side to place blocks, and controller buttons jump, sneak with edge guard, hit, place blocks, sprint and open the shop. First person by default, eye button switches view. Landscape only on phones, like Minecraft: portrait shows a full screen rotate screen, the menu and controls are blocked and a match cannot start until the phone is turned sideways. Tap hotbar slots to pick sword, wool, TNT, heal apple or armor.
 
 Block placing shows a ghost preview where the block will land, green when valid and red when blocked, using a crosshair raycast with a scaffold fallback for bridging over the void. Holding block, attack or F repeats.
 
@@ -32,6 +32,8 @@ Minecraft style hotbar with hand drawn icons: sword level, wool count, TNT, heal
 All assets are hand drawn in code, no AI generated graphics: procedural canvas textures for grass, dirt, stone, planks, leaves, sand and team wool, gradient sky dome with sun, drifting blocky clouds and stars on night modes, layered islands with trees and flowers, detailed beds with pillows and banners, generator crystals, avatars with antlers and swords, particles, block pop-in and real time shadows that auto quality can disable on weak phones.
 
 ## News
+
+- 2026-12-25: Landscape only on phones. Portrait no longer plays: a full screen rotate screen blocks the menu, HUD and touch controls, matches cannot start in portrait, rotating to portrait mid match clears stuck inputs, and the game asks the browser to lock landscape where supported. Desktop windows are unaffected. The same rule applies to Skyblock when it launches.
 
 - 2026-12-25: First person camera, grass-safe blocks, portrait layout, alpha branch. FPP with hand viewmodel and hotbar is the default like Minecraft, F5 or the eye button cycles third person back and front, mouse down looks down. Wool blocks never replace island grass: beside an island they land at bridge level, on an island they land on top of the grass, scaffold bridging skips grass cells, TNT sits on top of the ground. Portrait phones get a compact playable controller layout instead of overlapping buttons. Fast test builds land on the `alpha` branch first and merge to main for the live page.
 
