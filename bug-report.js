@@ -96,6 +96,7 @@ function captureShot() {
   img.removeAttribute('src');
   const src = document.querySelector('#game canvas') || document.querySelector('canvas');
   if (!src) return;
+  try { window.__bedwarsRender && window.__bedwarsRender(); } catch {}
   try {
     const scale = Math.min(1, 1280 / src.width);
     const c = document.createElement('canvas');

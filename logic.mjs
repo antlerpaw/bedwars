@@ -24,5 +24,22 @@ export function assignSlots(humanIds, totalSlots) {
   }
   return slots;
 }
+// Auto quality levels, best first. Phones start low and climb only if FPS allows.
+export const QUALITY_LEVELS = [
+  { name: 'high', pixelRatio: 2, far: 220, fogNear: 70, fogFar: 190 },
+  { name: 'medium', pixelRatio: 1.5, far: 170, fogNear: 55, fogFar: 150 },
+  { name: 'low', pixelRatio: 1.15, far: 130, fogNear: 40, fogFar: 110 },
+  { name: 'potato', pixelRatio: 0.8, far: 105, fogNear: 30, fogFar: 88 },
+];
+export function initialQuality({ coarse = false, width = 1280 } = {}) {
+  if (coarse || width < 700) return 2; // low: capped pixel ratio, short render distance
+  if (width < 1100) return 1;
+  return 0;
+}
+export function nextQuality(level, fps) {
+  if (fps < 26) return Math.min(QUALITY_LEVELS.length - 1, level + 1);
+  if (fps > 57) return Math.max(0, level - 1);
+  return level;
+}
 export function canRespawn(bedAlive) { return bedAlive === true; }
 export function winner(aliveTeams) { return aliveTeams.length === 1 ? aliveTeams[0] : null; }

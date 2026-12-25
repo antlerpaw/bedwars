@@ -17,9 +17,27 @@ Honest limits: peer to peer means no central server, the first player simulates 
 
 ## Controls
 
-WASD move, Space jump, drag mouse camera, F place block, click or E attack and break beds, B bug report. Mobile touch buttons included.
+Desktop: WASD move, Space jump, drag camera, F or right click place block, click or E attack and break beds, 1 to 5 select hotbar slot, wheel switches item, Shift plus wheel zooms, B bug report.
+
+Phone: left virtual joystick moves, drag the right side to turn the camera, pinch zooms, and controller buttons jump, hit, place blocks, sprint and open the shop. Landscape layout is the intended phone layout, portrait shows a rotate hint. Tap hotbar slots to pick sword, wool, TNT, heal apple or armor.
+
+Block placing shows a ghost preview where the block will land, green when valid and red when blocked, using a crosshair raycast with a scaffold fallback for bridging over the void. Holding block, attack or F repeats.
+
+## Inventory and shop
+
+Minecraft style hotbar with hand drawn icons: sword level, wool count, TNT, heal apples and armor. The shop sells wool, sword upgrades, armor, heal apples and TNT. Iron and gold generate at your island generator, emeralds in the middle. TNT is placed from the hotbar, explodes after a short fuse, destroys wool blocks and can break a bed. Death respawns you after 3 seconds while your bed lives.
+
+## Graphics
+
+All assets are hand drawn in code, no AI generated graphics: procedural canvas textures for grass, dirt, stone, planks, leaves, sand and team wool, gradient sky dome with sun, drifting blocky clouds and stars on night modes, layered islands with trees and flowers, detailed beds with pillows and banners, generator crystals, avatars with antlers and swords, particles, block pop-in and real time shadows that auto quality can disable on weak phones.
 
 ## News
+
+- Kawaii anime SFX pack: 12 original synthesized sounds (click, pop, eat, coin, sparkle, jump, hit, hurt, win, lose, bed, power) in `sounds/`, generated from scratch with `tools/make-sfx.py`, no samples and no AI audio. Shared player `sfx.js`.
+
+- 2026-12-25: Gameplay, graphics and phone controls overhaul. Virtual joystick plus controller buttons in landscape, Minecraft style hotbar with hand drawn icons, ghost block preview with raycast placement and bridging scaffold, TNT and heal apples in inventory, 3 second respawn, smarter bots that bridge without gaps, hand drawn procedural textures, sky, clouds, shadows, detailed islands and beds. Mobile auto quality from the earlier performance pass stays.
+
+- 2026-12-25: Mobile performance pass after a phone report that the game barely ran. Phones now start on low quality with a capped pixel ratio and shorter render distance, and auto quality steps down to potato or back up based on measured FPS. Blocks share one geometry and cached materials, ground checks use a spatial column map instead of scanning every block, bots tick at half rate, and multiplayer state sync is one signed batched event instead of one signing per player. Touch controls gained a back button, multi touch movement plus camera drag, and hold to repeat block placing and attacking.
 
 - 2026-12-25: Fixed a blank game blocker from a player bug report. The message helper was missing, so starting a room or a solo match crashed with "msg is not a function" before the first frame. Regression test added.
 - 2026-12-25: Bedwars launched. Multiplayer matchmaking, room codes, bots fill, 24 handcrafted modes, shop, generators, ladybug bug reporting.
