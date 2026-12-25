@@ -1867,8 +1867,7 @@ addEventListener('keydown',e=>{
   if(e.key==='Tab'){ e.preventDefault(); if(started) toggleShop('items'); }
 });
 addEventListener('keyup',e=>{
-  if(typingTarget(e)) return;
-  const k=e.key.toLowerCase(); keys[k]=false;
+  const k=e.key.toLowerCase(); keys[k]=false; // always clear, even if focus moved into a field mid-press (#402)
   if(k==='f') setPlacing('key',false);
 });
 const resetInputs=()=>{ keys={}; placeSources.clear(); attackSources.clear(); sneakTouch=false; tapTrack.clear();

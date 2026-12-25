@@ -42,6 +42,7 @@ assert.equal(shouldRespawn(true, 0), true, 'bed alive respawns');
 assert.equal(shouldRespawn(false, 0), false, 'bed destroyed during countdown means final kill');
 assert.equal(shouldRespawn(true, 2), false, 'timer not finished yet');
 assert.ok(html.includes('typingTarget'), 'space and WASD work in nick and room code fields');
+assert.ok(/addEventListener\('keyup',e=>\{\n  const k=e\.key\.toLowerCase\(\); keys\[k\]=false;/.test(html), 'keyup always clears stuck keys (#402)');
 assert.ok(html.includes('HIT / left click always melee'), 'HIT with wool selected must hit, not place');
 assert.ok(html.includes('host applies bot hits'), 'non-host bot damage goes through host, not overwritten by sync');
 assert.ok(html.includes('placeSources') && html.includes('attackSources'), 'multitouch sources do not clear each other');
