@@ -1,4 +1,4 @@
-// PawCraft 0.2.1
+// PawCraft 0.4.0
 // Common Minecraft clone framework for Antler & Paw derived games.
 // Hand coded, no dependencies, no copied Minecraft assets, textures or code.
 // Mechanics follow the public wiki descriptions linked in README.md.
@@ -11,7 +11,7 @@
 //   40      offhand
 // A stack is { id, count, tier? }. An empty slot is null.
 
-export const PAWCRAFT_VERSION = '0.3.0';
+export const PAWCRAFT_VERSION = '0.4.0';
 
 export const HOTBAR_START = 0;
 export const HOTBAR_SIZE = 9;
@@ -1082,6 +1082,212 @@ export function tickMining(state, key, dt, breakSeconds) {
   return { progress: ratio, stage: breakStage(ratio), done: false };
 }
 
+
+// ------------------------------------------------- containers and furnace
+// DAO PawCraft 1.0 Stable step (2026-12-26): container and furnace logic
+// in the shared engine, so Bedwars and Skyblock vendor the same rules.
+// A container is a plain slot grid (chest: 27, double chest: 54).
+// A furnace smelts one input item per cook cycle while fuel burns.
+// Mechanics follow the public wiki model: 10 seconds per smelt, fuel
+// burns for its full duration once lit, progress is lost when the
+// input is removed or swapped, and a blocked output stops cooking
+// without eating the input. Item ids and names stay the games' own.
+
+export const CONTAINER_SIZE = 27;
+export const DOUBLE_CONTAINER_SIZE = 54;
+export const FURNACE_COOK_SECONDS = 10;
+
+export function createContainer(size = CONTAINER_SIZE) {
+  const n = Math.max(1, Math.floor(size) || CONTAINER_SIZE);
+  return { slots: new Array(n).fill(null), size: n };
+}
+
+// Add count of id to a container: merge into same-kind stacks first,
+// then empty slots. Returns the leftover that did not fit.
+export function containerAdd(container, id, count = 1, meta) {
+  let left = Math.max(0, Math.floor(count));
+  if (!id || left === 0) return left;
+  const defs = meta && (meta.defs || meta.tier !== undefined) ? meta.defs : meta;
+  const tier = meta && typeof meta === 'object' ? meta.tier : undefined;
+  const cap = maxStack(id, defs);
+  const probe = makeStack(id, 1, tier);
+  for (let i = 0; i < container.slots.length && left > 0; i++) {
+    const s = container.slots[i];
+    if (sameKind(s, probe) && s.count < cap) {
+      const move = Math.min(cap - s.count, left);
+      s.count += move;
+      left -= move;
+    }
+  }
+  for (let i = 0; i < container.slots.length && left > 0; i++) {
+    if (!container.slots[i]) {
+      const move = Math.min(cap, left);
+      container.slots[i] = makeStack(id, move, tier);
+      left -= move;
+    }
+  }
+  return left;
+}
+
+export function containerCount(container, id) {
+  let total = 0;
+  for (const s of container.slots) if (s && s.id === id) total += s.count;
+  return total;
+}
+
+export function containerRemove(container, id, count = 1) {
+  let left = Math.max(0, Math.floor(count));
+  const start = left;
+  for (let i = 0; i < container.slots.length && left > 0; i++) {
+    const s = container.slots[i];
+    if (s && s.id === id) {
+      const take = Math.min(s.count, left);
+      s.count -= take;
+      left -= take;
+      if (s.count <= 0) container.slots[i] = null;
+    }
+  }
+  return start - left;
+}
+
+// Shift-click style transfer: move as much of one inventory stack into
+// the container as fits. Armor and offhand never transfer this way.
+// Returns how many items moved.
+export function transferToContainer(inv, index, container, defs) {
+  if (!Number.isInteger(index) || index < 0 || index >= ARMOR_START) return 0;
+  const s = inv.slots[index];
+  if (!s) return 0;
+  const leftover = containerAdd(container, s.id, s.count, { defs, tier: s.tier });
+  const moved = s.count - leftover;
+  if (leftover === 0) inv.slots[index] = null;
+  else s.count = leftover;
+  return moved;
+}
+
+// Reverse transfer: one container stack into the player inventory
+// (hotbar and main only, through addItem). Returns how many moved.
+export function transferToInventory(container, index, inv, defs) {
+  if (!Number.isInteger(index) || index < 0 || index >= container.slots.length) return 0;
+  const s = container.slots[index];
+  if (!s) return 0;
+  const leftover = addItem(inv, s.id, s.count, { defs, tier: s.tier });
+  const moved = s.count - leftover;
+  if (leftover === 0) container.slots[index] = null;
+  else s.count = leftover;
+  return moved;
+}
+
+// Default smelting table. Games may pass their own recipes and fuels
+// to tickFurnace; ids here are generic mechanics, not copied assets.
+export const SMELT_RECIPES = [
+  { input: 'raw_iron', output: { id: 'iron_ingot', count: 1 } },
+  { input: 'raw_gold', output: { id: 'gold_ingot', count: 1 } },
+  { input: 'raw_copper', output: { id: 'copper_ingot', count: 1 } },
+  { input: 'sand', output: { id: 'glass', count: 1 } },
+  { input: 'cobblestone', output: { id: 'stone', count: 1 } },
+  { input: 'log', output: { id: 'charcoal', count: 1 } },
+  { input: 'clay_ball', output: { id: 'brick', count: 1 } },
+  { input: 'potato', output: { id: 'baked_potato', count: 1 } },
+  { input: 'beef', output: { id: 'cooked_beef', count: 1 } },
+  { input: 'porkchop', output: { id: 'cooked_porkchop', count: 1 } },
+  { input: 'chicken', output: { id: 'cooked_chicken', count: 1 } },
+];
+
+// Burn seconds per fuel item. One coal smelts 8 items at 10s each.
+export const FUEL_SECONDS = {
+  coal: 80,
+  charcoal: 80,
+  coal_block: 800,
+  log: 15,
+  planks: 15,
+  stick: 5,
+  lava_bucket: 1000,
+};
+
+export function smeltRecipeFor(id, recipes = SMELT_RECIPES) {
+  if (!id || !Array.isArray(recipes)) return null;
+  return recipes.find((r) => r && r.input === id) || null;
+}
+
+export function fuelSeconds(id, fuels = FUEL_SECONDS) {
+  if (!id || !fuels) return 0;
+  const v = fuels instanceof Map ? fuels.get(id) : fuels[id];
+  return Number.isFinite(v) && v > 0 ? v : 0;
+}
+
+export function createFurnace() {
+  return {
+    input: null,
+    fuel: null,
+    output: null,
+    burnLeft: 0, // seconds of lit fuel remaining
+    burnTotal: 0, // seconds the current fuel item burns in total
+    cookProgress: 0, // seconds cooked toward the current item
+    cookTotal: FURNACE_COOK_SECONDS,
+    cookingId: null, // input id the progress belongs to
+  };
+}
+
+function furnaceCanSmelt(f, recipes, defs) {
+  if (!f.input || f.input.count <= 0) return null;
+  const recipe = smeltRecipeFor(f.input.id, recipes);
+  if (!recipe) return null;
+  const out = recipe.output;
+  if (!f.output) return recipe;
+  if (f.output.id !== out.id) return null;
+  if (f.output.count + out.count > maxStack(out.id, defs)) return null;
+  return recipe;
+}
+
+// Advance the furnace by dt seconds. Fuel is lit only when an item can
+// actually smelt; a lit fuel keeps burning even if cooking stalls.
+// Returns { smelted, lit, burning } for UI and sound hooks.
+export function tickFurnace(f, dt, opts = {}) {
+  const recipes = opts.recipes || SMELT_RECIPES;
+  const fuels = opts.fuels || FUEL_SECONDS;
+  const defs = opts.defs;
+  let left = Math.max(0, Number(dt) || 0);
+  let smelted = 0;
+  let lit = false;
+  // Swapping or removing the input loses cook progress.
+  if (!f.input || f.cookingId !== f.input.id) {
+    if (!f.input || f.cookingId !== null) f.cookProgress = 0;
+    f.cookingId = f.input ? f.input.id : null;
+  }
+  while (left > 0) {
+    const recipe = furnaceCanSmelt(f, recipes, defs);
+    if (f.burnLeft <= 0) {
+      if (!recipe || !f.fuel || fuelSeconds(f.fuel.id, fuels) <= 0) break;
+      f.burnTotal = fuelSeconds(f.fuel.id, fuels);
+      f.burnLeft = f.burnTotal;
+      f.fuel.count -= 1;
+      if (f.fuel.count <= 0) f.fuel = null;
+      lit = true;
+    }
+    const step = Math.min(left, f.burnLeft, recipe ? f.cookTotal - f.cookProgress : f.burnLeft);
+    if (step <= 0) break;
+    f.burnLeft -= step;
+    left -= step;
+    if (recipe) {
+      f.cookProgress += step;
+      if (f.cookProgress >= f.cookTotal) {
+        f.cookProgress = 0;
+        f.input.count -= 1;
+        if (f.input.count <= 0) { f.input = null; f.cookingId = null; }
+        const out = recipe.output;
+        if (f.output) f.output.count += out.count;
+        else f.output = makeStack(out.id, out.count, out.tier);
+        smelted += 1;
+      }
+    } else {
+      // Burning with nothing to cook: progress decays, fuel is wasted.
+      f.cookProgress = 0;
+    }
+    if (f.burnLeft <= 0 && !furnaceCanSmelt(f, recipes, defs)) break;
+  }
+  if (f.burnLeft <= 0) { f.burnLeft = 0; f.burnTotal = 0; }
+  return { smelted, lit, burning: f.burnLeft > 0 };
+}
 
 // ------------------------------------------------------- compat aliases
 // Names early vendored copies used, kept so games can migrate by syncing.
