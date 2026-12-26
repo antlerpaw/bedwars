@@ -511,3 +511,72 @@ export function createInventoryUI({
     },
   };
 }
+
+// ------------------------------------------------------------ HUD 0.5.0
+// Minecraft style HUD, own hand drawn pixel shapes, no copied assets.
+// Hearts left, hunger drumsticks right, armor above hearts, breath
+// bubbles above hunger, green XP bar with level number, crosshair.
+import { levelFromXp } from './pawcraft.js';
+const HUD_CSS = `
+.pc-hud{width:396px;max-width:96vw;font-family:ui-monospace,monospace;image-rendering:pixelated;user-select:none}
+.pc-hud-row{display:flex;justify-content:space-between;align-items:flex-end;height:20px}
+.pc-icons{display:flex;gap:0}
+.pc-icons svg{width:19px;height:19px;display:block}
+.pc-xpwrap{position:relative;height:10px;margin-top:2px}
+.pc-xpbar{height:7px;background:#222;border:1px solid #000;box-sizing:border-box}
+.pc-xpfill{height:100%;background:repeating-linear-gradient(90deg,#7ee83a 0 8px,#5fc92a 8px 16px)}
+.pc-xplevel{position:absolute;left:50%;top:-11px;transform:translateX(-50%);color:#7ee83a;font-weight:700;font-size:15px;text-shadow:2px 2px 0 #234d0d}
+.pc-crosshair{position:relative;width:22px;height:22px;mix-blend-mode:difference}
+.pc-crosshair:before,.pc-crosshair:after{content:"";position:absolute;background:#fff}
+.pc-crosshair:before{left:10px;top:0;width:2px;height:22px}
+.pc-crosshair:after{top:10px;left:0;height:2px;width:22px}`;
+let hudCss = false;
+function heartSvg(fill) { // fill 0, 0.5 or 1
+  const red = '#e02020', dark = '#3a0d0d';
+  const left = fill > 0 ? red : dark, right = fill >= 1 ? red : dark;
+  return `<svg viewBox="0 0 9 9" shape-rendering="crispEdges" aria-hidden="true"><path d="M1 1h3v1h1V1h3v3H7v1H6v1H5v1H4V6H3V5H2V4H1z" fill="${dark}"/><path d="M1 1h3v6H3V6H2V5H1z" fill="${left}"/><path d="M5 1h3v4H7v1H6v1H5z" fill="${right}"/><rect x="2" y="2" width="1" height="1" fill="#ffb3b3"/></svg>`;
+}
+function drumSvg(fill) {
+  const meat = '#b45a2d', dark = '#3a2415', bone = '#e8e0cc';
+  const main = fill > 0 ? meat : dark, tip = fill >= 1 ? meat : dark;
+  return `<svg viewBox="0 0 9 9" shape-rendering="crispEdges" aria-hidden="true"><path d="M5 1h3v3H7v1H6v1H4V5H3V3h1V2h1z" fill="${main}"/><path d="M7 1h1v3H7z" fill="${tip}"/><path d="M3 5h1v1H3zM2 6h2v1H2zM1 7h2v1H1z" fill="${fill > 0 ? bone : dark}"/><rect x="6" y="2" width="1" height="1" fill="#e89a5a"/></svg>`;
+}
+function armorSvg(fill) {
+  const steel = '#c8ccd2', dark = '#2c2f33';
+  return `<svg viewBox="0 0 9 9" shape-rendering="crispEdges" aria-hidden="true"><path d="M2 1h5v2h1v4H6V5H3v2H1V3h1z" fill="${fill > 0 ? steel : dark}"/><path d="M5 1h2v6H5z" fill="${fill >= 1 ? steel : dark}"/><rect x="3" y="2" width="1" height="3" fill="#fff"/></svg>`;
+}
+function bubbleSvg() {
+  return `<svg viewBox="0 0 9 9" shape-rendering="crispEdges" aria-hidden="true"><circle cx="4.5" cy="4.5" r="3.5" fill="#9fd8ff" stroke="#2a6aa8"/><rect x="3" y="3" width="1" height="1" fill="#fff"/></svg>`;
+}
+export function createCrosshairUI() {
+  injectPawCraftCSS();
+  if (!hudCss && typeof document !== 'undefined') { hudCss = true;
+    const st = document.createElement('style'); st.textContent = HUD_CSS; document.head.appendChild(st); }
+  const el = document.createElement('div'); el.className = 'pc-crosshair'; return { el };
+}
+export function createHudUI({ stats, armorPoints = 0 } = {}) {
+  injectPawCraftCSS();
+  if (!hudCss && typeof document !== 'undefined') { hudCss = true;
+    const st = document.createElement('style'); st.textContent = HUD_CSS; document.head.appendChild(st); }
+  const el = document.createElement('div'); el.className = 'pc-hud';
+  function icons(value, max, fn) {
+    let html = '';
+    for (let i = 0; i < max / 2; i++) html += fn(Math.max(0, Math.min(1, value / 2 - i)));
+    return html;
+  }
+  function update(nextStats, nextArmor) {
+    const s = nextStats || stats, armor = nextArmor ?? armorPoints;
+    const xp = levelFromXp(s.xp || 0);
+    const bubbles = s.breathTicks != null && s.breathTicks < 300
+      ? Math.ceil(s.breathTicks / 30) : 0;
+    el.innerHTML =
+      `<div class="pc-hud-row"><div class="pc-icons">${armor ? icons(armor, 20, armorSvg) : ''}</div>` +
+      `<div class="pc-icons">${bubbles ? bubbleSvg().repeat(bubbles) : ''}</div></div>` +
+      `<div class="pc-hud-row"><div class="pc-icons" title="Health">${icons(s.health, 20, heartSvg)}</div>` +
+      `<div class="pc-icons" title="Hunger">${icons(s.hunger, 20, drumSvg)}</div></div>` +
+      `<div class="pc-xpwrap"><div class="pc-xplevel">${xp.level || ''}</div>` +
+      `<div class="pc-xpbar"><div class="pc-xpfill" style="width:${Math.round(xp.progress * 100)}%"></div></div></div>`;
+  }
+  update();
+  return { el, update };
+}

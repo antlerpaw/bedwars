@@ -55,6 +55,14 @@ All assets are hand drawn in code, no AI generated graphics: procedural canvas t
 
 ## News
 
+- 2026-12-26: PawCraft 0.5.0 vendored byte-identical. Survival
+  core: Java movement speeds, fall damage, durability, shield,
+  hunger, saturation, exhaustion, XP bar curve, armor, effects,
+  brewing, trading, day cycle, fluids, fire, TNT, and redstone
+  engine with dust decay, repeaters, comparators, torches, pistons,
+  observers and hoppers. HUD UI with hearts, drumsticks, armor,
+  bubbles, XP bar and crosshair. Bedwars note: Hypixel matches do not drain hunger, so hungerEnabled stays off in match play; XP and redstone core are available for modes.
+
 - 2026-12-26: PawCraft 0.3.0 sync (DAO #431). The vendored core now
   carries the common physics, voxel raycast, placement and mining
   helpers, byte identical with canonical PawCraft and Skyblock.

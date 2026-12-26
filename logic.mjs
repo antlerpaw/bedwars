@@ -273,4 +273,11 @@ export {
   REACH_SURVIVAL, REACH_CREATIVE, playerAABB, blockAABB, aabbIntersects,
   eyePosition, lookDirection, voxelRaycast, canPlaceBlock, stepPhysics,
   miningSeconds, breakStage, createMiningState, tickMining,
+  movementSpeed, fallDamage, damageDurability, shieldBlock, pickBlock,
+  createChunkStore, createPlayerStats, eatFood, addExhaustion, canSprint,
+  tickSurvival, xpForLevel, xpToNextLevel, levelFromXp, addXp, spendLevels,
+  splitXpOrbs, enchantingOffers, armorReducedDamage, applyEffect,
+  brewPotion, createTrade, doTrade, timeOfDay, canMobSpawn, canHarvest,
+  fluidFlow, explosionDamage, portalFrameValid, createRedstone, rsSet,
+  rsGet, rsTick, rsPower, containerSignal,
 } from './pawcraft.js';

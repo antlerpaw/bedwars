@@ -1,4 +1,4 @@
-// PawCraft 0.4.0
+// PawCraft 0.5.0
 // Common Minecraft clone framework for Antler & Paw derived games.
 // Hand coded, no dependencies, no copied Minecraft assets, textures or code.
 // Mechanics follow the public wiki descriptions linked in README.md.
@@ -11,7 +11,7 @@
 //   40      offhand
 // A stack is { id, count, tier? }. An empty slot is null.
 
-export const PAWCRAFT_VERSION = '0.4.0';
+export const PAWCRAFT_VERSION = '0.5.0';
 
 export const HOTBAR_START = 0;
 export const HOTBAR_SIZE = 9;
@@ -1288,6 +1288,561 @@ export function tickFurnace(f, dt, opts = {}) {
   if (f.burnLeft <= 0) { f.burnLeft = 0; f.burnTotal = 0; }
   return { smelted, lit, burning: f.burnLeft > 0 };
 }
+
+// ------------------------------------------------- survival mechanics 0.5.0
+// DAO PawCraft 1.0 Stable step. Numbers follow the public wiki model
+// (hunger, experience, health, armor, effects, fluid, fire, TNT and
+// redstone pages linked in README/docs). Own names and assets only.
+
+export const SPEED_WALK = 4.317;
+export const SPEED_SPRINT = 5.612;
+export const SPEED_SNEAK = 1.295;
+export const SPEED_SWIM = 2.2;
+export const SPEED_SPRINT_SWIM = 5.612;
+export const SPEED_FLY = 10.89;
+export function movementSpeed(opts = {}) {
+  if (opts.flying) return SPEED_FLY * (opts.sprint ? 2 : 1);
+  if (opts.swimming) return opts.sprint && opts.canSprint !== false ? SPEED_SPRINT_SWIM : SPEED_SWIM;
+  if (opts.sneaking) return SPEED_SNEAK;
+  if (opts.sprint && opts.canSprint !== false) return SPEED_SPRINT;
+  return SPEED_WALK;
+}
+// Java fall damage: safe up to 3 blocks, then 1 per extra block.
+export function fallDamage(distance, opts = {}) {
+  if (opts.featherFalling) distance -= opts.featherFalling;
+  return Math.max(0, Math.ceil(distance - 3 - 1e-9));
+}
+export const TOOL_TIERS = {
+  wood: { speed: 2, durability: 59, miningLevel: 0, damage: 4 },
+  stone: { speed: 4, durability: 131, miningLevel: 1, damage: 5 },
+  iron: { speed: 6, durability: 250, miningLevel: 2, damage: 6 },
+  diamond: { speed: 8, durability: 1561, miningLevel: 3, damage: 7 },
+  netherite: { speed: 9, durability: 2031, miningLevel: 4, damage: 8 },
+  gold: { speed: 12, durability: 32, miningLevel: 0, damage: 4 },
+};
+export function damageDurability(stack, amount = 1, opts = {}) {
+  if (!stack) return { broken: false, left: 0 };
+  const max = opts.maxDurability ?? stack.maxDurability ?? TOOL_TIERS[stack.tier]?.durability ?? 0;
+  if (!max) return { broken: false, left: Infinity };
+  let hits = amount;
+  const unb = opts.unbreaking ?? stack.unbreaking ?? 0;
+  if (unb > 0) { const rng = opts.rng || Math.random; hits = 0; for (let i=0;i<amount;i++) if (rng() < 1/(unb+1)) hits++; }
+  stack.damage = (stack.damage || 0) + hits;
+  stack.maxDurability = max;
+  const broken = stack.damage >= max;
+  return { broken, left: Math.max(0, max - stack.damage), applied: hits };
+}
+export function durabilityBar(stack) {
+  const max = stack?.maxDurability ?? TOOL_TIERS[stack?.tier]?.durability;
+  if (!max || !stack.damage) return null;
+  const ratio = 1 - stack.damage / max;
+  return { ratio, widthPx: Math.round(13 * ratio), color: ratio > 0.5 ? '#5f5' : ratio > 0.25 ? '#ff5' : '#f55' };
+}
+// Shield blocks frontal damage fully; an axe hit disables it 5 seconds.
+export function shieldBlock(amount, opts = {}) {
+  if (!opts.blocking || opts.facing === false) return { damage: amount, blocked: 0, disabledSeconds: 0 };
+  return { damage: 0, blocked: amount, disabledSeconds: opts.axe ? 5 : 0,
+    shieldDamage: amount >= 3 ? Math.floor(amount) + 1 : 1 };
+}
+export function pickBlock(origin, dir, isSolid, opts = {}) {
+  const reach = opts.creative ? REACH_CREATIVE : REACH_SURVIVAL;
+  return voxelRaycast(origin, dir, opts.reach ?? reach, isSolid);
+}
+// Chunk storage: 16x16 columns, sections keyed cx,cz.
+export const CHUNK_SIZE = 16;
+export function chunkOf(x, z) { return { cx: Math.floor(x / 16), cz: Math.floor(z / 16) }; }
+export function chunkKey(cx, cz) { return cx + ',' + cz; }
+export function createChunkStore() {
+  const chunks = new Map();
+  const ensure = (cx, cz) => { const k = chunkKey(cx, cz);
+    if (!chunks.has(k)) chunks.set(k, new Map()); return chunks.get(k); };
+  return {
+    set(x, y, z, id) { const { cx, cz } = chunkOf(x, z);
+      const c = ensure(cx, cz); const k = blockKey(x, y, z);
+      if (id == null) c.delete(k); else c.set(k, id); },
+    get(x, y, z) { const { cx, cz } = chunkOf(x, z);
+      return chunks.get(chunkKey(cx, cz))?.get(blockKey(x, y, z)) ?? null; },
+    isSolid(x, y, z) { return this.get(x, y, z) != null; },
+    chunkCount() { return chunks.size; },
+    serialize() { return [...chunks].map(([k, c]) => [k, [...c]]); },
+    load(data) { chunks.clear(); for (const [k, entries] of data || []) chunks.set(k, new Map(entries)); },
+  };
+}
+
+// Health, hunger, saturation, exhaustion, breath and experience.
+export const MAX_HEALTH = 20, MAX_HUNGER = 20, MAX_BREATH_TICKS = 300;
+export const FOOD_VALUES = {
+  apple: { hunger: 4, saturation: 2.4 }, bread: { hunger: 5, saturation: 6 },
+  cooked_beef: { hunger: 8, saturation: 12.8 }, cooked_porkchop: { hunger: 8, saturation: 12.8 },
+  cooked_chicken: { hunger: 6, saturation: 7.2 }, baked_potato: { hunger: 5, saturation: 6 },
+  carrot: { hunger: 3, saturation: 3.6 }, golden_carrot: { hunger: 6, saturation: 14.4 },
+  melon_slice: { hunger: 2, saturation: 1.2 }, cookie: { hunger: 2, saturation: 0.4 },
+  pumpkin_pie: { hunger: 8, saturation: 4.8 }, mushroom_stew: { hunger: 6, saturation: 7.2 },
+  rabbit_stew: { hunger: 10, saturation: 12 }, beetroot_soup: { hunger: 6, saturation: 7.2 },
+  dried_kelp: { hunger: 1, saturation: 0.6 }, sweet_berries: { hunger: 2, saturation: 0.4 },
+  honey_bottle: { hunger: 6, saturation: 1.2 }, rotten_flesh: { hunger: 4, saturation: 0.8 },
+};
+export const EXHAUSTION = { sprintPerMeter: 0.1, swimPerMeter: 0.01, jump: 0.05,
+  sprintJump: 0.2, breakBlock: 0.005, attack: 0.1, damageTaken: 0.1, regenPerHp: 6 };
+export function createPlayerStats(opts = {}) {
+  return { health: opts.health ?? 20, maxHealth: 20, hunger: opts.hunger ?? 20,
+    saturation: opts.saturation ?? 5, exhaustion: 0, breathTicks: MAX_BREATH_TICKS,
+    xp: opts.xp ?? 0, effects: {}, foodTimer: 0, starveTimer: 0, drownTimer: 0,
+    difficulty: opts.difficulty || 'normal', hungerEnabled: opts.hungerEnabled !== false };
+}
+export function canSprint(stats) { return !stats.hungerEnabled || stats.hunger > 6; }
+export function addExhaustion(stats, amount) {
+  if (!stats.hungerEnabled) return stats;
+  stats.exhaustion += amount;
+  while (stats.exhaustion >= 4) { stats.exhaustion -= 4;
+    if (stats.saturation > 0) stats.saturation = Math.max(0, stats.saturation - 1);
+    else stats.hunger = Math.max(0, stats.hunger - 1); }
+  stats.saturation = Math.min(stats.saturation, stats.hunger);
+  return stats;
+}
+export function eatFood(stats, id, foods = FOOD_VALUES) {
+  const food = typeof id === 'string' ? foods[id] : id;
+  if (!food || (stats.hunger >= 20 && !food.alwaysEdible)) return false;
+  stats.hunger = Math.min(20, stats.hunger + food.hunger);
+  stats.saturation = Math.min(stats.hunger, stats.saturation + food.saturation);
+  return true;
+}
+export function heal(stats, amount) {
+  const before = stats.health;
+  stats.health = Math.min(stats.maxHealth, stats.health + amount);
+  return stats.health - before;
+}
+export function tickSurvival(stats, dt, opts = {}) {
+  const events = [];
+  if (opts.underwater) { stats.breathTicks -= dt * 20;
+    if (stats.breathTicks <= 0) { stats.drownTimer += dt;
+      while (stats.drownTimer >= 1) { stats.drownTimer -= 1; stats.health -= 2; events.push('drown'); } }
+  } else { stats.breathTicks = MAX_BREATH_TICKS; stats.drownTimer = 0; }
+  if (stats.hungerEnabled && stats.health > 0 && stats.health < stats.maxHealth) {
+    if (stats.hunger >= 20 && stats.saturation > 0) {
+      stats.foodTimer += dt;
+      while (stats.foodTimer >= 0.5 && stats.health < stats.maxHealth && stats.saturation > 0) {
+        stats.foodTimer -= 0.5;
+        const amount = Math.min(stats.saturation / 6, 1, stats.maxHealth - stats.health);
+        stats.health += amount; addExhaustion(stats, amount * EXHAUSTION.regenPerHp); events.push('fast-regen'); }
+    } else if (stats.hunger >= 18) {
+      stats.foodTimer += dt;
+      while (stats.foodTimer >= 4 && stats.health < stats.maxHealth) {
+        stats.foodTimer -= 4; stats.health = Math.min(stats.maxHealth, stats.health + 1);
+        addExhaustion(stats, EXHAUSTION.regenPerHp); events.push('regen'); }
+    } else stats.foodTimer = 0;
+  }
+  if (stats.hungerEnabled && stats.hunger <= 0 && stats.difficulty !== 'peaceful') {
+    const floor = stats.difficulty === 'easy' ? 10 : stats.difficulty === 'normal' ? 1 : 0;
+    stats.starveTimer += dt;
+    while (stats.starveTimer >= 4) { stats.starveTimer -= 4;
+      if (stats.health > floor) { stats.health -= 1; events.push('starve'); } }
+  } else stats.starveTimer = 0;
+  tickEffects(stats, dt);
+  return events;
+}
+// Experience curve, three wiki bands.
+export function xpForLevel(level) {
+  if (level <= 16) return level * level + 6 * level;
+  if (level <= 31) return Math.floor(2.5 * level * level - 40.5 * level + 360);
+  return Math.floor(4.5 * level * level - 162.5 * level + 2220);
+}
+export function xpToNextLevel(level) {
+  if (level <= 15) return 2 * level + 7;
+  if (level <= 30) return 5 * level - 38;
+  return 9 * level - 158;
+}
+export function levelFromXp(xp) {
+  let level = 0;
+  while (xpForLevel(level + 1) <= xp) level++;
+  const into = xp - xpForLevel(level), need = xpToNextLevel(level);
+  return { level, into, need, progress: need ? into / need : 0 };
+}
+export function addXp(stats, points) {
+  const before = levelFromXp(stats.xp).level;
+  stats.xp = Math.max(0, stats.xp + points);
+  const after = levelFromXp(stats.xp);
+  return { ...after, levelsGained: after.level - before };
+}
+export function spendLevels(stats, levels) {
+  const cur = levelFromXp(stats.xp);
+  if (cur.level < levels) return false;
+  const target = cur.level - levels;
+  stats.xp = xpForLevel(target) + Math.floor(cur.progress * xpToNextLevel(target));
+  return true;
+}
+export function xpDeathDrop(level) { return Math.min(100, level * 7); }
+export function splitXpOrbs(points) {
+  const sizes = [2477,1237,617,307,149,73,37,17,7,3,1], orbs = [];
+  let left = points;
+  for (const s of sizes) while (left >= s) { orbs.push(s); left -= s; }
+  return orbs;
+}
+export function enchantingOffers(level, bookshelves = 15, rng = Math.random) {
+  const power = Math.min(15, bookshelves);
+  const base = 1 + Math.floor(rng() * 8) + Math.floor(power / 2) + Math.floor(rng() * (power + 1));
+  const offers = [Math.max(1, Math.floor(base / 3)), Math.floor(base * 2 / 3) + 1, Math.max(base, power * 2)];
+  return offers.map((required, i) => ({ slot: i + 1, requiredLevel: Math.min(30, required),
+    costLevels: i + 1, lapis: i + 1, available: level >= Math.min(30, required) }));
+}
+// Armor: points and toughness, Java reduction formula.
+export const ARMOR_SETS = {
+  leather: { points: [1,3,2,1], toughness: 0 }, chainmail: { points: [2,5,4,1], toughness: 0 },
+  iron: { points: [2,6,5,2], toughness: 0 }, gold: { points: [2,5,3,1], toughness: 0 },
+  diamond: { points: [3,8,6,3], toughness: 2 }, netherite: { points: [3,8,6,3], toughness: 3 },
+};
+export function armorTotals(pieces = []) {
+  return pieces.reduce((a, p) => p ? { points: a.points + (p.points || 0),
+    toughness: a.toughness + (p.toughness || 0) } : a, { points: 0, toughness: 0 });
+}
+export function armorReducedDamage(damage, points, toughness = 0, opts = {}) {
+  if (opts.bypassesArmor) return damage;
+  const effective = Math.min(20, Math.max(points / 5, points - damage / (2 + toughness / 4)));
+  let out = damage * (1 - effective / 25);
+  if (opts.protection) out *= 1 - Math.min(0.8, opts.protection * 0.04);
+  if (opts.resistance) out *= Math.max(0, 1 - opts.resistance * 0.2);
+  return out;
+}
+// Status effects: amplifier 0 is level I.
+export const EFFECTS = { speed: { perLevel: 0.2 }, slowness: { perLevel: -0.15 },
+  haste: { perLevel: 0.2 }, mining_fatigue: { perLevel: -0.3 }, strength: { perLevel: 3 },
+  regeneration: {}, poison: {}, wither: {}, resistance: {}, fire_resistance: {},
+  water_breathing: {}, night_vision: {}, invisibility: {}, hunger: {} };
+export function applyEffect(stats, id, seconds, amplifier = 0) {
+  const cur = stats.effects[id];
+  if (!cur || amplifier > cur.amplifier || (amplifier === cur.amplifier && seconds > cur.seconds))
+    stats.effects[id] = { seconds, amplifier };
+  return stats.effects[id];
+}
+export function tickEffects(stats, dt) {
+  for (const [id, e] of Object.entries(stats.effects || {})) {
+    e.seconds -= dt; e.timer = (e.timer || 0) + dt;
+    const interval = id === 'regeneration' ? Math.max(0.05, 2.5 / (2 ** e.amplifier))
+      : id === 'poison' || id === 'wither' ? Math.max(0.05, 1.25 / (2 ** e.amplifier)) : 0;
+    if (interval) while (e.timer >= interval) { e.timer -= interval;
+      if (id === 'regeneration') heal(stats, 1);
+      else if (id === 'poison') stats.health = Math.max(1, stats.health - 1);
+      else stats.health -= 1; }
+    if (id === 'hunger') addExhaustion(stats, 0.1 * (e.amplifier + 1) * dt);
+    if (e.seconds <= 0) delete stats.effects[id];
+  }
+}
+export function effectSpeedMultiplier(stats) {
+  let m = 1;
+  if (stats.effects?.speed) m *= 1 + 0.2 * (stats.effects.speed.amplifier + 1);
+  if (stats.effects?.slowness) m *= Math.max(0, 1 - 0.15 * (stats.effects.slowness.amplifier + 1));
+  return m;
+}
+// Brewing basics: awkward base, then ingredient decides the potion.
+export const BREW_RECIPES = {
+  nether_wart: 'awkward', sugar: 'swiftness', rabbit_foot: 'leaping',
+  blaze_powder: 'strength', glistering_melon: 'healing', spider_eye: 'poison',
+  ghast_tear: 'regeneration', magma_cream: 'fire_resistance', pufferfish: 'water_breathing',
+  golden_carrot: 'night_vision', turtle_shell: 'turtle_master', phantom_membrane: 'slow_falling',
+  fermented_spider_eye: 'weakness', redstone: 'extended', glowstone: 'strong', gunpowder: 'splash',
+};
+export function brewPotion(current, ingredient) {
+  if (current === 'water' && ingredient === 'nether_wart') return 'awkward';
+  if (current === 'water' && ingredient === 'fermented_spider_eye') return 'weakness';
+  if (current !== 'awkward' && !['redstone','glowstone','gunpowder'].includes(ingredient)) return current;
+  return BREW_RECIPES[ingredient] || current;
+}
+// Villager trading basics with stock and demand price moves.
+export function createTrade(offer) { return { uses: 0, maxUses: 12, demand: 0, ...offer }; }
+export function tradePrice(trade) {
+  return Math.max(1, Math.round(trade.cost * (1 + trade.demand * 0.05)));
+}
+export function doTrade(trade) {
+  if (trade.uses >= trade.maxUses) return null;
+  trade.uses++; trade.demand++;
+  return { give: trade.give, cost: tradePrice(trade) };
+}
+// Day cycle 24000 ticks, weather, sleeping, mob spawning light rules.
+export const DAY_TICKS = 24000;
+export function timeOfDay(tick) { const t = ((tick % DAY_TICKS) + DAY_TICKS) % DAY_TICKS;
+  return { tick: t, phase: t < 12000 ? 'day' : t < 13000 ? 'sunset' : t < 23000 ? 'night' : 'sunrise',
+    canSleep: t >= 12542 && t <= 23459 }; }
+export function sleepSkip(tick) { return (Math.floor(tick / DAY_TICKS) + 1) * DAY_TICKS; }
+export function weatherAt(seed, tick) {
+  const x = Math.sin(seed * 999 + Math.floor(tick / 12000)) * 10000, r = x - Math.floor(x);
+  return r < 0.65 ? 'clear' : r < 0.9 ? 'rain' : 'thunder';
+}
+export function canMobSpawn(opts = {}) {
+  if (opts.hostile && (opts.light ?? 15) > 0 && !opts.spawner) return false;
+  if ((opts.count ?? 0) >= (opts.cap ?? 70)) return false;
+  if ((opts.distance ?? 32) < 24 && !opts.spawner) return false;
+  return true;
+}
+// Blocks: hardness, blast resistance, harvest level.
+export const BLOCK_PROPS = {
+  stone: { hardness: 1.5, blast: 6, tool: 'pickaxe', level: 0 },
+  cobblestone: { hardness: 2, blast: 6, tool: 'pickaxe', level: 0 },
+  dirt: { hardness: 0.5, blast: 0.5, tool: 'shovel', level: 0 },
+  obsidian: { hardness: 50, blast: 1200, tool: 'pickaxe', level: 3 },
+  bedrock: { hardness: -1, blast: 3600000, tool: null, level: 99 },
+  oak_log: { hardness: 2, blast: 2, tool: 'axe', level: 0 },
+  iron_ore: { hardness: 3, blast: 3, tool: 'pickaxe', level: 1 },
+  diamond_ore: { hardness: 3, blast: 3, tool: 'pickaxe', level: 2 },
+  sand: { hardness: 0.5, blast: 0.5, tool: 'shovel', level: 0 },
+  glass: { hardness: 0.3, blast: 0.3, tool: null, level: 0 },
+  tnt: { hardness: 0, blast: 0, tool: null, level: 0 },
+};
+export function canHarvest(blockId, toolTier) {
+  const b = BLOCK_PROPS[blockId]; if (!b) return true;
+  if (b.hardness < 0) return false;
+  return (TOOL_TIERS[toolTier]?.miningLevel ?? 0) >= b.level;
+}
+// Fluid flow, fire spread, TNT, beds, portals: compact wiki-model helpers.
+export function fluidFlow(levels) { // levels: Map key->0..7 source 0
+  const next = new Map(levels);
+  for (const [k, level] of levels) { if (level >= 7) continue;
+    const { x, y, z } = parseBlockKey(k);
+    for (const n of neighbors6({ x, y, z })) { if (n.y > y) continue;
+      const nk = blockKey(n.x, n.y, n.z), nl = n.y < y ? 0 : level + 1;
+      if (!next.has(nk) || next.get(nk) > nl) next.set(nk, nl); } }
+  return next;
+}
+export function fireSpreadChance(opts = {}) {
+  if (opts.rain) return 0;
+  return Math.min(1, (opts.flammability ?? 5) / 300 * (opts.humid ? 0.5 : 1) * 10);
+}
+export const TNT_FUSE_TICKS = 80, TNT_POWER = 4;
+export function explosionDamage(distance, power = TNT_POWER) {
+  const radius = power * 2;
+  if (distance >= radius) return 0;
+  const impact = 1 - distance / radius;
+  return Math.floor(((impact * impact + impact) / 2) * 7 * radius + 1);
+}
+export function setRespawn(player, bedPos, opts = {}) {
+  if (opts.dimension && opts.dimension !== 'overworld') return { ok: false, explodes: true };
+  player.spawn = { ...bedPos }; return { ok: true, explodes: false };
+}
+export function portalFrameValid(width, height) {
+  return width >= 2 && width <= 21 && height >= 3 && height <= 21;
+}
+
+// ------------------------------------------------------------ redstone 0.5.0
+// Power 0-15, dust loses 1 per block, repeaters refresh to 15 with
+// 1-4 redstone tick delay (2-8 game ticks) and side locking,
+// comparators compare/subtract and read containers, torches invert
+// with burnout, pistons push 12, observers pulse, hoppers move one
+// item per 8 game ticks and lock when powered. Strong power: a
+// repeater, comparator or torch strongly powers the block it faces
+// or sits under, and that block powers adjacent dust. Weak power:
+// dust powers adjacent mechanisms but not through solid blocks.
+// Quasi-connectivity: pistons, dispensers and droppers also check
+// the block above when opts.quasiConnectivity is on (Java model).
+export const REDSTONE_MAX = 15;
+const RS_DIRS = { north: [0,0,-1], south: [0,0,1], west: [-1,0,0], east: [1,0,0], up: [0,1,0], down: [0,-1,0] };
+export function createRedstone(opts = {}) {
+  return { cells: new Map(), tick: 0, quasiConnectivity: opts.quasiConnectivity !== false, events: [] };
+}
+export function rsSet(world, x, y, z, type, opts = {}) {
+  const cell = { x, y, z, type, facing: opts.facing || 'east', delay: opts.delay || 1,
+    mode: opts.mode || 'compare', on: !!opts.on, power: 0, strong: 0, weak: 0,
+    output: 0, locked: false, extended: false, container: opts.container || null,
+    items: opts.items || [], cooldown: 0, toggles: [], burnedOut: false,
+    scheduled: [], lastInput: false, pulseUntil: -1, sticky: type === 'sticky_piston' };
+  world.cells.set(blockKey(x, y, z), cell);
+  if (type === 'observer') cell.pulseUntil = world.tick + 2;
+  return cell;
+}
+export function rsGet(world, x, y, z) { return world.cells.get(blockKey(x, y, z)) || null; }
+export function containerSignal(container) {
+  if (!container) return 0;
+  const slots = Array.isArray(container) ? container : container.slots || [];
+  if (!slots.length) return 0;
+  let fullness = 0, any = false;
+  for (const s of slots) if (s) { any = true; fullness += s.count / (s.maxStack || 64); }
+  return any ? Math.floor(14 * (fullness / slots.length)) + 1 : 0;
+}
+function rsNeighbors(world, c) {
+  return Object.values(RS_DIRS).map(([dx,dy,dz]) => rsGet(world, c.x+dx, c.y+dy, c.z+dz)).filter(Boolean);
+}
+function rsFacingCell(world, c) { const d = RS_DIRS[c.facing] || RS_DIRS.east;
+  return rsGet(world, c.x+d[0], c.y+d[1], c.z+d[2]); }
+function rsBackCell(world, c) { const d = RS_DIRS[c.facing] || RS_DIRS.east;
+  return rsGet(world, c.x-d[0], c.y-d[1], c.z-d[2]); }
+function rsSideCells(world, c) {
+  const horiz = ['north','south'].includes(c.facing) ? ['west','east'] : ['north','south'];
+  return horiz.map(name => { const d = RS_DIRS[name]; return rsGet(world, c.x+d[0], c.y, c.z+d[2]); }).filter(Boolean);
+}
+function rsEmitted(world, c, toward) {
+  if (!c) return 0;
+  if (c.type === 'source' || c.type === 'lever' || c.type === 'button' || c.type === 'redstone_block')
+    return c.on || c.type === 'redstone_block' ? 15 : 0;
+  if (c.type === 'torch') return c.output;
+  if (c.type === 'repeater' || c.type === 'comparator') {
+    const f = rsFacingCell(world, c);
+    return toward && f === toward ? c.output : 0;
+  }
+  if (c.type === 'observer') { const f = rsFacingCell(world, c);
+    return toward && f === toward && world.tick < c.pulseUntil ? 15 : 0; }
+  if (c.type === 'dust') return c.power;
+  if (c.type === 'solid') return Math.max(c.strong, 0);
+  return 0;
+}
+function rsInputPower(world, c) {
+  let best = 0;
+  for (const n of rsNeighbors(world, c)) best = Math.max(best, rsEmitted(world, n, c));
+  return best;
+}
+function rsRecompute(world) {
+  // Dust and solid power settle instantly; delayed parts use output.
+  for (let pass = 0; pass < 40; pass++) {
+    let changed = false;
+    for (const c of world.cells.values()) {
+      if (c.type === 'solid') {
+        let strong = 0, weak = 0;
+        for (const n of rsNeighbors(world, c)) {
+          const e = rsEmitted(world, n, c);
+          if (['repeater','comparator'].includes(n.type) && e) strong = Math.max(strong, e);
+          else if (n.type === 'torch' && n.y === c.y - 1) strong = Math.max(strong, e);
+          else weak = Math.max(weak, e);
+        }
+        if (strong !== c.strong || weak !== c.weak) { c.strong = strong; c.weak = weak; changed = true; }
+      }
+      if (c.type === 'dust') {
+        let best = 0;
+        for (const n of rsNeighbors(world, c)) {
+          if (n.type === 'dust') best = Math.max(best, n.power - 1);
+          else if (n.type === 'solid') best = Math.max(best, n.strong);
+          else best = Math.max(best, rsEmitted(world, n, c));
+        }
+        best = Math.max(0, Math.min(15, best));
+        if (best !== c.power) { c.power = best; changed = true; }
+      }
+    }
+    if (!changed) break;
+  }
+  for (const c of world.cells.values()) {
+    if (['lamp','door','trapdoor','note_block','tnt','rail','powered_rail','activator_rail','detector_rail'].includes(c.type))
+      c.powered = rsInputPower(world, c) > 0 || (world.quasiConnectivity && false);
+    if (['piston','sticky_piston','dispenser','dropper'].includes(c.type)) {
+      let input = rsInputPower(world, c) > 0;
+      if (!input && world.quasiConnectivity) {
+        const above = rsGet(world, c.x, c.y + 1, c.z);
+        if (above) input = rsInputPower(world, above) > 0 || rsEmitted(world, above, c) > 0;
+      }
+      c.powered = input;
+    }
+    if (c.type === 'hopper') c.locked = rsInputPower(world, c) > 0;
+  }
+}
+export function rsPower(world, x, y, z) {
+  rsRecompute(world);
+  const c = rsGet(world, x, y, z);
+  if (!c) return 0;
+  if (c.type === 'dust') return c.power;
+  if (c.type === 'solid') return Math.max(c.strong, c.weak);
+  return Math.max(c.output || 0, rsInputPower(world, c));
+}
+function rsSchedule(world, c, atTick, value) {
+  c.scheduled = c.scheduled.filter(s => s.at !== atTick);
+  c.scheduled.push({ at: atTick, value });
+}
+export function rsTick(world, ticks = 1) {
+  const events = [];
+  for (let i = 0; i < ticks; i++) {
+    world.tick++;
+    rsRecompute(world);
+    for (const c of world.cells.values()) {
+      // Delayed outputs land.
+      for (const s of [...c.scheduled]) if (s.at <= world.tick) {
+        c.output = s.value; c.scheduled = c.scheduled.filter(x => x !== s);
+        if (c.type === 'torch') { c.toggles.push(world.tick);
+          c.toggles = c.toggles.filter(t => world.tick - t <= 60);
+          if (c.toggles.length > 8) { c.burnedOut = true; c.output = 0; events.push({ type: 'torch-burnout', x: c.x, y: c.y, z: c.z }); } }
+      }
+    }
+    rsRecompute(world);
+    for (const c of world.cells.values()) {
+      if (c.type === 'torch') {
+        const attached = rsBackCell(world, c) || rsGet(world, c.x, c.y - 1, c.z);
+        const powered = attached ? Math.max(rsInputPower(world, attached),
+          attached.type === 'solid' ? Math.max(attached.strong, attached.weak) : 0) > 0 : false;
+        const want = !powered && !c.burnedOut ? 15 : 0;
+        if (want !== c.output && !c.scheduled.length) rsSchedule(world, c, world.tick + 2, want);
+        if (c.burnedOut && world.tick - (c.toggles[c.toggles.length-1] || 0) > 60) c.burnedOut = false;
+      }
+      if (c.type === 'repeater') {
+        const sideLock = rsSideCells(world, c).some(s =>
+          ['repeater','comparator'].includes(s.type) && rsEmitted(world, s, c) > 0);
+        c.locked = sideLock;
+        if (!sideLock) {
+          const back = rsBackCell(world, c);
+          const input = back ? rsEmitted(world, back, c) : 0;
+          const want = input > 0 ? 15 : 0;
+          const pending = c.scheduled[c.scheduled.length - 1]?.value;
+          if (want !== (pending ?? c.output)) rsSchedule(world, c, world.tick + c.delay * 2, want);
+        }
+      }
+      if (c.type === 'comparator') {
+        const back = rsBackCell(world, c);
+        let rear = back ? rsEmitted(world, back, c) : 0;
+        if (back?.container || back?.type === 'container') rear = containerSignal(back.container || back);
+        if (c.container) rear = containerSignal(c.container);
+        const side = Math.max(0, ...rsSideCells(world, c).map(s => rsEmitted(world, s, c)));
+        const want = c.mode === 'subtract' ? Math.max(0, rear - side) : (rear >= side ? rear : 0);
+        const pending = c.scheduled[c.scheduled.length - 1]?.value;
+        if (want !== (pending ?? c.output)) rsSchedule(world, c, world.tick + 2, want);
+      }
+      if (['piston','sticky_piston'].includes(c.type)) {
+        const want = !!c.powered;
+        if (want && !c.extended) {
+          const d = RS_DIRS[c.facing] || RS_DIRS.east;
+          const line = [];
+          let x = c.x + d[0], y = c.y + d[1], z = c.z + d[2], ok = true;
+          while (rsGet(world, x, y, z) && rsGet(world, x, y, z).type !== 'air') {
+            line.push(rsGet(world, x, y, z));
+            if (line.length > 12 || rsGet(world, x, y, z).type === 'bedrock') { ok = false; break; }
+            x += d[0]; y += d[1]; z += d[2];
+          }
+          if (ok) { for (const b of [...line].reverse()) {
+              world.cells.delete(blockKey(b.x, b.y, b.z));
+              b.x += d[0]; b.y += d[1]; b.z += d[2];
+              world.cells.set(blockKey(b.x, b.y, b.z), b); }
+            c.extended = true; events.push({ type: 'piston-extend', pushed: line.length }); }
+        } else if (!want && c.extended) {
+          c.extended = false;
+          if (c.sticky) { const d = RS_DIRS[c.facing] || RS_DIRS.east;
+            const b = rsGet(world, c.x + d[0] * 2, c.y + d[1] * 2, c.z + d[2] * 2);
+            if (b) { world.cells.delete(blockKey(b.x, b.y, b.z));
+              b.x -= d[0]; b.y -= d[1]; b.z -= d[2];
+              world.cells.set(blockKey(b.x, b.y, b.z), b); } }
+          events.push({ type: 'piston-retract' });
+        }
+      }
+      if (c.type === 'hopper') {
+        if (c.cooldown > 0) c.cooldown--;
+        else if (!c.locked && c.items.length) {
+          const d = RS_DIRS[c.facing] || [0,-1,0];
+          const target = rsGet(world, c.x + d[0], c.y + d[1], c.z + d[2]);
+          if (target && (target.items || target.container)) {
+            const item = c.items.shift();
+            (target.items = target.items || []).push(item);
+            c.cooldown = 8; events.push({ type: 'hopper-move', item });
+          }
+        }
+      }
+      if (['dispenser','dropper','note_block','tnt'].includes(c.type)) {
+        const input = !!c.powered || rsInputPower(world, c) > 0;
+        if (input && !c.lastInput) events.push({ type: c.type + '-trigger', x: c.x, y: c.y, z: c.z,
+          fuseTicks: c.type === 'tnt' ? TNT_FUSE_TICKS : undefined });
+        c.lastInput = input;
+      }
+    }
+    rsRecompute(world);
+  }
+  world.events.push(...events);
+  return events;
+}
+export function rsObserve(world, x, y, z) {
+  const c = rsGet(world, x, y, z);
+  if (c?.type === 'observer') c.pulseUntil = world.tick + 2;
+  return c;
+}
+
 
 // ------------------------------------------------------- compat aliases
 // Names early vendored copies used, kept so games can migrate by syncing.

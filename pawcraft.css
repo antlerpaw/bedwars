@@ -25,3 +25,14 @@
 .pc-portrait{position:fixed;inset:0;background:#111;color:#fff;display:none;align-items:center;justify-content:center;text-align:center;z-index:200;font:600 20px system-ui,sans-serif;padding:24px}
 .pc-portrait.pc-open{display:flex}
 @media (max-width:640px){.pc-slot{width:36px;height:36px;font-size:17px}}
+.pc-hud{width:396px;max-width:96vw;font-family:ui-monospace,monospace;image-rendering:pixelated;user-select:none}
+.pc-hud-row{display:flex;justify-content:space-between;align-items:flex-end;height:20px}
+.pc-icons{display:flex;gap:0}.pc-icons svg{width:19px;height:19px;display:block}
+.pc-xpwrap{position:relative;height:10px;margin-top:2px}
+.pc-xpbar{height:7px;background:#222;border:1px solid #000;box-sizing:border-box}
+.pc-xpfill{height:100%;background:repeating-linear-gradient(90deg,#7ee83a 0 8px,#5fc92a 8px 16px)}
+.pc-xplevel{position:absolute;left:50%;top:-11px;transform:translateX(-50%);color:#7ee83a;font-weight:700;font-size:15px;text-shadow:2px 2px 0 #234d0d}
+.pc-crosshair{position:relative;width:22px;height:22px;mix-blend-mode:difference}
+.pc-crosshair:before,.pc-crosshair:after{content:"";position:absolute;background:#fff}
+.pc-crosshair:before{left:10px;top:0;width:2px;height:22px}
+.pc-crosshair:after{top:10px;left:0;height:2px;width:22px}
