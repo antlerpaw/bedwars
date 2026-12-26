@@ -36,3 +36,13 @@
 .pc-crosshair:before,.pc-crosshair:after{content:"";position:absolute;background:#fff}
 .pc-crosshair:before{left:10px;top:0;width:2px;height:22px}
 .pc-crosshair:after{top:10px;left:0;height:2px;width:22px}
+.pc-screen-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.pc-screen-head h3{margin:0}
+.pc-close{width:48px;height:48px;flex:0 0 auto;background:#8b8b8b;border:2px solid;border-color:#fff #555 #555 #fff;cursor:pointer;font:700 18px system-ui,sans-serif;color:#222}
+.pc-furnace{display:flex;align-items:center;gap:12px;margin:6px 0 2px}
+.pc-furnace-col{display:flex;flex-direction:column;gap:6px;align-items:center}
+.pc-flame{width:26px;height:26px;position:relative;background:#555;border:2px solid #373737;box-sizing:border-box;overflow:hidden}
+.pc-flame-fill{position:absolute;left:0;right:0;bottom:0;background:linear-gradient(#ffd23f,#fb8500 60%,#d00000)}
+.pc-cook{width:64px;height:16px;background:#555;border:2px solid #373737;box-sizing:border-box;overflow:hidden}
+.pc-cook-fill{height:100%;background:repeating-linear-gradient(90deg,#e8e8e8 0 8px,#bdbdbd 8px 16px)}
+.pc-screen-note{font-size:12px;color:#444;margin-top:6px}

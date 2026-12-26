@@ -682,3 +682,331 @@ export function villagerHmmSound(kind = 'idle') {
     return true;
   } catch { return false; }
 }
+
+// ------------------------------------------ container + furnace screens
+// DAO #576 PawCraft 1.0 Stable step 2 (2026-12-26): shared chest and
+// furnace screens so Bedwars and Skyblock stop hand-rolling their own.
+// Mechanics come from pawcraft.js (createContainer / createFurnace /
+// transferToContainer / transferToInventory / tickFurnace); this file
+// only draws slots and routes clicks. Own hand coded DOM and CSS, no
+// copied assets. Touch targets stay 44px (36px on narrow screens,
+// matching the inventory), close button 48px, Esc closes, cursor stack
+// returns to the inventory on close instead of vanishing.
+import {
+  transferToContainer, transferToInventory, smeltRecipeFor, fuelSeconds,
+  SMELT_RECIPES, FUEL_SECONDS, maxStack,
+} from './pawcraft.js';
+
+const SCREEN_CSS = `
+.pc-screen-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.pc-screen-head h3{margin:0}
+.pc-close{width:48px;height:48px;flex:0 0 auto;background:#8b8b8b;border:2px solid;border-color:#fff #555 #555 #fff;cursor:pointer;font:700 18px system-ui,sans-serif;color:#222}
+.pc-furnace{display:flex;align-items:center;gap:12px;margin:6px 0 2px}
+.pc-furnace-col{display:flex;flex-direction:column;gap:6px;align-items:center}
+.pc-flame{width:26px;height:26px;position:relative;background:#555;border:2px solid #373737;box-sizing:border-box;overflow:hidden}
+.pc-flame-fill{position:absolute;left:0;right:0;bottom:0;background:linear-gradient(#ffd23f,#fb8500 60%,#d00000)}
+.pc-cook{width:64px;height:16px;background:#555;border:2px solid #373737;box-sizing:border-box;overflow:hidden}
+.pc-cook-fill{height:100%;background:repeating-linear-gradient(90deg,#e8e8e8 0 8px,#bdbdbd 8px 16px)}
+.pc-screen-note{font-size:12px;color:#444;margin-top:6px}`;
+let screenCss = false;
+function injectScreenCSS() {
+  injectPawCraftCSS();
+  if (typeof document === 'undefined' || screenCss) return;
+  screenCss = true;
+  const style = document.createElement('style');
+  style.textContent = SCREEN_CSS;
+  document.head.appendChild(style);
+}
+
+// Rows of 9 for a container of the given size (chest 27 -> 3, double
+// chest 54 -> 6). Pure, unit tested.
+export function containerRows(size) {
+  return Math.max(1, Math.ceil((Math.floor(size) || 0) / 9));
+}
+
+// Where a shift-clicked inventory stack goes in a furnace: smeltable
+// stacks to input first, fuel to the fuel slot, anything else nowhere
+// (null, the stack stays put). A slot only accepts an empty slot or
+// the same id with room. Pure, unit tested.
+export function furnaceShiftTarget(stack, furnace, recipes = SMELT_RECIPES,
+  fuels = FUEL_SECONDS, defs) {
+  if (!stack || !furnace) return null;
+  const fits = (slot) => !slot ||
+    (slot.id === stack.id && slot.count < maxStack(stack.id, defs));
+  if (smeltRecipeFor(stack.id, recipes) && fits(furnace.input)) return 'input';
+  if (fuelSeconds(stack.id, fuels) > 0 && fits(furnace.fuel)) return 'fuel';
+  return null;
+}
+
+// Click one furnace slot with the cursor stack. Input and fuel behave
+// like normal slots; output is take-only (placing or swapping into it
+// is refused, taking whole or half and merging onto a held same stack
+// works). Returns the new cursor stack. Pure, unit tested.
+export function clickFurnaceSlot(furnace, key, button, cursor, defs) {
+  if (key === 'output' && cursor && furnace.output &&
+      cursor.id !== furnace.output.id) return cursor;
+  if (key === 'output' && cursor && !furnace.output) return cursor;
+  const fake = { slots: [furnace[key] || null] };
+  const next = clickSlot(fake, 0, button, cursor, defs);
+  furnace[key] = fake.slots[0];
+  return next;
+}
+
+// Shift-click one inventory stack into a furnace slot chosen by
+// furnaceShiftTarget. Returns how many items moved. Pure, unit tested.
+export function shiftClickToFurnace(inventory, index, furnace,
+  recipes = SMELT_RECIPES, fuels = FUEL_SECONDS, defs) {
+  const stack = inventory.slots[index];
+  if (!stack || index >= ARMOR_START) return 0;
+  const key = furnaceShiftTarget(stack, furnace, recipes, fuels, defs);
+  if (!key) return 0;
+  const cap = maxStack(stack.id, defs);
+  const slot = furnace[key];
+  const room = slot ? cap - slot.count : cap;
+  const move = Math.min(room, stack.count);
+  if (move <= 0) return 0;
+  if (slot) slot.count += move;
+  else furnace[key] = makeStack(stack.id, move, stack.tier);
+  stack.count -= move;
+  if (stack.count <= 0) inventory.slots[index] = null;
+  return move;
+}
+
+// Shared overlay shell: title, close button, top section built by the
+// caller, then the player main inventory and hotbar. The caller wires
+// slot clicks through the helpers handed back.
+function createScreenShell({ inventory, iconFor, nameFor, title, note,
+  onChange, onDrop, defs }) {
+  injectScreenCSS();
+  let cursor = null;
+  let openState = false;
+  const overlay = document.createElement('div');
+  overlay.className = 'pc-overlay';
+  const panel = document.createElement('div');
+  panel.className = 'pc-panel';
+  overlay.appendChild(panel);
+  const cursorEl = document.createElement('div');
+  cursorEl.className = 'pc-cursor';
+  document.body.appendChild(cursorEl);
+
+  const head = document.createElement('div');
+  head.className = 'pc-screen-head';
+  const h = document.createElement('h3');
+  h.textContent = title;
+  const closeBtn = document.createElement('button');
+  closeBtn.className = 'pc-close';
+  closeBtn.textContent = '✕';
+  closeBtn.setAttribute('aria-label', `Close ${title}`);
+  closeBtn.addEventListener('click', () => close());
+  head.append(h, closeBtn);
+  panel.appendChild(head);
+  const top = document.createElement('div');
+  panel.appendChild(top);
+
+  const cells = [];
+  function slotCell(getStack, onClick, label) {
+    const cell = document.createElement('div');
+    cell.className = 'pc-slot';
+    cell._getStack = getStack;
+    cell._label = label || null;
+    cell.addEventListener('contextmenu', (e) => e.preventDefault());
+    cell.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      onClick(e);
+      changed();
+    });
+    cells.push(cell);
+    return cell;
+  }
+  // Player section: main 27 then hotbar 9, shift-click routed by caller.
+  function buildPlayer(onShiftClick) {
+    const label = document.createElement('div');
+    label.textContent = 'Inventory';
+    label.style.cssText = 'font-weight:700;margin:8px 0 2px';
+    panel.appendChild(label);
+    const invCell = (index) => slotCell(
+      () => inventory.slots[index],
+      (e) => {
+        if (e.shiftKey) onShiftClick(index);
+        else cursor = clickSlot(inventory, index, e.button, cursor, defs);
+      });
+    for (let y = 0; y < 3; y++) {
+      const row = document.createElement('div');
+      row.className = 'pc-row';
+      for (let x = 0; x < 9; x++) row.appendChild(invCell(MAIN_START + y * 9 + x));
+      panel.appendChild(row);
+    }
+    const hot = document.createElement('div');
+    hot.className = 'pc-row';
+    hot.style.marginTop = '8px';
+    for (let x = 0; x < HOTBAR_SIZE; x++) hot.appendChild(invCell(HOTBAR_START + x));
+    panel.appendChild(hot);
+    if (note) {
+      const n = document.createElement('div');
+      n.className = 'pc-screen-note';
+      n.textContent = note;
+      panel.appendChild(n);
+    }
+  }
+  function paint(cell) {
+    fillSlot(cell, cell._getStack(), iconFor, nameFor);
+    if (cell._label && !cell._getStack()) {
+      const label = document.createElement('span');
+      label.className = 'pc-label';
+      label.textContent = cell._label;
+      cell.appendChild(label);
+    }
+  }
+  function update() {
+    cells.forEach(paint);
+    if (cursor) {
+      cursorEl.style.display = 'flex';
+      fillSlot(cursorEl, cursor, iconFor, nameFor);
+    } else {
+      cursorEl.style.display = 'none';
+      cursorEl.innerHTML = '';
+    }
+  }
+  function changed() { update(); if (onChange) onChange(); }
+  const onMove = (e) => {
+    cursorEl.style.left = `${e.clientX - 22}px`;
+    cursorEl.style.top = `${e.clientY - 22}px`;
+  };
+  const onKey = (e) => { if (e.code === 'Escape' && openState) close(); };
+  overlay.addEventListener('mousedown', (e) => {
+    if (e.target === overlay && cursor) {
+      if (onDrop) onDrop(cursor);
+      cursor = null;
+      changed();
+    }
+  });
+  function open() {
+    openState = true;
+    overlay.classList.add('pc-open');
+    update();
+  }
+  function close() {
+    if (cursor) {
+      const left = addItem(inventory, cursor.id, cursor.count,
+        { defs, tier: cursor.tier });
+      if (left > 0 && onDrop) onDrop(makeStack(cursor.id, left, cursor.tier));
+      cursor = null;
+    }
+    openState = false;
+    overlay.classList.remove('pc-open');
+    changed();
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('keydown', onKey);
+  }
+  return {
+    el: overlay, top, slotCell, buildPlayer, update, changed, open, close,
+    isOpen: () => openState,
+    get cursor() { return cursor; },
+    setCursor(next) { cursor = next; },
+    destroy() {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('keydown', onKey);
+      }
+      overlay.remove();
+      cursorEl.remove();
+    },
+  };
+}
+
+// Chest screen: container grid (27 or 54) over the player inventory.
+// Click moves stacks with the cursor, right click halves or places
+// one, shift click transfers whole stacks either way through the
+// engine transfer functions. Returns { el, open, close, update,
+// isOpen, destroy, get cursor() }.
+export function createContainerUI({ container, inventory, iconFor, nameFor,
+  title = 'Chest', onChange, onDrop, defs } = {}) {
+  const shell = createScreenShell({
+    inventory, iconFor, nameFor, title, onChange, onDrop, defs,
+    note: 'Shift-click moves a whole stack. Esc closes.',
+  });
+  const rows = containerRows(container.slots.length);
+  for (let y = 0; y < rows; y++) {
+    const row = document.createElement('div');
+    row.className = 'pc-row';
+    for (let x = 0; x < 9; x++) {
+      const index = y * 9 + x;
+      if (index >= container.slots.length) break;
+      row.appendChild(shell.slotCell(
+        () => container.slots[index],
+        (e) => {
+          if (e.shiftKey) transferToInventory(container, index, inventory, defs);
+          else {
+            const fake = { slots: container.slots };
+            shell.setCursor(clickSlot(fake, index, e.button, shell.cursor, defs));
+          }
+        }));
+    }
+    shell.top.appendChild(row);
+  }
+  shell.buildPlayer((index) =>
+    transferToContainer(inventory, index, container, defs));
+  shell.update();
+  return shell;
+}
+
+// Furnace screen: input over fuel with a flame meter, cook arrow,
+// take-only output, player inventory below. The game ticks the furnace
+// with tickFurnace and calls update() so flame and arrow move.
+// Shift-click routes smeltables to input and fuel to fuel.
+// Returns { el, open, close, update, isOpen, destroy, get cursor() }.
+export function createFurnaceUI({ furnace, inventory, iconFor, nameFor,
+  title = 'Furnace', recipes = SMELT_RECIPES, fuels = FUEL_SECONDS,
+  onChange, onDrop, defs } = {}) {
+  const shell = createScreenShell({
+    inventory, iconFor, nameFor, title, onChange, onDrop, defs,
+    note: 'Shift-click sends smeltables to input and fuel to fuel. Esc closes.',
+  });
+  const wrap = document.createElement('div');
+  wrap.className = 'pc-furnace';
+  const left = document.createElement('div');
+  left.className = 'pc-furnace-col';
+  const flame = document.createElement('div');
+  flame.className = 'pc-flame';
+  const flameFill = document.createElement('div');
+  flameFill.className = 'pc-flame-fill';
+  flame.appendChild(flameFill);
+  const furnaceCell = (key, label) => shell.slotCell(
+    () => furnace[key],
+    (e) => {
+      if (e.shiftKey) {
+        // Shift-click a furnace slot sends it back to the inventory.
+        const s = furnace[key];
+        if (s) {
+          const left2 = addItem(inventory, s.id, s.count, { defs, tier: s.tier });
+          furnace[key] = left2 > 0 ? makeStack(s.id, left2, s.tier) : null;
+        }
+      } else {
+        shell.setCursor(clickFurnaceSlot(furnace, key, e.button, shell.cursor, defs));
+      }
+    }, label);
+  left.append(furnaceCell('input', 'Input'), flame, furnaceCell('fuel', 'Fuel'));
+  const cook = document.createElement('div');
+  cook.className = 'pc-cook';
+  const cookFill = document.createElement('div');
+  cookFill.className = 'pc-cook-fill';
+  cook.appendChild(cookFill);
+  wrap.append(left, cook, furnaceCell('output', 'Output'));
+  shell.top.appendChild(wrap);
+  shell.buildPlayer((index) =>
+    shiftClickToFurnace(inventory, index, furnace, recipes, fuels, defs));
+  const baseUpdate = shell.update;
+  shell.update = () => {
+    baseUpdate();
+    const burn = furnace.burnTotal > 0
+      ? Math.max(0, Math.min(1, furnace.burnLeft / furnace.burnTotal)) : 0;
+    flameFill.style.height = `${Math.round(burn * 100)}%`;
+    const cookPct = furnace.cookTotal > 0
+      ? Math.max(0, Math.min(1, furnace.cookProgress / furnace.cookTotal)) : 0;
+    cookFill.style.width = `${Math.round(cookPct * 100)}%`;
+  };
+  shell.update();
+  return shell;
+}
