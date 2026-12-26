@@ -1,4 +1,4 @@
-// PawCraft 0.6.0
+// PawCraft 0.7.0
 // Common Minecraft clone framework for Antler & Paw derived games.
 // Hand coded, no dependencies, no copied Minecraft assets, textures or code.
 // Mechanics follow the public wiki descriptions linked in README.md.
@@ -11,7 +11,7 @@
 //   40      offhand
 // A stack is { id, count, tier? }. An empty slot is null.
 
-export const PAWCRAFT_VERSION = '0.6.0';
+export const PAWCRAFT_VERSION = '0.7.0';
 
 export const HOTBAR_START = 0;
 export const HOTBAR_SIZE = 9;
@@ -1343,6 +1343,39 @@ export function shieldBlock(amount, opts = {}) {
   if (!opts.blocking || opts.facing === false) return { damage: amount, blocked: 0, disabledSeconds: 0 };
   return { damage: 0, blocked: amount, disabledSeconds: opts.axe ? 5 : 0,
     shieldDamage: amount >= 3 ? Math.floor(amount) + 1 : 1 };
+}
+export const SHIELD_DURABILITY = 336;
+// Durability hook for games (DAO #576 step 3): using the item in a slot
+// (tool swing, bow shot, armor hit) wears it down; at zero durability the
+// stack breaks and the slot clears, exactly like the wiki. Items without
+// a durability pool are untouched. Returns the damageDurability result
+// plus the slot and whether the stack broke.
+export function useHeldItem(inv, slot, amount = 1, opts = {}) {
+  const stack = inv?.slots?.[slot] ?? inv?.[slot] ?? null;
+  if (!stack) return { broken: false, left: 0, slot, empty: true };
+  const r = damageDurability(stack, amount, opts);
+  if (r.broken) { if (inv.slots) inv.slots[slot] = null; else inv[slot] = null; }
+  return { ...r, slot, id: stack.id };
+}
+// Shield use from the offhand (DAO #576 step 3): only a shield actually
+// held in the offhand slot blocks, it wears by shieldBlock's shieldDamage
+// (336 pool), an axe hit disables blocking for 5 s (opts.now in seconds),
+// and a broken shield leaves the offhand empty.
+export function blockWithOffhand(inv, amount, opts = {}) {
+  const slots = inv?.slots ?? inv;
+  const stack = slots?.[OFFHAND_SLOT] ?? null;
+  const isShield = !!stack && /(^|[_:-])shield$/.test(String(stack.id).toLowerCase());
+  const now = opts.now ?? 0;
+  const disabled = isShield && (stack.disabledUntil ?? 0) > now;
+  const r = shieldBlock(amount, { ...opts, blocking: !!opts.blocking && isShield && !disabled });
+  let broken = false;
+  if (isShield && r.blocked > 0) {
+    const d = damageDurability(stack, r.shieldDamage, { maxDurability: SHIELD_DURABILITY, ...opts });
+    broken = d.broken;
+    if (r.disabledSeconds && !broken) stack.disabledUntil = now + r.disabledSeconds;
+    if (broken) slots[OFFHAND_SLOT] = null;
+  }
+  return { ...r, shield: isShield, disabled, broken };
 }
 export function pickBlock(origin, dir, isSolid, opts = {}) {
   const reach = opts.creative ? REACH_CREATIVE : REACH_SURVIVAL;

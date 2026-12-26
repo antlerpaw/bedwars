@@ -230,7 +230,7 @@ console.log('minecraft UI and base tests passed');
 import * as paw from '../pawcraft.js';
 import { createInventory as logicCreateInventory } from '../logic.mjs';
 assert.equal(logicCreateInventory, paw.createInventory, 'logic.mjs re-exports PawCraft');
-assert.equal(paw.PAWCRAFT_VERSION, '0.6.0');
+assert.equal(paw.PAWCRAFT_VERSION, '0.7.0');
 for (const fn of ['maxStack', 'createInventory', 'addItem', 'removeItem', 'countItem',
   'clickSlot', 'shiftClick', 'gatherStack', 'matchRecipe', 'craftFromGrid',
   'mergeItemEntities', 'tickItemEntities', 'pickupItemEntities', 'createItemEntity',
@@ -434,7 +434,7 @@ console.log('minecraft mechanics wiring tests passed');
 
 // PawCraft 0.4.0 physics helpers re-exported through logic.mjs (DAO #431)
 import { PAWCRAFT_VERSION as PCV, voxelRaycast, tickMining, createMiningState, playerAABB, PLAYER_HEIGHT } from '../logic.mjs';
-assert.equal(PCV, '0.6.0');
+assert.equal(PCV, '0.7.0');
 assert.equal(PLAYER_HEIGHT, 1.8);
 assert.equal(playerAABB({x:0,y:0,z:0}).max.y, 1.8);
 const pcHit = voxelRaycast({x:.5,y:.5,z:.5},{x:1,y:0,z:0},4.5,(x,y,z)=>x===2&&y===0&&z===0);
