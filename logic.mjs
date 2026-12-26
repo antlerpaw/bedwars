@@ -269,4 +269,8 @@ export {
   TICK_SECONDS, PICKUP_DELAY_DROP, PICKUP_DELAY_THROW, PICKUP_DELAY_DROPPED,
   PICKUP_DELAY_THROWN, ITEM_DESPAWN_SECONDS, ITEM_MERGE_RADIUS, PICKUP_BOX,
   canFit, canAddItem, hasItemAnywhere,
+  PLAYER_WIDTH, PLAYER_HEIGHT, PLAYER_EYE_HEIGHT,
+  REACH_SURVIVAL, REACH_CREATIVE, playerAABB, blockAABB, aabbIntersects,
+  eyePosition, lookDirection, voxelRaycast, canPlaceBlock, stepPhysics,
+  miningSeconds, breakStage, createMiningState, tickMining,
 } from './pawcraft.js';

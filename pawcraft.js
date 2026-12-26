@@ -11,7 +11,7 @@
 //   40      offhand
 // A stack is { id, count, tier? }. An empty slot is null.
 
-export const PAWCRAFT_VERSION = '0.2.1';
+export const PAWCRAFT_VERSION = '0.3.0';
 
 export const HOTBAR_START = 0;
 export const HOTBAR_SIZE = 9;
@@ -907,6 +907,181 @@ export function pointerLockHelper(element) {
     },
   };
 }
+
+// ------------------------------------------------------- physics / raycast / mining
+// Shared voxel body helpers (DAO #431). Positions are feet-center for
+// bodies and integer cell corners for blocks: block cell (x,y,z) fills
+// [x,x+1] x [y,y+1] x [z,z+1]. Games with center-based block coords
+// convert at their edge, the math here stays one convention.
+
+export const PLAYER_WIDTH = 0.6;
+export const PLAYER_HEIGHT = 1.8;
+export const PLAYER_EYE_HEIGHT = 1.62;
+export const REACH_SURVIVAL = 3.0;
+export const REACH_CREATIVE = 4.5;
+export const GRAVITY = 32; // blocks per second squared, game tuned
+export const TERMINAL_VELOCITY = 55;
+
+export function playerAABB(pos, opts = {}) {
+  const w = opts.width ?? PLAYER_WIDTH;
+  const h = opts.height ?? PLAYER_HEIGHT;
+  const half = w / 2;
+  return {
+    min: { x: pos.x - half, y: pos.y, z: (pos.z || 0) - half },
+    max: { x: pos.x + half, y: pos.y + h, z: (pos.z || 0) + half },
+    width: w, height: h,
+  };
+}
+
+export function blockAABB(cell) {
+  return {
+    min: { x: cell.x, y: cell.y, z: cell.z },
+    max: { x: cell.x + 1, y: cell.y + 1, z: cell.z + 1 },
+    width: 1, height: 1,
+  };
+}
+
+export function aabbIntersects(a, b) {
+  return a.min.x < b.max.x && a.max.x > b.min.x &&
+    a.min.y < b.max.y && a.max.y > b.min.y &&
+    a.min.z < b.max.z && a.max.z > b.min.z;
+}
+
+export function eyePosition(pos, eyeHeight = PLAYER_EYE_HEIGHT) {
+  return { x: pos.x, y: pos.y + eyeHeight, z: pos.z || 0 };
+}
+
+// Yaw 0 faces -Z, positive pitch looks up. Returns a unit vector.
+export function lookDirection(yaw = 0, pitch = 0) {
+  const cp = Math.cos(pitch);
+  return { x: -Math.sin(yaw) * cp, y: Math.sin(pitch), z: -Math.cos(yaw) * cp };
+}
+
+// Voxel raycast, Amanatides and Woo DDA. isSolid(x,y,z) answers for
+// integer cells. Returns {x,y,z,normal,distance,point} for the first
+// solid cell within maxDist, or null. Starting inside a solid cell
+// returns that cell with a zero normal and distance 0.
+export function voxelRaycast(origin, dir, maxDist, isSolid) {
+  const len = Math.hypot(dir.x, dir.y, dir.z || 0);
+  if (!len || !(maxDist >= 0)) return null;
+  const d = { x: dir.x / len, y: dir.y / len, z: (dir.z || 0) / len };
+  let cell = {
+    x: Math.floor(origin.x), y: Math.floor(origin.y), z: Math.floor(origin.z || 0),
+  };
+  if (isSolid(cell.x, cell.y, cell.z)) {
+    return { ...cell, normal: { x: 0, y: 0, z: 0 }, distance: 0,
+      point: { x: origin.x, y: origin.y, z: origin.z || 0 } };
+  }
+  const step = {}, tDelta = {}, tMax = {};
+  for (const axis of ['x', 'y', 'z']) {
+    const o = axis === 'z' ? (origin.z || 0) : origin[axis];
+    if (d[axis] > 0) {
+      step[axis] = 1; tDelta[axis] = 1 / d[axis];
+      tMax[axis] = (cell[axis] + 1 - o) * tDelta[axis];
+    } else if (d[axis] < 0) {
+      step[axis] = -1; tDelta[axis] = -1 / d[axis];
+      tMax[axis] = (o - cell[axis]) * tDelta[axis];
+    } else {
+      step[axis] = 0; tDelta[axis] = Infinity; tMax[axis] = Infinity;
+    }
+  }
+  let normal = { x: 0, y: 0, z: 0 };
+  let t = 0;
+  while (t <= maxDist) {
+    const axis = tMax.x <= tMax.y && tMax.x <= tMax.z ? 'x'
+      : tMax.y <= tMax.z ? 'y' : 'z';
+    t = tMax[axis];
+    if (t > maxDist) return null;
+    cell = { ...cell, [axis]: cell[axis] + step[axis] };
+    normal = { x: 0, y: 0, z: 0, [axis]: -step[axis] };
+    tMax[axis] += tDelta[axis];
+    if (isSolid(cell.x, cell.y, cell.z)) {
+      return { ...cell, normal, distance: t, point: {
+        x: origin.x + d.x * t, y: origin.y + d.y * t, z: (origin.z || 0) + d.z * t,
+      } };
+    }
+  }
+  return null;
+}
+
+// True when a block may land on the face a raycast hit: target cell
+// empty and not intersecting the player body (when a body is given).
+export function canPlaceBlock(hit, isSolid, bodyPos, bodyOpts) {
+  const target = placementTarget(hit);
+  if (!target) return false;
+  if (isSolid && isSolid(target.x, target.y, target.z)) return false;
+  if (bodyPos && aabbIntersects(blockAABB(target), playerAABB(bodyPos, bodyOpts))) {
+    return false;
+  }
+  return true;
+}
+
+// Axis separated voxel collision. body: {pos, vel, onGround} with pos
+// at feet-center; vel is blocks per second. Gravity applies unless
+// opts.gravity is 0. Mutates and returns body; blocked axes zero vel.
+export function stepPhysics(body, dt, isSolid, opts = {}) {
+  const gravity = opts.gravity ?? GRAVITY;
+  body.vel.y = Math.max(body.vel.y - gravity * dt, -TERMINAL_VELOCITY);
+  body.onGround = false;
+  for (const axis of ['x', 'z', 'y']) {
+    const delta = body.vel[axis] * dt;
+    if (!delta) continue;
+    body.pos[axis] += delta;
+    const box = playerAABB(body.pos, opts);
+    const min = { x: Math.floor(box.min.x), y: Math.floor(box.min.y), z: Math.floor(box.min.z) };
+    const max = { x: Math.floor(box.max.x - 1e-9), y: Math.floor(box.max.y - 1e-9), z: Math.floor(box.max.z - 1e-9) };
+    let hit = null;
+    for (let x = min.x; x <= max.x && !hit; x++)
+      for (let y = min.y; y <= max.y && !hit; y++)
+        for (let z = min.z; z <= max.z && !hit; z++)
+          if (isSolid(x, y, z)) hit = { x, y, z };
+    if (!hit) continue;
+    const half = (opts.width ?? PLAYER_WIDTH) / 2;
+    if (axis === 'y') {
+      if (delta < 0) { body.pos.y = hit.y + 1; body.onGround = true; }
+      else body.pos.y = hit.y - (opts.height ?? PLAYER_HEIGHT);
+    } else if (delta > 0) body.pos[axis] = hit[axis] - half;
+    else body.pos[axis] = hit[axis] + 1 + half;
+    body.vel[axis] = 0;
+  }
+  return body;
+}
+
+// Mining helpers. Seconds to break: hardness scaled by tool speed,
+// and much slower when the tool cannot harvest the block.
+export function miningSeconds(hardness, toolSpeed = 1, canHarvest = true) {
+  if (!(hardness > 0)) return 0;
+  const speed = Math.max(toolSpeed || 1, 0.01);
+  return canHarvest ? (hardness * 1.5) / speed : hardness * 5;
+}
+
+// Crack overlay stage 0 to 9 for a 0 to 1 progress value, -1 when idle.
+export function breakStage(progress) {
+  if (!(progress > 0)) return -1;
+  return Math.min(9, Math.floor(progress * 10));
+}
+
+export function createMiningState() {
+  return { key: null, progress: 0 };
+}
+
+// Advance mining on one target. Switching target or a null key resets.
+// Returns {progress (0 to 1), stage, done}.
+export function tickMining(state, key, dt, breakSeconds) {
+  if (!key || !(breakSeconds > 0)) {
+    state.key = null; state.progress = 0;
+    return { progress: 0, stage: -1, done: false };
+  }
+  if (state.key !== key) { state.key = key; state.progress = 0; }
+  state.progress += dt;
+  const ratio = state.progress / breakSeconds;
+  if (ratio >= 1) {
+    state.key = null; state.progress = 0;
+    return { progress: 1, stage: 9, done: true };
+  }
+  return { progress: ratio, stage: breakStage(ratio), done: false };
+}
+
 
 // ------------------------------------------------------- compat aliases
 // Names early vendored copies used, kept so games can migrate by syncing.
