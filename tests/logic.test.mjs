@@ -462,3 +462,27 @@ console.log('pawcraft 0.3.0 helpers ok');
   ]) assert.ok(html.includes(needle), 'missing #343/#344 wiring: ' + needle);
   console.log('joystick multitouch landscape tests passed (#343/#344)');
 }
+
+// DAO #434: Hypixel bedwars core loop audit (pedal) - generators, shop,
+// team upgrades, respawn while bed lives, elimination after bed loss.
+{
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  for (const needle of [
+    "generatorInterval('iron')", "generatorInterval('gold')",
+    "generatorInterval('diamond',diaTier)", "generatorInterval('emerald',emTier)",
+    'GENERATOR_CAPS.iron', 'GENERATOR_CAPS.gold',
+    'GENERATOR_CAPS.diamond', 'GENERATOR_CAPS.emerald',
+    'applyEvent(EVENT_SCHEDULE[eventIdx])',       // timed generator/bed events
+    'function buyItem(id)', 'if(!pay(cost,price.res)) return false;',
+    'function buyUpgrade(id)', "removeItem(inventory,'diamond',cost)",
+    'p.respawnOnce=!!(bed&&bed.alive)',           // respawn only while bed lives
+    'p.eliminated=true',                          // final kill eliminates
+    'aliveTeams.length===1',                      // last team standing wins
+    'assignSlots(',                               // teams assigned, bots fill
+  ]) assert.ok(html.includes(needle), 'missing #434 wiring: ' + needle);
+  // every shop price is payable in a real resource, diamonds buy upgrades only
+  for (const item of ITEM_SHOP) assert.ok(RESOURCE_IDS.includes(item.res) && item.res !== 'diamond', item.id + ' not diamond-priced');
+  for (const up of TEAM_UPGRADES) assert.ok(up.costs.length >= 1 && up.costs.every(c => c > 0), up.id + ' diamond costs');
+  assert.equal(canRespawn(true), true); assert.equal(canRespawn(false), false);
+  console.log('hypixel bedwars core loop tests passed (#434)');
+}
