@@ -1452,6 +1452,8 @@ function openChest(ender){
       container:ender?enderChest:teamChest, inventory,
       iconFor, nameFor:(st)=>stackName(st),
       title:ender?'Ender Chest':'Team Chest', defs:ITEM_DEFS,
+      note:(ender?'Personal chest. ':'Team chest, local to this match on your screen only (no network sync yet), so teammates do not see these items. ')
+        +'Shift-click moves a whole stack. Esc closes.',
       onChange:()=>updateHud(),
       onDrop:(st)=>dropStackInWorld(st,PICKUP_DELAY_THROW),
     });
@@ -1460,7 +1462,7 @@ function openChest(ender){
   closeShop(); keys={}; placeSources.clear(); attackSources.clear();
   if(pointerLocked()) document.exitPointerLock();
   chestUIs[key].update(); chestUIs[key].open();
-  msg((ender?'Ender Chest':'Team Chest')+' open. Shift-click moves a whole stack, Esc closes.');
+  msg((ender?'Ender Chest':'Team Chest (local to this match, no network sync yet)')+' open. Shift-click moves a whole stack, Esc closes.');
 }
 function nearChest(){
   if(!me||!beds[me.team]) return null;

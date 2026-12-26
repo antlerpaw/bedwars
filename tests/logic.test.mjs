@@ -218,6 +218,7 @@ assert.ok(html.includes('shopInv') && html.includes('actual hotbar slots 0-8'), 
 assert.ok(html.includes('shopClose') && html.includes("e.key==='Escape'"), 'close button and Esc close the shop');
 assert.ok(!html.includes('#fffdf5f2'), 'no rounded pastel shop panel');
 assert.ok(html.includes('makeBase') && html.includes('ITEM SHOP') && html.includes('TEAM UPGRADES'), 'shopkeeper NPCs with labels');
+assert.ok(html.includes('local to this match on your screen only (no network sync yet)'), 'team chest local limit readable in UI (#723)');
 assert.ok(html.includes('makeVillager') && html.includes('makeChest') && html.includes('ender'), 'villagers, ender chest and team chest');
 assert.ok(html.includes('forge shelter behind spawn') && html.includes('chimney'), 'forge shelter at the back of the base');
 assert.ok(html.includes('npcPrompt') && html.includes('shopkeeper proximity prompt'), 'NPC proximity prompt');

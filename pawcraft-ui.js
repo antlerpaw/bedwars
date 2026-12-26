@@ -922,10 +922,10 @@ function createScreenShell({ inventory, iconFor, nameFor, title, note,
 // engine transfer functions. Returns { el, open, close, update,
 // isOpen, destroy, get cursor() }.
 export function createContainerUI({ container, inventory, iconFor, nameFor,
-  title = 'Chest', onChange, onDrop, defs } = {}) {
+  title = 'Chest', note, onChange, onDrop, defs } = {}) {
   const shell = createScreenShell({
     inventory, iconFor, nameFor, title, onChange, onDrop, defs,
-    note: 'Shift-click moves a whole stack. Esc closes.',
+    note: note || 'Shift-click moves a whole stack. Esc closes.',
   });
   const rows = containerRows(container.slots.length);
   for (let y = 0; y < rows; y++) {
