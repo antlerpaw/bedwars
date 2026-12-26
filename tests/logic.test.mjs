@@ -443,3 +443,22 @@ const pcMine = createMiningState();
 assert.equal(tickMining(pcMine,'k',.38,1).done, false);
 assert.equal(tickMining(pcMine,'k',1,1).done, true);
 console.log('pawcraft 0.3.0 helpers ok');
+
+// DAO #343/#344: joystick + multitouch (pedal), landscape/HUD (cwel) regression
+{
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  for (const needle of [
+    'joyEl.setPointerCapture(e.pointerId)',       // joystick owns its finger
+    'if(joyPointer!==null) return',               // second finger cannot steal joystick
+    'lostpointercapture',                         // joystick/buttons release cleanly
+    'const pointers=new Map()',                   // multitouch camera tracking
+    'pointers.size===2',                          // pinch zoom path
+    'const tapTrack=new Map()',                   // tap hit / hold place per finger
+    'active=new Set()',                     // buttons are multitouch-safe
+    'id="portraitBlock"',                         // landscape-only rotate screen
+    "screen.orientation?.lock?.('landscape')",    // best-effort landscape lock
+    'orientation:portrait',                       // portrait HUD block
+    'orientation:landscape',                      // landscape HUD layout
+  ]) assert.ok(html.includes(needle), 'missing #343/#344 wiring: ' + needle);
+  console.log('joystick multitouch landscape tests passed (#343/#344)');
+}
