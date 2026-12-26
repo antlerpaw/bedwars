@@ -280,4 +280,6 @@ export {
   brewPotion, createTrade, doTrade, timeOfDay, canMobSpawn, canHarvest,
   fluidFlow, explosionDamage, portalFrameValid, createRedstone, rsSet,
   rsGet, rsTick, rsPower, containerSignal,
+  createVillager, villagerTrade, villagerRestock, villagerDesign,
+  villagerGossip, villagerBreed, createWanderingTrader, raidWaves,
 } from './pawcraft.js';

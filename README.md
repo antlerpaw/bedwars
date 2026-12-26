@@ -55,6 +55,8 @@ All assets are hand drawn in code, no AI generated graphics: procedural canvas t
 
 ## News
 
+- 2026-12-26: PawCraft 0.6.0 villager NPC slice, byte-identical vendor. ITEM SHOP (weaponsmith) and TEAM UPGRADES (cleric) NPCs now carry PawCraft villager professions, level badges, big nose, unibrow, robe and arms crossed design. Hypixel shop prices stay resource based, emerald trading is core opt-in. Tests green, see PawCraft checklist for honest gaps. Full 1:1 is not claimed yet.
+
 - 2026-12-26: PawCraft 0.5.0 vendored byte-identical. Survival
   core: Java movement speeds, fall damage, durability, shield,
   hunger, saturation, exhaustion, XP bar curve, armor, effects,

@@ -1073,11 +1073,12 @@ function labelSprite(text,sub){
   sp.scale.set(3.4,.85,1);
   return sp;
 }
-function makeVillager(parent,x,z,faceYaw,robe,hat,label,sub){
+function makeVillager(parent,x,z,faceYaw,robe,hat,label,sub,badge){ // PawCraft villager design: big nose, unibrow, robe, arms crossed, level badge
   const g=new THREE.Group(); g.position.set(x,0,z); g.rotation.y=faceYaw; parent.add(g);
   box(g,0,.45,0,.62,.9,.5,robe,{cast:true}); // robe skirt
   box(g,0,1.15,0,.68,.62,.48,robe,{cast:true}); // torso
   box(g,0,.92,.26,.5,.14,.08,0x3a2a18); // belt front
+  if(badge) box(g,0,.92,.31,.16,.16,.04,badge); // level badge
   const armL=box(g,-.24,1.18,.3,.2,.62,.2,robe,{cast:true}); armL.rotation.x=-.9; // folded arms
   const armR=box(g,.24,1.18,.3,.2,.62,.2,robe,{cast:true}); armR.rotation.x=-.9;
   box(g,0,1.18,.52,.34,.18,.14,0xc98e64); // clasped hands
@@ -1135,8 +1136,8 @@ function makeBase(g,r,colorName){
   // shopkeeper NPCs under team wool canopies, chests beside them
   const npcs=[];
   const shops=[
-    {x:-3.7,robe:0x5d7a3a,hat:0x8a5a2b,label:'ITEM SHOP',sub:'Tab',tab:'items',ender:true},
-    {x:3.7,robe:0x4a3a6b,hat:0x2b2b4a,label:'TEAM UPGRADES',sub:'U',tab:'upgrades',ender:false}];
+    {x:-3.7,robe:0x5d7a3a,hat:0x8a5a2b,label:'ITEM SHOP',sub:'Tab',tab:'items',ender:true,profession:'weaponsmith',badge:0x5fe8e0},
+    {x:3.7,robe:0x4a3a6b,hat:0x2b2b4a,label:'TEAM UPGRADES',sub:'U',tab:'upgrades',ender:false,profession:'cleric',badge:0x2ecc71}];
   for(const sh of shops){
     box(g,sh.x,.04,1.5,2.9,.08,2.5,'stonebrick'); // shop pad
     for(const [px,pz] of [[-1.25,.45],[1.25,.45],[-1.25,2.55],[1.25,2.55]])
@@ -1144,7 +1145,7 @@ function makeBase(g,r,colorName){
     box(g,sh.x,2.68,1.5,3.15,.12,2.75,'planks',{cast:true});
     box(g,sh.x,2.84,1.5,2.95,.18,2.55,'wool:'+colorName,{cast:true}); // canopy
     const faceYaw=Math.atan2(0-sh.x,2.4-1.5); // face the spawn deck
-    makeVillager(g,sh.x,1.5,faceYaw,sh.robe,sh.hat,sh.label,sh.sub);
+    makeVillager(g,sh.x,1.5,faceYaw,sh.robe,sh.hat,sh.label,sh.sub,sh.badge);
     makeChest(g,sh.x+(sh.x<0?-1.15:1.15),1.5,sh.ender);
     npcs.push({dx:sh.x,dz:1.5,tab:sh.tab,label:sh.label});
   }

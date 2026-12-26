@@ -580,3 +580,105 @@ export function createHudUI({ stats, armorPoints = 0 } = {}) {
   update();
   return { el, update };
 }
+
+// Villager design and trading screen. Own hand drawn pixel shapes:
+// big nose, unibrow, robe by profession over biome robe, arms crossed,
+// level badge stone/iron/gold/emerald/diamond, head shake and nod.
+import { villagerDesign, villagerAvailableOffers, villagerOfferPrice,
+  VILLAGER_LEVELS, VILLAGER_LEVEL_XP } from './pawcraft.js';
+const BADGE_COLORS = { stone: '#8a8a8a', iron: '#e8e8e8', gold: '#ffd83d',
+  emerald: '#2ecc71', diamond: '#5fe8e0' };
+export function villagerSvg(v, size = 96) {
+  const d = villagerDesign(v);
+  const skin = d.zombie ? '#5a7a4a' : '#c8966a';
+  const badge = d.badge ? `<rect x="26" y="44" width="8" height="8" fill="${BADGE_COLORS[d.badge]}" stroke="#222"/>` : '';
+  const hat = d.hat === 'straw' ? '<rect x="14" y="6" width="32" height="5" fill="#e8c85a"/><rect x="19" y="1" width="22" height="6" fill="#e8c85a"/>'
+    : d.hat === 'glasses' ? '<rect x="19" y="18" width="8" height="6" fill="none" stroke="#222" stroke-width="2"/><rect x="34" y="18" width="8" height="6" fill="none" stroke="#222" stroke-width="2"/>'
+    : d.hat === 'hood' ? '<path d="M16 22V8h28v14h-6V13H22v9z" fill="#4a2e6b"/>' : '';
+  return `<svg class="pc-villager" viewBox="0 0 60 84" width="${size}" height="${Math.round(size * 1.4)}" shape-rendering="crispEdges" role="img" aria-label="villager ${v.profession}">
+  <rect x="18" y="8" width="24" height="26" fill="${skin}"/>
+  <rect x="20" y="16" width="20" height="4" fill="#3a2a1a"/>
+  <rect x="23" y="21" width="4" height="5" fill="#fff"/><rect x="34" y="21" width="4" height="5" fill="#fff"/>
+  <rect x="24" y="22" width="3" height="4" fill="#2e7a3a"/><rect x="35" y="22" width="3" height="4" fill="#2e7a3a"/>
+  <rect x="27" y="21" width="7" height="12" fill="${skin}" stroke="#a87a4e"/>
+  ${hat}
+  <rect x="14" y="34" width="32" height="34" fill="${d.biomeRobe}"/>
+  <rect x="18" y="34" width="24" height="34" fill="${d.robe}"/>
+  <rect x="14" y="42" width="32" height="7" fill="${skin}"/>
+  <rect x="14" y="42" width="32" height="3" fill="#a87a4e"/>
+  ${badge}
+  <rect x="20" y="68" width="8" height="14" fill="#4a3a2a"/><rect x="32" y="68" width="8" height="14" fill="#4a3a2a"/>
+  </svg>`;
+}
+const TRADE_CSS = `
+.pc-trade{display:flex;gap:12px;align-items:flex-start}
+.pc-trade-list{display:flex;flex-direction:column;gap:4px;max-height:52vh;overflow:auto}
+.pc-trade-row{display:flex;align-items:center;gap:8px;background:#8b8b8b;border:2px solid;border-color:#373737 #fff #fff #373737;padding:4px 8px;cursor:pointer;font:600 14px system-ui,sans-serif;color:#222;min-height:48px;text-align:left}
+.pc-trade-row.pc-locked{opacity:.45;cursor:not-allowed}
+.pc-trade-row .pc-arrow{font-size:18px}
+.pc-villager{image-rendering:pixelated}
+.pc-villager.pc-shake{animation:pc-shake .4s}
+.pc-villager.pc-nod{animation:pc-nod .4s}
+@keyframes pc-shake{25%{transform:translateX(-3px)}75%{transform:translateX(3px)}}
+@keyframes pc-nod{50%{transform:translateY(3px)}}
+.pc-xpbar-v{height:7px;background:#222;border:1px solid #000;width:180px}
+.pc-xpfill-v{height:100%;background:#7ee83a}`;
+let tradeCss = false;
+export function createTradingUI({ villager, iconFor = (id) => id, nameFor = (id) => id,
+  onTrade, playerId = 'player', heroLevel = 0 } = {}) {
+  injectPawCraftCSS();
+  if (!tradeCss && typeof document !== 'undefined') {
+    tradeCss = true;
+    const st = document.createElement('style'); st.textContent = TRADE_CSS;
+    document.head.appendChild(st);
+  }
+  const el = document.createElement('div'); el.className = 'pc-panel pc-trade-panel';
+  function update() {
+    const v = villager;
+    const levelName = VILLAGER_LEVELS[v.level - 1] || 'novice';
+    const nextXp = VILLAGER_LEVEL_XP[v.level] || VILLAGER_LEVEL_XP[4];
+    const prevXp = VILLAGER_LEVEL_XP[v.level - 1] || 0;
+    const progress = v.level >= 5 ? 100 :
+      Math.round((v.xp - prevXp) / Math.max(1, nextXp - prevXp) * 100);
+    const offers = villagerAvailableOffers(v);
+    const rows = offers.map((o) => {
+      const idx = v.offers.indexOf(o);
+      const locked = o.uses >= o.maxUses;
+      const price = villagerOfferPrice(v, o, { playerId, heroLevel });
+      const left = o.buy ? `${iconFor(o.buy)} x${o.buyCount}` : `${iconFor('emerald')} x${price}`;
+      return `<button class="pc-trade-row${locked ? ' pc-locked' : ''}" data-idx="${idx}" ${locked ? 'disabled' : ''}>
+        <span>${left}</span><span class="pc-arrow">-&gt;</span>
+        <span>${iconFor(o.give)} x${o.giveCount || 1} ${nameFor(o.give)}</span>
+        <span>${o.uses}/${o.maxUses}</span></button>`;
+    }).join('');
+    el.innerHTML = `<div class="pc-trade"><div>${villagerSvg(v, 120)}
+      <div><strong>${v.name || v.profession}</strong> - ${levelName}</div>
+      <div class="pc-xpbar-v"><div class="pc-xpfill-v" style="width:${progress}%"></div></div>
+      </div><div class="pc-trade-list">${rows || '<p>No trades. Hmm.</p>'}</div></div>`;
+    el.querySelectorAll('.pc-trade-row').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (onTrade) onTrade(Number(btn.dataset.idx));
+        update();
+      });
+    });
+  }
+  update();
+  return { el, update };
+}
+export function villagerHmmSound(kind = 'idle') {
+  // Own synthesis, no samples. Browser only, silent elsewhere.
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return false;
+    const ctx = villagerHmmSound.ctx || (villagerHmmSound.ctx = new Ctx());
+    const base = { idle: 140, trade: 180, hurt: 220, deny: 110, celebrate: 200 }[kind] || 140;
+    const osc = ctx.createOscillator(), gain = ctx.createGain(), filter = ctx.createBiquadFilter();
+    osc.type = 'sawtooth'; osc.frequency.value = base * (0.9 + Math.random() * 0.2);
+    filter.type = 'lowpass'; filter.frequency.value = 600;
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
+    osc.connect(filter).connect(gain).connect(ctx.destination);
+    osc.start(); osc.stop(ctx.currentTime + 0.25);
+    return true;
+  } catch { return false; }
+}

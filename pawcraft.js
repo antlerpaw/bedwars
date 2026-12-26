@@ -1,4 +1,4 @@
-// PawCraft 0.5.0
+// PawCraft 0.6.0
 // Common Minecraft clone framework for Antler & Paw derived games.
 // Hand coded, no dependencies, no copied Minecraft assets, textures or code.
 // Mechanics follow the public wiki descriptions linked in README.md.
@@ -11,7 +11,7 @@
 //   40      offhand
 // A stack is { id, count, tier? }. An empty slot is null.
 
-export const PAWCRAFT_VERSION = '0.5.0';
+export const PAWCRAFT_VERSION = '0.6.0';
 
 export const HOTBAR_START = 0;
 export const HOTBAR_SIZE = 9;
@@ -1854,3 +1854,307 @@ export const INVENTORY_SIZE = HOTBAR_SIZE + MAIN_SIZE;
 export function cloneStack(s) { return s ? { ...s } : null; }
 export function hasItemAnywhere(inv, id) { return countItem(inv, id) > 0; }
 export const canAddItem = canFit;
+
+// ---------------------------------------------------------------- villagers
+// NPC model following the public wiki: https://minecraft.wiki/w/Villager
+// https://minecraft.wiki/w/Trading https://minecraft.wiki/w/Gossip
+// https://minecraft.wiki/w/Raid https://minecraft.wiki/w/Wandering_Trader
+// Factual numbers only, own names and hand drawn design, no copied assets.
+export const VILLAGER_LEVELS = ['novice', 'apprentice', 'journeyman', 'expert', 'master'];
+export const VILLAGER_LEVEL_XP = [0, 10, 70, 150, 250]; // total XP to reach level 1..5
+export const VILLAGER_LEVEL_BADGES = ['stone', 'iron', 'gold', 'emerald', 'diamond'];
+export const VILLAGER_HEALTH = 20;
+export const VILLAGER_BIOMES = ['plains', 'desert', 'savanna', 'snowy', 'taiga', 'jungle', 'swamp'];
+export const VILLAGER_PROFESSIONS = {
+  armorer: 'blast_furnace', butcher: 'smoker', cartographer: 'cartography_table',
+  cleric: 'brewing_stand', farmer: 'composter', fisherman: 'barrel',
+  fletcher: 'fletching_table', leatherworker: 'cauldron', librarian: 'lectern',
+  mason: 'stonecutter', shepherd: 'loom', toolsmith: 'smithing_table',
+  weaponsmith: 'grindstone',
+};
+export const VILLAGER_ROBE_COLORS = {
+  none: '#6b4a2f', nitwit: '#3f7a3a', armorer: '#3a3f45', butcher: '#e8e0cc',
+  cartographer: '#8a6a3b', cleric: '#5a3a7a', farmer: '#8a6a2b',
+  fisherman: '#2e6b7a', fletcher: '#5d7a3a', leatherworker: '#7a4a2b',
+  librarian: '#e8e0cc', mason: '#6e6e6e', shepherd: '#a03a2e',
+  toolsmith: '#4a4a52', weaponsmith: '#2b2b33', wandering_trader: '#2e5a8a',
+};
+export const VILLAGER_BIOME_ROBES = {
+  plains: '#6b4a2f', desert: '#d9c08a', savanna: '#b06a2e', snowy: '#dfe8ee',
+  taiga: '#4a5d3a', jungle: '#3a7a3a', swamp: '#4a5d4a',
+};
+// Default offer pools per profession and level (1..5). Cost is emeralds
+// unless buy names an item the player sells. Games may pass own offers.
+const V = (level, cost, give, giveCount = 1, maxUses = 12, xp = 2) =>
+  ({ level, cost, give, giveCount, maxUses, xp });
+const S = (level, buy, buyCount, xp = 2, maxUses = 12) =>
+  ({ level, cost: 0, buy, buyCount, give: 'emerald', giveCount: 1, maxUses, xp });
+export const VILLAGER_OFFERS = {
+  farmer: [S(1, 'wheat', 20), S(1, 'potato', 26), V(1, 1, 'bread', 6), V(2, 1, 'pumpkin_pie', 4),
+    S(2, 'pumpkin', 6), V(3, 1, 'apple', 4), S(3, 'melon', 4), V(4, 3, 'cookie', 18),
+    V(4, 1, 'cake', 1), V(5, 3, 'golden_carrot', 3), V(5, 4, 'glistering_melon_slice', 1)],
+  librarian: [S(1, 'paper', 24), V(1, 9, 'bookshelf', 1), V(1, 5, 'enchanted_book', 1, 12, 5),
+    V(2, 1, 'lantern', 1), S(2, 'book', 4), V(3, 1, 'glass', 4), V(3, 20, 'enchanted_book', 1, 12, 10),
+    S(4, 'ink_sac', 5), V(4, 5, 'clock', 1), V(5, 20, 'name_tag', 1, 12, 30)],
+  cleric: [S(1, 'rotten_flesh', 32), V(1, 1, 'redstone', 2), V(2, 1, 'lapis_lazuli', 1),
+    V(2, 1, 'glowstone', 1), S(3, 'rabbit_foot', 2), V(3, 5, 'bottle_o_enchanting', 1, 12, 10),
+    S(4, 'turtle_scute', 4), V(4, 4, 'ender_pearl', 1), V(5, 3, 'nether_wart', 1)],
+  armorer: [S(1, 'coal', 15), V(1, 5, 'iron_leggings', 1), V(2, 4, 'iron_boots', 1),
+    S(2, 'iron_ingot', 4), V(3, 36, 'chainmail_chestplate', 1), V(4, 19, 'diamond_leggings', 1, 12, 15),
+    S(4, 'lava_bucket', 1), V(5, 13, 'diamond_boots', 1, 12, 30), V(5, 21, 'diamond_chestplate', 1, 12, 30)],
+  weaponsmith: [S(1, 'coal', 15), V(1, 3, 'iron_axe', 1), S(2, 'iron_ingot', 4),
+    V(2, 7, 'iron_sword', 1), V(3, 36, 'bell', 1), V(4, 13, 'diamond_axe', 1, 12, 15),
+    S(4, 'flint', 24), V(5, 13, 'diamond_sword', 1, 12, 30)],
+  toolsmith: [S(1, 'coal', 15), V(1, 1, 'stone_axe', 1), V(2, 1, 'stone_pickaxe', 1),
+    S(2, 'iron_ingot', 4), V(3, 36, 'bell', 1), V(4, 8, 'diamond_hoe', 1, 12, 15),
+    V(5, 13, 'diamond_pickaxe', 1, 12, 30)],
+  butcher: [S(1, 'chicken', 14), S(1, 'porkchop', 7), V(1, 1, 'rabbit_stew', 1),
+    S(2, 'coal', 15), V(2, 1, 'cooked_porkchop', 5), S(3, 'mutton', 7),
+    V(3, 1, 'cooked_chicken', 8), S(4, 'sweet_berries', 10), V(5, 1, 'cooked_beef', 3)],
+  cartographer: [S(1, 'paper', 24), V(1, 7, 'map', 1), V(2, 14, 'ocean_explorer_map', 1, 12, 5),
+    V(3, 14, 'woodland_explorer_map', 1, 12, 10), S(3, 'glass_pane', 11),
+    V(4, 7, 'item_frame', 1), V(5, 8, 'globe_banner_pattern', 1)],
+  fisherman: [S(1, 'string', 20), S(1, 'coal', 10), V(1, 1, 'cooked_cod', 6),
+    V(2, 1, 'campfire', 1), S(2, 'cod', 15), V(3, 1, 'cooked_salmon', 6),
+    S(3, 'salmon', 13), V(4, 3, 'fishing_rod', 1), V(5, 8, 'boat', 1)],
+  fletcher: [S(1, 'stick', 32), V(1, 1, 'arrow', 16), S(2, 'flint', 26),
+    V(2, 2, 'bow', 1), S(3, 'string', 14), V(3, 3, 'crossbow', 1),
+    V(4, 2, 'tipped_arrow', 5), V(5, 8, 'bow', 1, 12, 30)],
+  leatherworker: [S(1, 'leather', 6), V(1, 3, 'leather_leggings', 1), V(2, 5, 'leather_chestplate', 1),
+    S(2, 'flint', 26), V(3, 4, 'leather_helmet', 1), V(4, 6, 'leather_horse_armor', 1),
+    S(4, 'rabbit_hide', 9), V(5, 5, 'saddle', 1, 12, 30)],
+  mason: [S(1, 'clay_ball', 10), V(1, 1, 'brick', 10), S(2, 'stone', 20),
+    V(2, 1, 'chiseled_stone_bricks', 4), S(3, 'granite', 16), V(3, 1, 'polished_granite', 4),
+    V(4, 1, 'terracotta', 1), V(5, 1, 'quartz_block', 1)],
+  shepherd: [S(1, 'white_wool', 18), V(1, 2, 'shears', 1), V(2, 1, 'white_wool', 1),
+    S(2, 'white_dye', 12), V(3, 1, 'white_carpet', 4), V(4, 1, 'white_bed', 1),
+    S(4, 'white_bed', 1), V(5, 2, 'painting', 3)],
+};
+export const WANDERING_TRADER_OFFERS = [
+  V(1, 1, 'fern', 1), V(1, 1, 'dandelion', 1), V(1, 5, 'blue_ice', 1),
+  V(1, 3, 'podzol', 3), V(1, 1, 'packed_ice', 1), V(1, 1, 'cactus', 1),
+  V(1, 1, 'sugar_cane', 1), V(1, 1, 'kelp', 1), V(1, 5, 'coral_block', 1),
+  V(1, 1, 'sea_pickle', 1), V(1, 1, 'nautilus_shell', 1),
+];
+let villagerSeq = 0;
+export function villagerLevelForXp(xp) {
+  let level = 1;
+  for (let i = 0; i < VILLAGER_LEVEL_XP.length; i++)
+    if (xp >= VILLAGER_LEVEL_XP[i]) level = i + 1;
+  return level;
+}
+export function createVillager(opts = {}) {
+  const profession = opts.profession || 'none';
+  const v = {
+    id: opts.id ?? ('villager-' + (++villagerSeq)),
+    name: opts.name || null,
+    profession, biome: opts.biome || 'plains',
+    baby: !!opts.baby, ageTicks: opts.ageTicks || 0,
+    health: VILLAGER_HEALTH, xp: opts.xp || 0,
+    workstation: VILLAGER_PROFESSIONS[profession] || null,
+    bed: opts.bed || null, foodPoints: opts.foodPoints || 0,
+    willing: false, breedCooldownTicks: 0, restocksToday: 0,
+    lastRestockDay: -1, gossip: {}, curedBy: opts.curedBy || null,
+    cureCount: opts.cureCount || 0, traded: false, zombie: false,
+    offers: [], schedule: 'wander',
+  };
+  v.level = villagerLevelForXp(v.xp);
+  if (profession !== 'none' && profession !== 'nitwit')
+    v.offers = (opts.offers || VILLAGER_OFFERS[profession] || [])
+      .map((o) => ({ uses: 0, demand: 0, ...o }));
+  if (profession === 'wandering_trader')
+    v.offers = WANDERING_TRADER_OFFERS.map((o) => ({ uses: 0, demand: 0, ...o }));
+  return v;
+}
+export function villagerBadge(v) { return VILLAGER_LEVEL_BADGES[(v.level || 1) - 1]; }
+export function villagerCanTrade(v) {
+  return !v.baby && !v.zombie && v.profession !== 'none' && v.profession !== 'nitwit';
+}
+// Claim a workstation: unemployed adult takes the matching profession.
+// Nitwits and babies never take a job. Traded villagers keep theirs.
+export function villagerClaimWorkstation(v, blockId) {
+  if (v.baby || v.profession === 'nitwit' || v.traded) return false;
+  const prof = Object.keys(VILLAGER_PROFESSIONS)
+    .find((p) => VILLAGER_PROFESSIONS[p] === blockId);
+  if (!prof) return false;
+  v.profession = prof; v.workstation = blockId;
+  v.offers = (VILLAGER_OFFERS[prof] || []).map((o) => ({ uses: 0, demand: 0, ...o }));
+  return true;
+}
+export function villagerLoseWorkstation(v) {
+  if (v.traded || v.profession === 'nitwit') return false;
+  v.profession = 'none'; v.workstation = null; v.offers = [];
+  return true;
+}
+// Price model: base, demand move, gossip reputation, cure discount and
+// Hero of the Village discount. Reputation -100..100 scales price by
+// reputation/100 of base in the wiki model, clamped so price stays >= 1.
+export function villagerReputation(v, playerId) {
+  const g = v.gossip[playerId] || {};
+  return Math.max(-100, Math.min(100,
+    (g.majorPositive || 0) * 5 + (g.minorPositive || 0) +
+    (g.trading || 0) + (g.majorNegative || 0) * -5 + (g.minorNegative || 0) * -1));
+}
+export function villagerOfferPrice(v, offer, opts = {}) {
+  if (offer.buy) return 1; // player sells, always 1 emerald out
+  let price = offer.cost + Math.max(0, Math.floor(offer.cost * (offer.demand || 0) * 0.05));
+  const rep = villagerReputation(v, opts.playerId || 'player');
+  price -= Math.floor(offer.cost * rep / 100);
+  if (v.curedBy && v.curedBy === (opts.playerId || 'player'))
+    price -= Math.floor(offer.cost * 0.5); // cure discount, first cure strongest
+  const hero = opts.heroLevel || 0;
+  if (hero > 0) price -= Math.floor(offer.cost * (0.3 + (hero - 1) * 0.0625));
+  return Math.max(1, price);
+}
+export function villagerAvailableOffers(v) {
+  if (!villagerCanTrade(v)) return [];
+  return v.offers.filter((o) => o.level <= v.level);
+}
+// Do one trade. Returns {give, giveCount, cost, xpOrbs} or null when
+// locked, under level, or the villager cannot trade.
+export function villagerTrade(v, offerIndex, opts = {}) {
+  const offer = v.offers[offerIndex];
+  if (!offer || !villagerCanTrade(v) || offer.level > v.level) return null;
+  if (offer.uses >= offer.maxUses) return null;
+  const cost = villagerOfferPrice(v, offer, opts);
+  offer.uses++; offer.demand = Math.min(10, (offer.demand || 0) + 1);
+  v.traded = true;
+  const before = v.level;
+  v.xp += offer.xp || 2;
+  v.level = villagerLevelForXp(v.xp);
+  villagerGossip(v, opts.playerId || 'player', 'trading', 1);
+  return { give: offer.give, giveCount: offer.giveCount || 1, cost,
+    buy: offer.buy || null, buyCount: offer.buyCount || 0,
+    xpOrbs: 3 + Math.floor(Math.random() * 4), leveledUp: v.level > before };
+}
+// Restock at the workstation, at most twice per day. Demand decays.
+export function villagerRestock(v, day) {
+  if (!villagerCanTrade(v) || !v.workstation) return false;
+  if (v.lastRestockDay !== day) { v.lastRestockDay = day; v.restocksToday = 0; }
+  if (v.restocksToday >= 2) return false;
+  v.restocksToday++;
+  for (const o of v.offers) {
+    o.uses = 0;
+    o.demand = Math.max(0, (o.demand || 0) - 1);
+  }
+  return true;
+}
+export const GOSSIP_TYPES = ['major_positive', 'minor_positive', 'trading',
+  'major_negative', 'minor_negative'];
+export function villagerGossip(v, playerId, type, amount = 1) {
+  const key = { major_positive: 'majorPositive', minor_positive: 'minorPositive',
+    trading: 'trading', major_negative: 'majorNegative',
+    minor_negative: 'minorNegative' }[type] || type;
+  const g = v.gossip[playerId] = v.gossip[playerId] || {};
+  g[key] = Math.min(100, (g[key] || 0) + amount);
+  return villagerReputation(v, playerId);
+}
+// Villagers share gossip with nearby villagers, weaker each hop.
+export function villagerShareGossip(from, to, playerId) {
+  const g = from.gossip[playerId]; if (!g) return false;
+  for (const [k, val] of Object.entries(g)) {
+    const t = to.gossip[playerId] = to.gossip[playerId] || {};
+    t[k] = Math.max(t[k] || 0, Math.floor(val / 2));
+  }
+  return true;
+}
+// Breeding: 12 food points (bread 4, carrot/potato/beetroot 1) makes a
+// villager willing. A free bed with headroom is required for the baby.
+export const VILLAGER_FOOD_POINTS = { bread: 4, carrot: 1, potato: 1, beetroot: 1 };
+export function villagerFeed(v, itemId, count = 1) {
+  const pts = (VILLAGER_FOOD_POINTS[itemId] || 0) * count;
+  v.foodPoints = Math.min(24, v.foodPoints + pts);
+  v.willing = v.foodPoints >= 12;
+  return v.willing;
+}
+export function villagerCanBreed(a, b, freeBeds) {
+  return !a.baby && !b.baby && a.willing && b.willing &&
+    a.breedCooldownTicks <= 0 && b.breedCooldownTicks <= 0 && freeBeds > 0;
+}
+export function villagerBreed(a, b, freeBeds, rng = Math.random) {
+  if (!villagerCanBreed(a, b, freeBeds)) return null;
+  for (const v of [a, b]) {
+    v.foodPoints = Math.max(0, v.foodPoints - 12);
+    v.willing = v.foodPoints >= 12;
+    v.breedCooldownTicks = 6000; // 5 minutes
+  }
+  const baby = createVillager({ baby: true,
+    biome: rng() < 0.5 ? a.biome : b.biome,
+    profession: rng() < 0.05 ? 'nitwit' : 'none' });
+  return baby;
+}
+export const BABY_GROW_TICKS = 24000; // 20 minutes
+export function tickVillager(v, ticks = 1) {
+  if (v.breedCooldownTicks > 0) v.breedCooldownTicks -= ticks;
+  if (v.baby) {
+    v.ageTicks += ticks;
+    if (v.ageTicks >= BABY_GROW_TICKS) { v.baby = false; return 'grew_up'; }
+  }
+  return null;
+}
+// Daily schedule by tick of day (24000 tick day, dawn at 0).
+export function villagerSchedule(tickOfDay) {
+  const t = ((tickOfDay % DAY_TICKS) + DAY_TICKS) % DAY_TICKS;
+  if (t < 2000) return 'wander';
+  if (t < 9000) return 'work';
+  if (t < 11000) return 'gather';
+  if (t < 12000) return 'wander';
+  return 'sleep';
+}
+// Iron golem: villagers that slept and gossiped recently summon one when
+// at least 3 villagers panic or gather, simplified to a helper check.
+export function villageCanSummonGolem(villagers, opts = {}) {
+  const adults = villagers.filter((v) => !v.baby);
+  const slept = adults.filter((v) => v.sleptRecently).length;
+  return adults.length >= 3 && slept >= 3 && !(opts.golemNearby);
+}
+// Zombie conversion chance by difficulty, then curing with weakness
+// effect plus a golden apple. Cure takes 3600 to 6000 ticks.
+export const ZOMBIE_CONVERSION = { peaceful: 0, easy: 0, normal: 0.5, hard: 1 };
+export function villagerZombieConvert(v, difficulty = 'normal', rng = Math.random) {
+  if (rng() >= (ZOMBIE_CONVERSION[difficulty] ?? 0.5)) return false;
+  v.zombie = true; return true;
+}
+export function villagerCure(v, opts = {}) {
+  if (!v.zombie || !opts.weakness || !opts.goldenApple) return null;
+  v.zombie = false;
+  v.curedBy = opts.playerId || 'player';
+  v.cureCount++;
+  villagerGossip(v, v.curedBy, 'major_positive', 20);
+  return { cureTicks: 3600 + Math.floor((opts.rng || Math.random)() * 2400) };
+}
+// Raids: waves by difficulty, Bad Omen level adds waves. Winning grants
+// Hero of the Village, discount 30 percent at I up to 55 percent at V.
+export const RAID_WAVES = { easy: 3, normal: 5, hard: 7 };
+export function raidWaves(difficulty = 'normal', badOmenLevel = 1) {
+  return (RAID_WAVES[difficulty] || 5) + Math.max(0, badOmenLevel - 1);
+}
+export function heroDiscount(heroLevel) {
+  if (!heroLevel) return 0;
+  return 0.3 + (Math.min(5, heroLevel) - 1) * 0.0625;
+}
+export function createWanderingTrader(opts = {}) {
+  const v = createVillager({ ...opts, profession: 'wandering_trader' });
+  v.llamas = 2; v.despawnTicks = 48000; // 40 minutes
+  return v;
+}
+// Design descriptor for renderers: big nose, unibrow, robe by profession
+// over biome robe, arms crossed, level badge. Own hand drawn shapes.
+export function villagerDesign(v) {
+  return {
+    nose: 'big', unibrow: true, arms: 'crossed',
+    robe: VILLAGER_ROBE_COLORS[v.profession] || VILLAGER_ROBE_COLORS.none,
+    biomeRobe: VILLAGER_BIOME_ROBES[v.biome] || VILLAGER_BIOME_ROBES.plains,
+    badge: villagerCanTrade(v) ? villagerBadge(v) : null,
+    hat: v.profession === 'farmer' ? 'straw' :
+      v.profession === 'librarian' ? 'glasses' :
+      v.profession === 'cleric' ? 'hood' : null,
+    baby: !!v.baby, zombie: !!v.zombie,
+  };
+}
+// Hmm sound synth parameters, own synthesis, no samples.
+export function villagerHmm(kind = 'idle', rng = Math.random) {
+  const base = { idle: 140, trade: 180, hurt: 220, deny: 110, celebrate: 200 }[kind] || 140;
+  return { freq: base * (0.9 + rng() * 0.2), durationMs: 180 + rng() * 120,
+    type: 'sawtooth', lowpassHz: 600 };
+}
