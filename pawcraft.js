@@ -11,7 +11,7 @@
 //   40      offhand
 // A stack is { id, count, tier? }. An empty slot is null.
 
-export const PAWCRAFT_VERSION = '0.14.0';
+export const PAWCRAFT_VERSION = '0.15.0';
 
 export const HOTBAR_START = 0;
 export const HOTBAR_SIZE = 9;
@@ -1886,11 +1886,13 @@ export function fluidContact(target, incoming, opts = {}) {
 // so a cobble generator keeps its lava source and only the flowing
 // cell turns to cobble, ready to be mined and reflow. Returns
 // {cells, formed:[{x,y,z,id,rule}]} with a fresh Map, input intact.
-export function tickFluidInteractions(cells) {
+export function tickFluidInteractions(cells, opts = {}) {
+  const only = opts.onlyKeys ? new Set(opts.onlyKeys) : null;
   const next = new Map(cells);
   const formed = [];
   const dirs = [[1,0,0],[-1,0,0],[0,0,1],[0,0,-1],[0,1,0],[0,-1,0]];
   for (const [k, cell] of cells) {
+    if (only && !only.has(k)) continue;
     if (cell.type !== 'lava') continue;
     const { x, y, z } = parseBlockKey(k);
     let best = null;
@@ -2058,7 +2060,9 @@ export function tickFluidFlow(cells, opts = {}) {
     }
     flowed.push({ x, y, z, type, level });
   };
+  const only = opts.onlyKeys ? new Set(opts.onlyKeys) : null;
   for (const [k, cell] of cells) {
+    if (only && !only.has(k)) continue;
     if (cell.type !== 'water' && cell.type !== 'lava') continue;
     if (formedKeys.has(k)) continue; // already turned to solid
     const { x, y, z } = parseBlockKey(k), level = levelOf(cell);
@@ -2102,6 +2106,106 @@ export function tickFluidFlow(cells, opts = {}) {
     }
   }
   return { cells: next, formed, flowed, decayed };
+}
+
+// Fluid tick scheduling in a world (wiki model, own code):
+// water acts every 5 game ticks, lava every 30 in the
+// overworld and every 10 in the nether, so lava creeps while
+// water races. A fluid world is stateful: {tick, cells,
+// scheduled, dimension, solid}. Games call tickFluidWorld
+// once per game tick (20 per second); only cells whose
+// scheduled tick arrived act, via tickFluidInteractions,
+// tickFluidFlow and, on water ticks, tickFluidSources for
+// infinite water. New, changed and still-living due cells
+// are rescheduled one rate later, so a flow front advances
+// one cell per rate and decay also steps per rate, never
+// per game tick. Placing or removing fluid goes through
+// setFluidCell, which schedules from the placement tick,
+// like a block update. opts.tickRate overrides as a number
+// or {water, lava}; opts.solid and opts.dimension on the
+// world or per call pass through to the flow step. Returns
+// {tick, due, formed, flowed, decayed, sources} aggregated
+// over opts.ticks game ticks (default 1). Honest gap: due
+// cells reschedule periodically instead of only on neighbour
+// updates, so reacting to a removed wall can be up to one
+// rate early; wiring into the game worlds is still owed.
+export const FLUID_TICK_RATES = { water: 5, lava: 30, lavaNether: 10 };
+export function fluidTickRate(type, opts = {}) {
+  if (typeof opts.tickRate === 'number') return opts.tickRate;
+  if (opts.tickRate?.[type]) return opts.tickRate[type];
+  if (type === 'water') return FLUID_TICK_RATES.water;
+  return opts.dimension === 'nether'
+    ? FLUID_TICK_RATES.lavaNether : FLUID_TICK_RATES.lava;
+}
+export function createFluidWorld(opts = {}) {
+  const world = { tick: 0, cells: new Map(opts.cells || []),
+    scheduled: new Map(), dimension: opts.dimension,
+    solid: opts.solid, tickRate: opts.tickRate };
+  for (const [k, cell] of world.cells)
+    world.scheduled.set(k, fluidTickRate(cell.type, world));
+  return world;
+}
+export function setFluidCell(world, x, y, z, cell) {
+  const k = blockKey(x, y, z);
+  if (!cell) { world.cells.delete(k); world.scheduled.delete(k); }
+  else {
+    world.cells.set(k, { ...cell });
+    world.scheduled.set(k,
+      world.tick + fluidTickRate(cell.type, world));
+  }
+  return world;
+}
+export function tickFluidWorld(world, opts = {}) {
+  const solid = opts.solid ?? world.solid;
+  const dimension = opts.dimension ?? world.dimension;
+  const rateOpts = { dimension, tickRate: opts.tickRate ?? world.tickRate };
+  const out = { tick: world.tick, due: [], formed: [],
+    flowed: [], decayed: [], sources: [] };
+  const steps = Math.max(1, opts.ticks ?? 1);
+  for (let step = 0; step < steps; step++) {
+    world.tick++;
+    const due = [];
+    for (const [k, at] of world.scheduled)
+      if (at <= world.tick && world.cells.has(k)) due.push(k);
+    if (!due.length) continue;
+    out.due.push(...due.map((k) => ({ ...parseBlockKey(k),
+      type: world.cells.get(k).type, tick: world.tick })));
+    const inter = tickFluidInteractions(world.cells, { onlyKeys: due });
+    world.cells = inter.cells;
+    out.formed.push(...inter.formed);
+    const flow = tickFluidFlow(world.cells,
+      { solid, dimension, onlyKeys: due, ...opts.flow });
+    world.cells = flow.cells;
+    out.formed.push(...flow.formed);
+    out.flowed.push(...flow.flowed);
+    out.decayed.push(...flow.decayed);
+    let newSources = [];
+    if (due.some((k) => world.cells.get(k)?.type === 'water') ||
+        flow.flowed.some((f) => f.type === 'water')) {
+      const src = tickFluidSources(world.cells, { solid });
+      world.cells = src.cells;
+      newSources = src.formed;
+      out.sources.push(...newSources);
+    }
+    // Reschedule: due cells still alive, plus every cell the
+    // tick created or changed, one rate from now. Formed
+    // blocks and dried cells drop out of the schedule.
+    const touched = new Set(due);
+    for (const f of [...flow.flowed, ...flow.decayed, ...newSources])
+      touched.add(blockKey(f.x, f.y, f.z));
+    for (const k of touched) {
+      const cell = world.cells.get(k);
+      if (cell) world.scheduled.set(k,
+        world.tick + fluidTickRate(cell.type, rateOpts));
+      else world.scheduled.delete(k);
+    }
+    for (const f of out.formed) {
+      const k = blockKey(f.x, f.y, f.z);
+      if (!world.cells.has(k)) world.scheduled.delete(k);
+    }
+  }
+  out.tick = world.tick;
+  return out;
 }
 export function fireSpreadChance(opts = {}) {
   if (opts.rain) return 0;
