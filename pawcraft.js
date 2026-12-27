@@ -1,4 +1,4 @@
-// PawCraft 0.18.0
+// PawCraft 0.19.0
 // Common Minecraft clone framework for Antler & Paw derived games.
 // Hand coded, no dependencies, no copied Minecraft assets, textures or code.
 // Mechanics follow the public wiki descriptions linked in README.md.
@@ -11,7 +11,7 @@
 //   40      offhand
 // A stack is { id, count, tier? }. An empty slot is null.
 
-export const PAWCRAFT_VERSION = '0.18.0';
+export const PAWCRAFT_VERSION = '0.19.0';
 
 export const HOTBAR_START = 0;
 export const HOTBAR_SIZE = 9;
@@ -2529,6 +2529,66 @@ export function rsSet(world, x, y, z, type, opts = {}) {
   if (type === 'observer') cell.pulseUntil = world.tick + 2;
   return cell;
 }
+// Piston push classes (0.19.0, Java model, wiki Piston page):
+// immovable blocks stop the piston, fragile blocks break into a
+// drop instead of moving, glazed terracotta pushes but a sticky
+// piston cannot pull it, rails and carpets push only onto support.
+// Block entity holders (chest, furnace, hopper and friends) are
+// immovable in Java. A static anvil is immovable too; only a
+// falling anvil can be pushed, and that is an entity, not a cell.
+export const PISTON_IMMOVABLE = new Set([
+  'barrier', 'beacon', 'bedrock', 'calibrated_sculk_sensor',
+  'command_block', 'creaking_heart', 'crying_obsidian',
+  'enchanting_table', 'end_gateway', 'end_portal', 'end_portal_frame',
+  'ender_chest', 'grindstone', 'jigsaw_block', 'jukebox', 'light',
+  'lodestone', 'spawner', 'monster_spawner', 'moving_piston',
+  'nether_portal', 'obsidian', 'piston_head', 'reinforced_deepslate',
+  'respawn_anchor', 'sculk_catalyst', 'sculk_sensor', 'sculk_shrieker',
+  'structure_block', 'trial_spawner', 'vault', 'anvil',
+  'chipped_anvil', 'damaged_anvil',
+  // block entity holders, Java model
+  'barrel', 'beehive', 'bee_nest', 'blast_furnace', 'brewing_stand',
+  'chest', 'trapped_chest', 'chiseled_bookshelf', 'conduit',
+  'crafter', 'daylight_detector', 'dispenser', 'dropper', 'furnace',
+  'hopper', 'lectern', 'smoker', 'container',
+]);
+export const PISTON_BREAKS = new Set([
+  'torch', 'wall_torch', 'soul_torch', 'redstone_torch', 'copper_torch',
+  'dust', 'redstone_dust', 'repeater', 'comparator', 'lever',
+  'ladder', 'scaffolding', 'dragon_egg', 'suspicious_sand',
+  'suspicious_gravel', 'pointed_dripstone', 'amethyst_cluster',
+  'bamboo', 'cactus', 'sugar_cane', 'kelp', 'cobweb', 'snow',
+  'lily_pad', 'fern', 'short_grass', 'tall_grass', 'dead_bush',
+  'dandelion', 'poppy', 'wheat', 'carrots', 'potatoes', 'beetroots',
+  'nether_wart', 'cocoa', 'chorus_flower', 'chorus_plant', 'vine',
+  'cave_vines', 'twisting_vines', 'weeping_vines', 'glow_lichen',
+  'sculk_vein', 'sea_pickle', 'pink_petals', 'moss_carpet',
+  'pale_moss_carpet', 'flower_pot', 'cake', 'bell', 'lantern',
+  'soul_lantern', 'copper_lantern', 'campfire', 'soul_campfire',
+  'shulker_box', 'fire', 'soul_fire', 'water', 'lava', 'tripwire',
+  'tripwire_hook', 'melon_stem', 'pumpkin_stem', 'torchflower',
+  'torchflower_crop', 'frogspawn', 'turtle_egg', 'decorated_pot',
+  'resin_clump', 'structure_void', 'brown_mushroom', 'red_mushroom',
+  'carved_pumpkin', 'jack_o_lantern', 'pumpkin', 'melon',
+]);
+export function pistonPushClass(id, cell = null) {
+  if (!id || id === 'air') return 'air';
+  if (id === 'glazed_terracotta' || id.endsWith('_glazed_terracotta'))
+    return 'push-no-pull';
+  if (PISTON_IMMOVABLE.has(id)) return 'immovable';
+  if ((id === 'piston' || id === 'sticky_piston') && cell?.extended)
+    return 'immovable';
+  if (PISTON_BREAKS.has(id)) return 'break';
+  if (/(^|_)(button|pressure_plate|sapling|door|bed|sign|banner|head|skull|leaves)$/.test(id))
+    return 'break';
+  if (id === 'rail' || id.endsWith('_rail') || id.endsWith('_carpet'))
+    return 'push-supported';
+  return 'push';
+}
+export function pistonCanPull(id, cell = null) {
+  return pistonPushClass(id, cell) === 'push' ||
+    pistonPushClass(id, cell) === 'push-supported';
+}
 export function rsGet(world, x, y, z) { return world.cells.get(blockKey(x, y, z)) || null; }
 export function containerSignal(container) {
   if (!container) return 0;
@@ -2673,26 +2733,44 @@ export function rsTick(world, ticks = 1) {
         const want = !!c.powered;
         if (want && !c.extended) {
           const d = RS_DIRS[c.facing] || RS_DIRS.east;
-          const line = [];
-          let x = c.x + d[0], y = c.y + d[1], z = c.z + d[2], ok = true;
-          while (rsGet(world, x, y, z) && rsGet(world, x, y, z).type !== 'air') {
-            line.push(rsGet(world, x, y, z));
-            if (line.length > 12 || rsGet(world, x, y, z).type === 'bedrock') { ok = false; break; }
+          const line = [], broken = [];
+          let x = c.x + d[0], y = c.y + d[1], z = c.z + d[2], ok = true, blocker = null;
+          while (true) {
+            const b = rsGet(world, x, y, z);
+            if (!b || b.type === 'air') break;
+            const cls = pistonPushClass(b.type, b);
+            if (cls === 'break') { broken.push(b); break; }
+            if (cls === 'immovable') { ok = false; blocker = b.type; break; }
+            line.push(b);
+            if (line.length > 12) { ok = false; blocker = 'push-limit-12'; break; }
             x += d[0]; y += d[1]; z += d[2];
           }
-          if (ok) { for (const b of [...line].reverse()) {
+          if (!ok) events.push({ type: 'piston-blocked', x: c.x, y: c.y, z: c.z, blocker });
+          else {
+            for (const b of broken) world.cells.delete(blockKey(b.x, b.y, b.z));
+            for (const b of [...line].reverse()) {
               world.cells.delete(blockKey(b.x, b.y, b.z));
               b.x += d[0]; b.y += d[1]; b.z += d[2];
               world.cells.set(blockKey(b.x, b.y, b.z), b); }
-            c.extended = true; events.push({ type: 'piston-extend', pushed: line.length }); }
+            // Rails and carpets pushed off their support break.
+            for (const b of [...line])
+              if (pistonPushClass(b.type, b) === 'push-supported' &&
+                  !rsGet(world, b.x, b.y - 1, b.z)) {
+                world.cells.delete(blockKey(b.x, b.y, b.z)); broken.push(b); }
+            c.extended = true;
+            events.push({ type: 'piston-extend', pushed: line.length - broken.filter((b) => line.includes(b)).length,
+              broken: broken.map((b) => ({ id: b.type, x: b.x, y: b.y, z: b.z, drop: b.type })) }); }
         } else if (!want && c.extended) {
           c.extended = false;
+          let pulled = null;
           if (c.sticky) { const d = RS_DIRS[c.facing] || RS_DIRS.east;
             const b = rsGet(world, c.x + d[0] * 2, c.y + d[1] * 2, c.z + d[2] * 2);
-            if (b) { world.cells.delete(blockKey(b.x, b.y, b.z));
+            // Glazed terracotta, immovable and fragile blocks stay.
+            if (b && pistonCanPull(b.type, b)) {
+              world.cells.delete(blockKey(b.x, b.y, b.z));
               b.x -= d[0]; b.y -= d[1]; b.z -= d[2];
-              world.cells.set(blockKey(b.x, b.y, b.z), b); } }
-          events.push({ type: 'piston-retract' });
+              world.cells.set(blockKey(b.x, b.y, b.z), b); pulled = b.type; } }
+          events.push({ type: 'piston-retract', pulled });
         }
       }
       if (c.type === 'hopper') {
