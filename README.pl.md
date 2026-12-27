@@ -6,7 +6,7 @@
 
 Webowe Bedwars 3D od Antler & Paw Labs. Zagraj: https://antlerpaw.github.io/bedwars/
 
-Zbudowane na [frameworku PawCraft](https://github.com/antlerpaw/pawcraft), wspólnym rdzeniu klonu Minecrafta dla gier Antler & Paw. Vendored `pawcraft.js` w tym repo jest kopią kanonicznego rdzenia PawCraft 0.16.0 bajt w bajt, synchronizowaną narzędziami frameworka, nigdy forkowaną per gra.
+Zbudowane na [frameworku PawCraft](https://github.com/antlerpaw/pawcraft), wspólnym rdzeniu klonu Minecrafta dla gier Antler & Paw. Vendored `pawcraft.js` w tym repo jest kopią kanonicznego rdzenia PawCraft 0.17.0 bajt w bajt, synchronizowaną narzędziami frameworka, nigdy forkowaną per gra.
 
 Bed Wars w stylu Hypixela. Broń swojego łóżka, najpierw rushuj sąsiada, buduj mosty do wysp diamentów po ulepszenia drużyny i na środek po szmaragdy, przebijaj się przez obronę do cudzych łóżek, odradzaj się w 5 sekund, dopóki łóżko żyje, albo raz, jeśli pęknie, gdy jesteś martwy.
 
@@ -58,6 +58,14 @@ Dwa sklepy Hypixela w prawdziwym UI ekwipunku Minecrafta: wycentrowany szary pan
 Wszystkie assety rysowane ręcznie w kodzie, zero grafiki generowanej AI: proceduralne tekstury canvas dla trawy, ziemi, kamienia, desek, liści, piasku i wełny drużyn, gradientowa kopuła nieba ze słońcem, dryfujące kanciaste chmury i gwiazdy w trybach nocnych, warstwowe wyspy z drzewami i kwiatami, szczegółowe łóżka z poduszkami i banerami, kryształy generatorów, awatary z porożami i mieczami, cząsteczki, pop-in bloków i cienie real time, które auto quality może wyłączyć na słabych telefonach.
 
 ## Nowości
+
+- 2026-12-27: PawCraft 0.17.0 zvendorowane bajt-identycznie,
+  aktualizacje sąsiadów płynów w rdzeniu
+  (notifyFluidNeighborUpdate, uspokojony płyn nic nie
+  planuje). Mapy Bedwars nie mają płynu, więc świat płynów w
+  tej pętli jeszcze nie działa, helper jest re-eksportowany
+  na czas, gdy mapa dostanie wodę albo lawę. Pełne 1:1 nie
+  jest deklarowane.
 
 - 2026-12-27: PawCraft 0.16.0 zvendorowane bajt-identycznie,
   podpięcie płynów w pętlę gry w rdzeniu (advanceFluidWorld,

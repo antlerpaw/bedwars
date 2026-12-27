@@ -11,7 +11,7 @@
 //   40      offhand
 // A stack is { id, count, tier? }. An empty slot is null.
 
-export const PAWCRAFT_VERSION = '0.16.0';
+export const PAWCRAFT_VERSION = '0.17.0';
 
 export const HOTBAR_START = 0;
 export const HOTBAR_SIZE = 9;
@@ -2116,19 +2116,26 @@ export function tickFluidFlow(cells, opts = {}) {
 // once per game tick (20 per second); only cells whose
 // scheduled tick arrived act, via tickFluidInteractions,
 // tickFluidFlow and, on water ticks, tickFluidSources for
-// infinite water. New, changed and still-living due cells
-// are rescheduled one rate later, so a flow front advances
-// one cell per rate and decay also steps per rate, never
-// per game tick. Placing or removing fluid goes through
-// setFluidCell, which schedules from the placement tick,
-// like a block update. opts.tickRate overrides as a number
-// or {water, lava}; opts.solid and opts.dimension on the
-// world or per call pass through to the flow step. Returns
-// {tick, due, formed, flowed, decayed, sources} aggregated
-// over opts.ticks game ticks (default 1). Honest gap: due
-// cells reschedule periodically instead of only on neighbour
-// updates, so reacting to a removed wall can be up to one
-// rate early. advanceFluidWorld wires it into a frame loop.
+// infinite water. Neighbour updates drive the schedule, like
+// block updates in the wiki model: a cell is scheduled only
+// when it is placed, when it or a neighbour changed (flowed,
+// decayed, formed a block, became a source), or when the
+// game reports a block change beside it through
+// notifyFluidNeighborUpdate (wall mined or placed, cobble
+// mined). A settled pool schedules nothing and costs no
+// ticks until something beside it changes; a cell already
+// scheduled earlier keeps that tick, never pushed later.
+// Placing or removing fluid goes through setFluidCell, which
+// schedules the cell and notifies its neighbours, so cutting
+// a source starts the trail decaying one rate later.
+// opts.tickRate overrides as a number or {water, lava};
+// opts.solid and opts.dimension on the world or per call pass
+// through to the flow step. Returns {tick, due, formed,
+// flowed, decayed, sources} aggregated over opts.ticks game
+// ticks (default 1). Honest gaps: no update order parity
+// inside one tick, and the game must report solid block
+// changes beside fluid itself. advanceFluidWorld wires it
+// into a frame loop.
 export const FLUID_TICK_RATES = { water: 5, lava: 30, lavaNether: 10 };
 export function fluidTickRate(type, opts = {}) {
   if (typeof opts.tickRate === 'number') return opts.tickRate;
@@ -2145,6 +2152,35 @@ export function createFluidWorld(opts = {}) {
     world.scheduled.set(k, fluidTickRate(cell.type, world));
   return world;
 }
+const FLUID_DIRS6 = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]];
+// Schedule one fluid cell one rate from now, unless it is
+// already scheduled sooner (a pending tick is never delayed).
+function scheduleFluidCell(world, k, rateOpts = {}) {
+  const cell = world.cells.get(k);
+  if (!cell) { world.scheduled.delete(k); return false; }
+  const at = world.tick + fluidTickRate(cell.type, rateOpts);
+  if ((world.scheduled.get(k) ?? Infinity) <= at) return false;
+  world.scheduled.set(k, at);
+  return true;
+}
+// Block update beside fluid: the game calls this when a solid
+// block next to fluid is mined or placed, so the fluid reacts
+// one rate later instead of on a periodic timer. Only the six
+// neighbours of (x, y, z) are considered, the cell itself is
+// not. Returns the cells newly scheduled as {x, y, z, type, at}.
+export function notifyFluidNeighborUpdate(world, x, y, z, opts = {}) {
+  const rateOpts = { dimension: opts.dimension ?? world.dimension,
+    tickRate: opts.tickRate ?? world.tickRate };
+  const scheduled = [];
+  for (const [dx, dy, dz] of FLUID_DIRS6) {
+    const nx = x + dx, ny = y + dy, nz = z + dz;
+    const k = blockKey(nx, ny, nz);
+    if (scheduleFluidCell(world, k, rateOpts))
+      scheduled.push({ x: nx, y: ny, z: nz,
+        type: world.cells.get(k).type, at: world.scheduled.get(k) });
+  }
+  return scheduled;
+}
 export function setFluidCell(world, x, y, z, cell) {
   const k = blockKey(x, y, z);
   if (!cell) { world.cells.delete(k); world.scheduled.delete(k); }
@@ -2153,6 +2189,10 @@ export function setFluidCell(world, x, y, z, cell) {
     world.scheduled.set(k,
       world.tick + fluidTickRate(cell.type, world));
   }
+  // Placement and removal are block updates for the neighbours:
+  // removing a source wakes the trail so it starts decaying,
+  // placing fluid wakes the opposite fluid beside it.
+  notifyFluidNeighborUpdate(world, x, y, z);
   return world;
 }
 export function tickFluidWorld(world, opts = {}) {
@@ -2167,6 +2207,9 @@ export function tickFluidWorld(world, opts = {}) {
     const due = [];
     for (const [k, at] of world.scheduled)
       if (at <= world.tick && world.cells.has(k)) due.push(k);
+    // Due cells leave the schedule before acting; only a
+    // change below puts a cell (or its neighbours) back in.
+    for (const k of due) world.scheduled.delete(k);
     if (!due.length) continue;
     out.due.push(...due.map((k) => ({ ...parseBlockKey(k),
       type: world.cells.get(k).type, tick: world.tick })));
@@ -2187,21 +2230,16 @@ export function tickFluidWorld(world, opts = {}) {
       newSources = src.formed;
       out.sources.push(...newSources);
     }
-    // Reschedule: due cells still alive, plus every cell the
-    // tick created or changed, one rate from now. Formed
-    // blocks and dried cells drop out of the schedule.
-    const touched = new Set(due);
-    for (const f of [...flow.flowed, ...flow.decayed, ...newSources])
-      touched.add(blockKey(f.x, f.y, f.z));
-    for (const k of touched) {
-      const cell = world.cells.get(k);
-      if (cell) world.scheduled.set(k,
-        world.tick + fluidTickRate(cell.type, rateOpts));
-      else world.scheduled.delete(k);
-    }
-    for (const f of out.formed) {
-      const k = blockKey(f.x, f.y, f.z);
-      if (!world.cells.has(k)) world.scheduled.delete(k);
+    // Neighbour-update rescheduling: every cell this tick
+    // changed (flowed into, decayed, formed a block, became a
+    // source) wakes itself if fluid remains and its six
+    // neighbours, one rate from now. A due cell that changed
+    // nothing is not rescheduled, so settled fluid goes quiet.
+    const changed = [...inter.formed, ...flow.formed,
+      ...flow.flowed, ...flow.decayed, ...newSources];
+    for (const f of changed) {
+      scheduleFluidCell(world, blockKey(f.x, f.y, f.z), rateOpts);
+      notifyFluidNeighborUpdate(world, f.x, f.y, f.z, rateOpts);
     }
   }
   out.tick = world.tick;
