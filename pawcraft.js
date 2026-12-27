@@ -11,7 +11,7 @@
 //   40      offhand
 // A stack is { id, count, tier? }. An empty slot is null.
 
-export const PAWCRAFT_VERSION = '0.12.0';
+export const PAWCRAFT_VERSION = '0.13.0';
 
 export const HOTBAR_START = 0;
 export const HOTBAR_SIZE = 9;
@@ -1962,9 +1962,16 @@ export function tickFluidSources(cells, opts = {}) {
 // cell, and entering the opposite fluid resolves by fluidContact
 // instead of placing fluid (flowing lava + water = cobblestone,
 // water + lava source = obsidian, lava falling onto water =
-// stone). New cells do not spread until the next tick. Returns
-// {cells, formed, flowed} with a fresh Map, input intact. Not yet:
-// hole seeking, decay of unsupported flow, per-fluid tick rates.
+// stone). New cells do not spread until the next tick. Decay:
+// a flowing cell with no feeder (no same fluid above and no
+// horizontally adjacent same fluid at a stronger level) weakens
+// by one level per tick and is removed past its max level, so
+// cutting a source makes the trail recede instead of staying
+// forever; sources never decay and a decaying cell does not
+// spread that tick. Returns {cells, formed, flowed, decayed}
+// with a fresh Map, input intact; decayed entries carry the new
+// level, or null when the cell dried up. Not yet: hole seeking,
+// per-fluid tick rates, wiring into the game worlds.
 export function tickFluidFlow(cells, opts = {}) {
   const isSolid = typeof opts.solid === 'function' ? opts.solid
     : (x, y, z) => !!opts.solid?.has(blockKey(x, y, z));
@@ -1973,11 +1980,22 @@ export function tickFluidFlow(cells, opts = {}) {
       : opts.dimension === 'nether' ? 7 : 3);
   const levelOf = (c) => c.source ? 0 : (c.level ?? 1);
   const next = new Map([...cells].map(([k, c]) => [k, { ...c }]));
-  const formed = [], flowed = [], formedKeys = new Set();
+  const formed = [], flowed = [], decayed = [], formedKeys = new Set();
+  const fed = (x, y, z, cell, level) => {
+    const above = cells.get(blockKey(x, y + 1, z));
+    if (above?.type === cell.type) return true;
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const n = cells.get(blockKey(x + dx, y, z + dz));
+      if (n?.type === cell.type && levelOf(n) < level) return true;
+    }
+    return false;
+  };
   const form = (x, y, z, id) => {
     const k = blockKey(x, y, z);
     if (formedKeys.has(k)) return;
     formedKeys.add(k); next.delete(k);
+    const di = decayed.findIndex((d) => d.x === x && d.y === y && d.z === z);
+    if (di >= 0) decayed.splice(di, 1);
     const rule = id === 'obsidian' ? 'water-on-lava-source'
       : id === 'stone' ? 'lava-from-above-on-water' : 'flowing-lava-meets-water';
     formed.push({ x, y, z, id, rule });
@@ -1995,10 +2013,22 @@ export function tickFluidFlow(cells, opts = {}) {
   };
   for (const [k, cell] of cells) {
     if (cell.type !== 'water' && cell.type !== 'lava') continue;
+    if (formedKeys.has(k)) continue; // already turned to solid
     const { x, y, z } = parseBlockKey(k), level = levelOf(cell);
     const below = cells.get(blockKey(x, y - 1, z));
     if (below && below.type !== cell.type) {
       form(x, y - 1, z, fluidContact(below, cell, { fromAbove: true }));
+      continue;
+    }
+    if (!cell.source && !fed(x, y, z, cell, level)) {
+      const weaker = level + 1;
+      if (weaker > maxFor(cell.type)) {
+        next.delete(k);
+        decayed.push({ x, y, z, type: cell.type, level: null });
+      } else {
+        next.set(k, { ...cell, level: weaker });
+        decayed.push({ x, y, z, type: cell.type, level: weaker });
+      }
       continue;
     }
     if (!below && !isSolid(x, y - 1, z)) {
@@ -2016,7 +2046,7 @@ export function tickFluidFlow(cells, opts = {}) {
       else place(nx, y, nz, cell.type, nl, false);
     }
   }
-  return { cells: next, formed, flowed };
+  return { cells: next, formed, flowed, decayed };
 }
 export function fireSpreadChance(opts = {}) {
   if (opts.rain) return 0;

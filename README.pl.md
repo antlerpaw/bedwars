@@ -6,7 +6,7 @@
 
 Webowe Bedwars 3D od Antler & Paw Labs. Zagraj: https://antlerpaw.github.io/bedwars/
 
-Zbudowane na [frameworku PawCraft](https://github.com/antlerpaw/pawcraft), wspólnym rdzeniu klonu Minecrafta dla gier Antler & Paw. Vendored `pawcraft.js` w tym repo jest kopią kanonicznego rdzenia PawCraft 0.12.0 bajt w bajt, synchronizowaną narzędziami frameworka, nigdy forkowaną per gra.
+Zbudowane na [frameworku PawCraft](https://github.com/antlerpaw/pawcraft), wspólnym rdzeniu klonu Minecrafta dla gier Antler & Paw. Vendored `pawcraft.js` w tym repo jest kopią kanonicznego rdzenia PawCraft 0.13.0 bajt w bajt, synchronizowaną narzędziami frameworka, nigdy forkowaną per gra.
 
 Bed Wars w stylu Hypixela. Broń swojego łóżka, najpierw rushuj sąsiada, buduj mosty do wysp diamentów po ulepszenia drużyny i na środek po szmaragdy, przebijaj się przez obronę do cudzych łóżek, odradzaj się w 5 sekund, dopóki łóżko żyje, albo raz, jeśli pęknie, gdy jesteś martwy.
 
