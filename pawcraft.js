@@ -1,4 +1,4 @@
-// PawCraft 0.21.0
+// PawCraft 0.23.0
 // Common Minecraft clone framework for Antler & Paw derived games.
 // Hand coded, no dependencies, no copied Minecraft assets, textures or code.
 // Mechanics follow the public wiki descriptions linked in README.md.
@@ -11,7 +11,7 @@
 //   40      offhand
 // A stack is { id, count, tier? }. An empty slot is null.
 
-export const PAWCRAFT_VERSION = '0.22.0';
+export const PAWCRAFT_VERSION = '0.23.0';
 
 export const HOTBAR_START = 0;
 export const HOTBAR_SIZE = 9;
@@ -1931,6 +1931,147 @@ export function advanceLingeringCloud(cloud, dtSeconds, entities = [],
   if (ticks > maxTicks) { ticks = maxTicks; cloud.frameAcc = 0; }
   else cloud.frameAcc -= ticks;
   return { ticks, ...tickLingeringCloud(cloud, ticks, entities) };
+}
+// Tipped arrows (0.23.0, wiki Tipped Arrow page, Java model):
+// 8 plain arrows around 1 lingering potion craft 8 tipped arrows
+// carrying that effect. On hit a timed effect lasts 1/8 of the
+// drinkable potion duration, rounded down to whole ticks, and bow
+// power does not change it; instant effects land at full potency.
+// An arrow stuck in the ground loses its effect after 600 ticks
+// (30 s). Different effects are different item ids, so they never
+// stack together; same effect stacks like a plain arrow (64).
+export const TIPPED_ARROW_COUNT = 8;
+export const TIPPED_ARROW_FRACTION = 1 / 8;
+export const TIPPED_ARROW_GROUND_TICKS = 600;
+export function tippedArrowId(potionId) {
+  if (!/^lingering_.+/.test(potionId || '')) return null;
+  return 'tipped_arrow_' + potionId.slice('lingering_'.length);
+}
+export function tippedArrowEffect(effect, opts = {}) {
+  if (!effect) return null;
+  if (effect.instant) return { id: effect.id || null,
+    amplifier: effect.amplifier || 0, instant: true,
+    potency: effect.potency ?? 1, scale: 1 };
+  const ticks = Math.floor((effect.seconds || 0) * 20 *
+    TIPPED_ARROW_FRACTION);
+  if (ticks <= 0) return null;
+  return { id: effect.id || null, amplifier: effect.amplifier || 0,
+    seconds: ticks / 20, ticks, scale: TIPPED_ARROW_FRACTION };
+}
+// craftTippedArrows(potionId, arrowCount) or a 9 slot grid with the
+// lingering potion in the centre (slot 4) and arrows around it.
+export function craftTippedArrows(potionOrGrid, arrowCount = 8) {
+  let potionId = potionOrGrid, arrows = arrowCount;
+  if (Array.isArray(potionOrGrid)) {
+    potionId = potionOrGrid[4];
+    arrows = potionOrGrid.filter((id, i) => i !== 4 && id === 'arrow')
+      .length;
+    if (potionOrGrid.some((id, i) => i !== 4 && id && id !== 'arrow'))
+      return null;
+  }
+  const id = tippedArrowId(potionId);
+  if (!id || !(arrows >= TIPPED_ARROW_COUNT)) return null;
+  return { id, count: TIPPED_ARROW_COUNT,
+    consumedArrows: TIPPED_ARROW_COUNT, consumedPotion: 1,
+    effectId: potionId.slice('lingering_'.length) };
+}
+export function createTippedArrow(effect, pos = { x: 0, y: 0, z: 0 }) {
+  return { id: 'tipped_arrow', effect: effect || null,
+    pos: { ...pos }, inGround: false, groundTicks: 0 };
+}
+// Stuck arrows fade: after 600 ground ticks the tip is plain again.
+export function tickTippedArrow(arrow, ticks = 1) {
+  let effectLost = false;
+  if (arrow.inGround && arrow.effect) {
+    arrow.groundTicks = (arrow.groundTicks || 0) +
+      Math.max(0, Math.floor(Number(ticks) || 0));
+    if (arrow.groundTicks >= TIPPED_ARROW_GROUND_TICKS) {
+      arrow.effect = null; effectLost = true;
+    }
+  }
+  return { effectLost, effect: arrow.effect,
+    groundTicks: arrow.groundTicks || 0 };
+}
+// Hit: apply the 1/8 effect to target stats (timed) and report it;
+// instant effects are reported at full potency for the game to land.
+export function hitTippedArrow(arrow, targetStats = null, opts = {}) {
+  const applied = tippedArrowEffect(arrow?.effect, opts);
+  if (applied && targetStats && !applied.instant && applied.id)
+    applyEffect(targetStats, applied.id, applied.seconds,
+      applied.amplifier);
+  return applied;
+}
+// Brick Pass cosmetics (0.23.0, DAO cosmetic pass): a free earn-only
+// season track shared by the derived games. Every reward is an own
+// cosmetic (trail, hat, bed blanket, aura, banner, emote) with
+// gameplay:false and price:null. There is no purchase, no premium
+// lane and no lootbox: XP comes only from playing, and a bought or
+// random source is refused. Equipping is per slot, claimed only.
+export const BRICK_PASS_XP_SOURCES = { match_played: 20,
+  match_won: 50, quest_done: 30, bed_broken: 15,
+  island_milestone: 40, boss_down: 60 };
+const brickCosmetic = (id, slot, name) => ({ id, slot, name,
+  gameplay: false, price: null, own: true });
+export const BRICK_PASS_TIERS = [
+  { tier: 1, xp: 0, cosmetic: brickCosmetic('brick_trail_spark', 'trail', 'Brick Spark Trail') },
+  { tier: 2, xp: 100, cosmetic: brickCosmetic('paw_cap_brick', 'hat', 'Brick Paw Cap') },
+  { tier: 3, xp: 250, cosmetic: brickCosmetic('bed_blanket_moss', 'bed', 'Moss Bed Blanket') },
+  { tier: 4, xp: 450, cosmetic: brickCosmetic('aura_kiln_ember', 'aura', 'Kiln Ember Aura') },
+  { tier: 5, xp: 700, cosmetic: brickCosmetic('banner_antler_brick', 'banner', 'Antler Brick Banner') },
+  { tier: 6, xp: 1000, cosmetic: brickCosmetic('trail_pawprints_glow', 'trail', 'Glow Pawprint Trail') },
+  { tier: 7, xp: 1350, cosmetic: brickCosmetic('hat_deer_antler_brick', 'hat', 'Antler Brick Hat') },
+  { tier: 8, xp: 1750, cosmetic: brickCosmetic('emote_brick_stack', 'emote', 'Brick Stack Emote') },
+  { tier: 9, xp: 2200, cosmetic: brickCosmetic('aura_kintsugi_gold', 'aura', 'Kintsugi Gold Aura') },
+  { tier: 10, xp: 2700, cosmetic: brickCosmetic('bed_blanket_star_brick', 'bed', 'Star Brick Bed Blanket') },
+];
+export function createBrickPass(opts = {}) {
+  return { season: opts.season || 'brick-1',
+    xp: Math.max(0, Math.floor(opts.xp || 0)),
+    claimed: [...(opts.claimed || [])],
+    equipped: { ...(opts.equipped || {}) } };
+}
+export function brickPassTier(passOrXp) {
+  const xp = typeof passOrXp === 'number' ? passOrXp
+    : (passOrXp?.xp || 0);
+  let tier = 0;
+  for (const t of BRICK_PASS_TIERS) if (xp >= t.xp) tier = t.tier;
+  return tier;
+}
+export function awardBrickPassXp(pass, source) {
+  const gained = BRICK_PASS_XP_SOURCES[source] || 0;
+  const before = brickPassTier(pass);
+  pass.xp += gained;
+  const tier = brickPassTier(pass);
+  const unlocked = BRICK_PASS_TIERS
+    .filter((t) => t.tier > before && t.tier <= tier)
+    .map((t) => t.cosmetic.id);
+  return { gained, xp: pass.xp, tier, unlocked,
+    refused: gained === 0 };
+}
+export function claimBrickPassTier(pass, tier) {
+  const row = BRICK_PASS_TIERS.find((t) => t.tier === tier);
+  if (!row || pass.xp < row.xp || pass.claimed.includes(tier))
+    return null;
+  pass.claimed.push(tier);
+  return row.cosmetic;
+}
+export function brickPassCosmetics(pass) {
+  return BRICK_PASS_TIERS.map((t) => ({ ...t.cosmetic,
+    tier: t.tier, xp: t.xp, unlocked: pass.xp >= t.xp,
+    claimed: pass.claimed.includes(t.tier),
+    equipped: pass.equipped[t.cosmetic.slot] === t.cosmetic.id }));
+}
+export function equipCosmetic(pass, cosmeticId) {
+  const row = BRICK_PASS_TIERS.find(
+    (t) => t.cosmetic.id === cosmeticId);
+  if (!row || !pass.claimed.includes(row.tier)) return null;
+  pass.equipped[row.cosmetic.slot] = cosmeticId;
+  return row.cosmetic;
+}
+export function unequipCosmetic(pass, slot) {
+  const had = pass.equipped[slot] || null;
+  delete pass.equipped[slot];
+  return had;
 }
 // Potion of Freezing lasts 0:45, lingering 0:11, arrow 0:05 (wiki).
 export const FREEZING_POTION_SECONDS = 45;
