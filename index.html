@@ -2678,4 +2678,14 @@ updateHud();
 @media(pointer:coarse){#bugbtn{left:8px;top:104px;width:44px;height:44px;font-size:21px}}</style>
 <script src="sfx.js"></script><script src="music.js"></script><script src="live2d.js"></script>
 <a href="sz.html" aria-label="SZ" style="position:fixed;left:8px;bottom:8px;z-index:99999;background:#111;color:#8f8;border:1px solid #8f8;border-radius:8px;padding:4px 8px;font:14px monospace;text-decoration:none">PL/EN/SZ</a>
+<!-- Brick Pass cosmetics: shared PawLocker loadout (skin/build blueprint/banner/trail/emote/style), earned only, no real money -->
+<style>#hotbar{border-color:var(--paw-accent,#ec4899)!important;box-shadow:0 0 12px var(--paw-trail,#ec4899)}.slot.sel{outline-color:var(--paw-accent,#ec4899)}#top{border-color:var(--paw-banner,#ec4899)}#paw-blueprint{position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:9998;pointer-events:none;background:rgba(10,6,24,.88);color:#fff;border:2px solid var(--paw-banner,#ec4899);border-radius:999px;padding:4px 12px;font:700 12px system-ui,sans-serif;max-width:92vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}</style>
+<div id="paw-blueprint" aria-label="Equipped build blueprint"></div>
+<script src="../pawverse/locker.js" data-game="bedwars"></script>
+<script>
+(function(){function show(){var b=window.PawLocker&&PawLocker.loadout().build,el=document.getElementById('paw-blueprint');
+el.textContent=b?('\uD83E\uDDF1 '+b.name):'\uD83E\uDDF1 Brick Pass: no blueprint equipped';
+if(b)el.style.borderColor=b.color;}
+show();addEventListener('storage',show);setInterval(show,2000);})();
+</script>
 </body></html>
