@@ -216,6 +216,11 @@ input,select{width:100%;padding:11px;margin:5px 0;border:2px solid #333;border-r
  #msg{bottom:118px;font-size:13px;padding:0 212px 0 158px}
  #resBar{left:calc(50% - 36px);font-size:11px;padding:3px 8px}
  #btnPadMode{left:56px;bottom:152px}
+ /* hotbar slot 9 was under SNEAK: 40px slots shifted 18px left end at
+    x550 on 740 wide, 54px pad grid starts at x558, joystick ends x150 */
+ #hotbar{left:calc(50% - 18px)}.slot{width:40px;height:40px}
+ #padBtns{right:14px;grid-template-columns:repeat(3,54px);grid-template-rows:repeat(3,54px)}
+ #btnJump{width:60px;height:60px}
 }
 @media(max-height:500px){#mascotWrap,#oguriMascot{display:none!important}}
 @media(max-height:520px){
