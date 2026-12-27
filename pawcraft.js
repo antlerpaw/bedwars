@@ -11,7 +11,7 @@
 //   40      offhand
 // A stack is { id, count, tier? }. An empty slot is null.
 
-export const PAWCRAFT_VERSION = '0.13.0';
+export const PAWCRAFT_VERSION = '0.14.0';
 
 export const HOTBAR_START = 0;
 export const HOTBAR_SIZE = 9;
@@ -1968,10 +1968,19 @@ export function tickFluidSources(cells, opts = {}) {
 // by one level per tick and is removed past its max level, so
 // cutting a source makes the trail recede instead of staying
 // forever; sources never decay and a decaying cell does not
-// spread that tick. Returns {cells, formed, flowed, decayed}
-// with a fresh Map, input intact; decayed entries carry the new
-// level, or null when the cell dried up. Not yet: hole seeking,
-// per-fluid tick rates, wiring into the game worlds.
+// spread that tick. Hole seeking (wiki slope model): before
+// spreading sideways, each direction is scored by the shortest
+// horizontal path, around corners and walls, to a hole, a cell
+// whose below is neither solid nor the same fluid. Water looks
+// 4 blocks ahead, lava 2 in the overworld and 4 in the nether
+// (opts.holeSeek as a number or {water, lava} overrides). When
+// any hole is in range only the directions tied for the closest
+// hole receive fluid, so a stream bends toward a drop instead
+// of spreading evenly; with no hole in range it spreads to
+// every open side as before. Returns {cells, formed, flowed,
+// decayed} with a fresh Map, input intact; decayed entries
+// carry the new level, or null when the cell dried up. Not
+// yet: per-fluid tick rates, wiring into the game worlds.
 export function tickFluidFlow(cells, opts = {}) {
   const isSolid = typeof opts.solid === 'function' ? opts.solid
     : (x, y, z) => !!opts.solid?.has(blockKey(x, y, z));
@@ -1979,6 +1988,44 @@ export function tickFluidFlow(cells, opts = {}) {
     : opts.maxLevel?.[type] ?? (type === 'water' ? 7
       : opts.dimension === 'nether' ? 7 : 3);
   const levelOf = (c) => c.source ? 0 : (c.level ?? 1);
+  const holeSeekFor = (type) => typeof opts.holeSeek === 'number' ? opts.holeSeek
+    : opts.holeSeek?.[type] ?? (type === 'water' ? 4
+      : opts.dimension === 'nether' ? 4 : 2);
+  // Shortest path from a candidate cell to a hole at the same y,
+  // counting the candidate as step 1, or Infinity when no hole is
+  // within the seek range. The search walks around walls through
+  // empty or same-fluid cells; opposite fluid is never walked
+  // through, since entering it forms a block instead.
+  const slopeDistance = (sx, y, sz, type, ox, oz) => {
+    const range = holeSeekFor(type);
+    if (range < 1) return Infinity;
+    const isHole = (x, z) => {
+      if (isSolid(x, y - 1, z)) return false;
+      const below = cells.get(blockKey(x, y - 1, z));
+      return !below || below.type !== type;
+    };
+    // The spreading cell itself is never walked back through, or
+    // every direction would find the hole behind the source.
+    const seen = new Set([blockKey(sx, y, sz), blockKey(ox, y, oz)]);
+    let frontier = [[sx, sz]];
+    for (let step = 1; step <= range; step++) {
+      const nextFrontier = [];
+      for (const [x, z] of frontier) {
+        if (isHole(x, z)) return step;
+        if (step === range) continue;
+        for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nx = x + dx, nz = z + dz, nk = blockKey(nx, y, nz);
+          if (seen.has(nk) || isSolid(nx, y, nz)) continue;
+          const n = cells.get(nk);
+          if (n && n.type !== type) continue;
+          seen.add(nk); nextFrontier.push([nx, nz]);
+        }
+      }
+      frontier = nextFrontier;
+      if (!frontier.length) break;
+    }
+    return Infinity;
+  };
   const next = new Map([...cells].map(([k, c]) => [k, { ...c }]));
   const formed = [], flowed = [], decayed = [], formedKeys = new Set();
   const fed = (x, y, z, cell, level) => {
@@ -2037,9 +2084,17 @@ export function tickFluidFlow(cells, opts = {}) {
     }
     const nl = level + 1;
     if (nl > maxFor(cell.type)) continue;
+    const sides = [];
     for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
       const nx = x + dx, nz = z + dz;
       if (isSolid(nx, y, nz)) continue;
+      sides.push({ nx, nz, slope: slopeDistance(nx, y, nz, cell.type, x, z) });
+    }
+    // Hole seeking: with a hole in range, only the directions
+    // tied for the closest one get fluid this tick.
+    const closest = Math.min(...sides.map((s) => s.slope));
+    for (const { nx, nz, slope } of sides) {
+      if (slope !== closest) continue;
       const target = cells.get(blockKey(nx, y, nz));
       if (target && target.type !== cell.type)
         form(nx, y, nz, fluidContact(target, cell));
