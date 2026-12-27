@@ -57,6 +57,15 @@ All assets are hand drawn in code, no AI generated graphics: procedural canvas t
 
 ## News
 
+- 2026-12-27: PawCraft 0.21.0 vendored byte-identical, brewing
+  stand timing and fuel in the core (createBrewingStand,
+  tickBrewingStand, advanceBrewingStand): 400 ticks per brew,
+  up to 3 bottles share 1 ingredient, 20 fuel charges per blaze
+  powder spent only on brew start, idle burns nothing. Helpers
+  re-exported from logic.mjs and covered by tests. Honest gap:
+  no brewing stand is wired into the Bedwars map or UI yet, full
+  1:1 is not claimed.
+
 - 2026-12-27: PawCraft 0.17.0 vendored byte-identical, fluid
   neighbour updates in the core (notifyFluidNeighborUpdate,
   settled fluid schedules nothing). Bedwars maps have no

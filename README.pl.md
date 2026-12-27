@@ -59,6 +59,16 @@ Wszystkie assety rysowane ręcznie w kodzie, zero grafiki generowanej AI: proced
 
 ## Nowości
 
+- 2026-12-27: PawCraft 0.21.0 zvendorowane bajt-identycznie,
+  czas i paliwo stojaka alchemicznego w rdzeniu
+  (createBrewingStand, tickBrewingStand, advanceBrewingStand):
+  400 tickow na warzenie, do 3 butelek dzieli 1 skladnik, 20
+  ladunkow paliwa z 1 proszku blaze wydawanych tylko przy
+  starcie, spoczynek nic nie pali. Helpery re-eksportowane z
+  logic.mjs i pokryte testami. Uczciwa luka: stojak nie jest
+  jeszcze wpiety w mape ani UI Bedwars, pelne 1:1 nie jest
+  deklarowane.
+
 - 2026-12-27: PawCraft 0.17.0 zvendorowane bajt-identycznie,
   aktualizacje sąsiadów płynów w rdzeniu
   (notifyFluidNeighborUpdate, uspokojony płyn nic nie

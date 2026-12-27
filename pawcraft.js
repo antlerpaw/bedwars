@@ -1,4 +1,4 @@
-// PawCraft 0.20.0
+// PawCraft 0.21.0
 // Common Minecraft clone framework for Antler & Paw derived games.
 // Hand coded, no dependencies, no copied Minecraft assets, textures or code.
 // Mechanics follow the public wiki descriptions linked in README.md.
@@ -11,7 +11,7 @@
 //   40      offhand
 // A stack is { id, count, tier? }. An empty slot is null.
 
-export const PAWCRAFT_VERSION = '0.20.0';
+export const PAWCRAFT_VERSION = '0.21.0';
 
 export const HOTBAR_START = 0;
 export const HOTBAR_SIZE = 9;
@@ -1738,6 +1738,80 @@ export function brewPotion(current, ingredient) {
   if (current === 'water' && ingredient === 'fermented_spider_eye') return 'weakness';
   if (current !== 'awkward' && !['redstone','glowstone','gunpowder'].includes(ingredient)) return current;
   return BREW_RECIPES[ingredient] || current;
+}
+// Brewing stand timing and fuel (0.21.0, wiki Brewing Stand page):
+// one brew takes 20 seconds (400 game ticks) and processes up to
+// three bottles at once for one ingredient. Blaze powder is fuel:
+// one powder gives 20 brew charges, a charge is spent only when a
+// brew actually starts, and an idle stand burns nothing. Bottles
+// are potion ids (or null); ingredient and fuel are stacks.
+export const BREW_TICKS = 400;
+export const BREW_FUEL_PER_POWDER = 20;
+export const BREW_BOTTLE_SLOTS = 3;
+export function createBrewingStand(opts = {}) {
+  const bottles = Array.from({ length: BREW_BOTTLE_SLOTS },
+    (_, i) => (opts.bottles || [])[i] || null);
+  return { bottles, ingredient: opts.ingredient || null,
+    fuel: opts.fuel || null, fuelCharges: opts.fuelCharges || 0,
+    brewTicks: 0, brewingId: null, frameAcc: 0 };
+}
+export function brewingStandCanBrew(stand) {
+  if (!stand?.ingredient?.id || !(stand.ingredient.count > 0)) return false;
+  return stand.bottles.some((b) => b &&
+    brewPotion(b, stand.ingredient.id) !== b);
+}
+function brewHasFuel(stand) {
+  return stand.fuelCharges > 0 ||
+    (stand.fuel?.id === 'blaze_powder' && stand.fuel.count > 0);
+}
+// Advance the stand by whole game ticks. Returns counts plus state.
+// Removing or swapping the ingredient, or emptying every valid
+// bottle, resets progress; the spent fuel charge is not refunded.
+export function tickBrewingStand(stand, ticks = 1) {
+  let left = Math.max(0, Math.floor(Number(ticks) || 0));
+  let brewed = 0, started = 0;
+  while (left > 0) {
+    if (stand.brewingId && stand.brewingId !== stand.ingredient?.id) {
+      stand.brewTicks = 0; stand.brewingId = null; // swap restarts
+    }
+    if (!brewingStandCanBrew(stand)) {
+      stand.brewTicks = 0; stand.brewingId = null; break;
+    }
+    if (!stand.brewingId) {
+      if (!brewHasFuel(stand)) break;
+      if (stand.fuelCharges <= 0) {
+        stand.fuel.count -= 1;
+        if (stand.fuel.count <= 0) stand.fuel = null;
+        stand.fuelCharges += BREW_FUEL_PER_POWDER;
+      }
+      stand.fuelCharges -= 1;
+      stand.brewingId = stand.ingredient.id;
+      stand.brewTicks = 0; started += 1;
+    }
+    const step = Math.min(left, BREW_TICKS - stand.brewTicks);
+    stand.brewTicks += step; left -= step;
+    if (stand.brewTicks >= BREW_TICKS) {
+      const id = stand.brewingId;
+      stand.bottles = stand.bottles.map(
+        (b) => (b ? brewPotion(b, id) : null));
+      stand.ingredient.count -= 1;
+      if (stand.ingredient.count <= 0) stand.ingredient = null;
+      stand.brewTicks = 0; stand.brewingId = null; brewed += 1;
+    }
+  }
+  return { brewed, started, brewing: !!stand.brewingId,
+    brewTicks: stand.brewTicks, brewTotal: BREW_TICKS,
+    fuelCharges: stand.fuelCharges };
+}
+// Frame-loop wiring: dt seconds to 20 TPS game ticks, hitch capped.
+export function advanceBrewingStand(stand, dtSeconds, opts = {}) {
+  const dt = Number.isFinite(dtSeconds) && dtSeconds > 0 ? dtSeconds : 0;
+  stand.frameAcc = (stand.frameAcc || 0) + dt * 20;
+  const maxTicks = Math.max(1, opts.maxTicks ?? 5);
+  let ticks = Math.floor(stand.frameAcc + 1e-9);
+  if (ticks > maxTicks) { ticks = maxTicks; stand.frameAcc = 0; }
+  else stand.frameAcc -= ticks;
+  return { ticks, ...tickBrewingStand(stand, ticks) };
 }
 // Potion of Freezing lasts 0:45, lingering 0:11, arrow 0:05 (wiki).
 export const FREEZING_POTION_SECONDS = 45;
