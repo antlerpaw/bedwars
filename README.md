@@ -2,7 +2,7 @@
 
 Web 3D Bedwars by Antler & Paw Labs. Play: https://antlerpaw.github.io/bedwars/
 
-Built on the [PawCraft framework](https://github.com/antlerpaw/pawcraft), the shared Minecraft clone core for Antler & Paw games. The vendored `pawcraft.js` in this repo is a byte-identical copy of the canonical PawCraft 0.2.1 core, synced with the framework tools, never forked per game.
+Built on the [PawCraft framework](https://github.com/antlerpaw/pawcraft), the shared Minecraft clone core for Antler & Paw games. The vendored `pawcraft.js` in this repo is a byte-identical copy of the canonical PawCraft 0.10.0 core, synced with the framework tools, never forked per game.
 
 Hypixel style Bed Wars. Protect your bed, first rush your neighbour, bridge to diamond islands for team upgrades and to the middle for emeralds, break enemy beds through their defense, respawn in 5 seconds while your bed lives, or once if it breaks while you are dead.
 
@@ -55,6 +55,16 @@ All assets are hand drawn in code, no AI generated graphics: procedural canvas t
 
 ## News
 
+- 2026-12-27: PawCraft 0.10.0 synced byte-identical (core, UI
+  and CSS) and tickMovement wired into the local player loop:
+  Ctrl sprint and Shift sneak at wiki speeds, sneak edge guard
+  for bridging, lower sneak eye height, fall damage from the
+  fall peak bypassing armor, step assist, knockback as external
+  velocity, Speed and Jump potions and trap slowness as
+  multipliers. Fluid contact rules (cobble, obsidian, stone)
+  live in the shared core. Honest gaps: Bedwars maps have no
+  water to swim in, bots keep their own steering, full 1:1
+  Hypixel is not claimed.
 - 2026-12-25: PawCraft 0.2.1 synced. Storage-only spending, tier-aware fit checks, shift-click armor equip with swap, armor slot validation in core, and shift-craft until ingredients or space run out, Java style.
 
 - 2026-12-25: Hypixel 1:1 slice, death, bed, generators and combat.

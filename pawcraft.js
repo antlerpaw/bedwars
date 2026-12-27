@@ -1,4 +1,4 @@
-// PawCraft 0.2.1
+// PawCraft 0.9.0
 // Common Minecraft clone framework for Antler & Paw derived games.
 // Hand coded, no dependencies, no copied Minecraft assets, textures or code.
 // Mechanics follow the public wiki descriptions linked in README.md.
@@ -11,7 +11,7 @@
 //   40      offhand
 // A stack is { id, count, tier? }. An empty slot is null.
 
-export const PAWCRAFT_VERSION = '0.2.1';
+export const PAWCRAFT_VERSION = '0.10.0';
 
 export const HOTBAR_START = 0;
 export const HOTBAR_SIZE = 9;
@@ -879,6 +879,7 @@ export function createKeyState(target) {
         z: (keys.has('KeyS') ? 1 : 0) - (keys.has('KeyW') ? 1 : 0),
         jump: keys.has('Space'),
         sneak: keys.has('ShiftLeft') || keys.has('ShiftRight'),
+        sprint: keys.has('ControlLeft') || keys.has('ControlRight'),
       };
     },
     destroy() {
@@ -908,6 +909,1254 @@ export function pointerLockHelper(element) {
   };
 }
 
+// ------------------------------------------------------- physics / raycast / mining
+// Shared voxel body helpers (DAO #431). Positions are feet-center for
+// bodies and integer cell corners for blocks: block cell (x,y,z) fills
+// [x,x+1] x [y,y+1] x [z,z+1]. Games with center-based block coords
+// convert at their edge, the math here stays one convention.
+
+export const PLAYER_WIDTH = 0.6;
+export const PLAYER_HEIGHT = 1.8;
+export const PLAYER_EYE_HEIGHT = 1.62;
+export const REACH_SURVIVAL = 3.0;
+export const REACH_CREATIVE = 4.5;
+export const GRAVITY = 32; // blocks per second squared, game tuned
+export const TERMINAL_VELOCITY = 55;
+
+export function playerAABB(pos, opts = {}) {
+  const w = opts.width ?? PLAYER_WIDTH;
+  const h = opts.height ?? PLAYER_HEIGHT;
+  const half = w / 2;
+  return {
+    min: { x: pos.x - half, y: pos.y, z: (pos.z || 0) - half },
+    max: { x: pos.x + half, y: pos.y + h, z: (pos.z || 0) + half },
+    width: w, height: h,
+  };
+}
+
+export function blockAABB(cell) {
+  return {
+    min: { x: cell.x, y: cell.y, z: cell.z },
+    max: { x: cell.x + 1, y: cell.y + 1, z: cell.z + 1 },
+    width: 1, height: 1,
+  };
+}
+
+export function aabbIntersects(a, b) {
+  return a.min.x < b.max.x && a.max.x > b.min.x &&
+    a.min.y < b.max.y && a.max.y > b.min.y &&
+    a.min.z < b.max.z && a.max.z > b.min.z;
+}
+
+export function eyePosition(pos, eyeHeight = PLAYER_EYE_HEIGHT) {
+  return { x: pos.x, y: pos.y + eyeHeight, z: pos.z || 0 };
+}
+
+// Yaw 0 faces -Z, positive pitch looks up. Returns a unit vector.
+export function lookDirection(yaw = 0, pitch = 0) {
+  const cp = Math.cos(pitch);
+  return { x: -Math.sin(yaw) * cp, y: Math.sin(pitch), z: -Math.cos(yaw) * cp };
+}
+
+// Voxel raycast, Amanatides and Woo DDA. isSolid(x,y,z) answers for
+// integer cells. Returns {x,y,z,normal,distance,point} for the first
+// solid cell within maxDist, or null. Starting inside a solid cell
+// returns that cell with a zero normal and distance 0.
+export function voxelRaycast(origin, dir, maxDist, isSolid) {
+  const len = Math.hypot(dir.x, dir.y, dir.z || 0);
+  if (!len || !(maxDist >= 0)) return null;
+  const d = { x: dir.x / len, y: dir.y / len, z: (dir.z || 0) / len };
+  let cell = {
+    x: Math.floor(origin.x), y: Math.floor(origin.y), z: Math.floor(origin.z || 0),
+  };
+  if (isSolid(cell.x, cell.y, cell.z)) {
+    return { ...cell, normal: { x: 0, y: 0, z: 0 }, distance: 0,
+      point: { x: origin.x, y: origin.y, z: origin.z || 0 } };
+  }
+  const step = {}, tDelta = {}, tMax = {};
+  for (const axis of ['x', 'y', 'z']) {
+    const o = axis === 'z' ? (origin.z || 0) : origin[axis];
+    if (d[axis] > 0) {
+      step[axis] = 1; tDelta[axis] = 1 / d[axis];
+      tMax[axis] = (cell[axis] + 1 - o) * tDelta[axis];
+    } else if (d[axis] < 0) {
+      step[axis] = -1; tDelta[axis] = -1 / d[axis];
+      tMax[axis] = (o - cell[axis]) * tDelta[axis];
+    } else {
+      step[axis] = 0; tDelta[axis] = Infinity; tMax[axis] = Infinity;
+    }
+  }
+  let normal = { x: 0, y: 0, z: 0 };
+  let t = 0;
+  while (t <= maxDist) {
+    const axis = tMax.x <= tMax.y && tMax.x <= tMax.z ? 'x'
+      : tMax.y <= tMax.z ? 'y' : 'z';
+    t = tMax[axis];
+    if (t > maxDist) return null;
+    cell = { ...cell, [axis]: cell[axis] + step[axis] };
+    normal = { x: 0, y: 0, z: 0, [axis]: -step[axis] };
+    tMax[axis] += tDelta[axis];
+    if (isSolid(cell.x, cell.y, cell.z)) {
+      return { ...cell, normal, distance: t, point: {
+        x: origin.x + d.x * t, y: origin.y + d.y * t, z: (origin.z || 0) + d.z * t,
+      } };
+    }
+  }
+  return null;
+}
+
+// True when a block may land on the face a raycast hit: target cell
+// empty and not intersecting the player body (when a body is given).
+export function canPlaceBlock(hit, isSolid, bodyPos, bodyOpts) {
+  const target = placementTarget(hit);
+  if (!target) return false;
+  if (isSolid && isSolid(target.x, target.y, target.z)) return false;
+  if (bodyPos && aabbIntersects(blockAABB(target), playerAABB(bodyPos, bodyOpts))) {
+    return false;
+  }
+  return true;
+}
+
+// Axis separated voxel collision. body: {pos, vel, onGround} with pos
+// at feet-center; vel is blocks per second. Gravity applies unless
+// opts.gravity is 0. Mutates and returns body; blocked axes zero vel.
+export function stepPhysics(body, dt, isSolid, opts = {}) {
+  const gravity = opts.gravity ?? GRAVITY;
+  body.vel.y = Math.max(body.vel.y - gravity * dt, -TERMINAL_VELOCITY);
+  body.onGround = false;
+  for (const axis of ['x', 'z', 'y']) {
+    const delta = body.vel[axis] * dt;
+    if (!delta) continue;
+    body.pos[axis] += delta;
+    const box = playerAABB(body.pos, opts);
+    const min = { x: Math.floor(box.min.x), y: Math.floor(box.min.y), z: Math.floor(box.min.z) };
+    const max = { x: Math.floor(box.max.x - 1e-9), y: Math.floor(box.max.y - 1e-9), z: Math.floor(box.max.z - 1e-9) };
+    let hit = null;
+    for (let x = min.x; x <= max.x && !hit; x++)
+      for (let y = min.y; y <= max.y && !hit; y++)
+        for (let z = min.z; z <= max.z && !hit; z++)
+          if (isSolid(x, y, z)) hit = { x, y, z };
+    if (!hit) continue;
+    const half = (opts.width ?? PLAYER_WIDTH) / 2;
+    if (axis === 'y') {
+      if (delta < 0) { body.pos.y = hit.y + 1; body.onGround = true; }
+      else body.pos.y = hit.y - (opts.height ?? PLAYER_HEIGHT);
+    } else if (delta > 0) body.pos[axis] = hit[axis] - half;
+    else body.pos[axis] = hit[axis] + 1 + half;
+    body.vel[axis] = 0;
+  }
+  return body;
+}
+
+// Mining helpers. Seconds to break: hardness scaled by tool speed,
+// and much slower when the tool cannot harvest the block.
+export function miningSeconds(hardness, toolSpeed = 1, canHarvest = true) {
+  if (!(hardness > 0)) return 0;
+  const speed = Math.max(toolSpeed || 1, 0.01);
+  return canHarvest ? (hardness * 1.5) / speed : hardness * 5;
+}
+
+// Crack overlay stage 0 to 9 for a 0 to 1 progress value, -1 when idle.
+export function breakStage(progress) {
+  if (!(progress > 0)) return -1;
+  return Math.min(9, Math.floor(progress * 10));
+}
+
+export function createMiningState() {
+  return { key: null, progress: 0 };
+}
+
+// Advance mining on one target. Switching target or a null key resets.
+// Returns {progress (0 to 1), stage, done}.
+export function tickMining(state, key, dt, breakSeconds) {
+  if (!key || !(breakSeconds > 0)) {
+    state.key = null; state.progress = 0;
+    return { progress: 0, stage: -1, done: false };
+  }
+  if (state.key !== key) { state.key = key; state.progress = 0; }
+  state.progress += dt;
+  const ratio = state.progress / breakSeconds;
+  if (ratio >= 1) {
+    state.key = null; state.progress = 0;
+    return { progress: 1, stage: 9, done: true };
+  }
+  return { progress: ratio, stage: breakStage(ratio), done: false };
+}
+
+
+// ------------------------------------------------- containers and furnace
+// DAO PawCraft 1.0 Stable step (2026-12-26): container and furnace logic
+// in the shared engine, so Bedwars and Skyblock vendor the same rules.
+// A container is a plain slot grid (chest: 27, double chest: 54).
+// A furnace smelts one input item per cook cycle while fuel burns.
+// Mechanics follow the public wiki model: 10 seconds per smelt, fuel
+// burns for its full duration once lit, progress is lost when the
+// input is removed or swapped, and a blocked output stops cooking
+// without eating the input. Item ids and names stay the games' own.
+
+export const CONTAINER_SIZE = 27;
+export const DOUBLE_CONTAINER_SIZE = 54;
+export const FURNACE_COOK_SECONDS = 10;
+
+export function createContainer(size = CONTAINER_SIZE) {
+  const n = Math.max(1, Math.floor(size) || CONTAINER_SIZE);
+  return { slots: new Array(n).fill(null), size: n };
+}
+
+// Add count of id to a container: merge into same-kind stacks first,
+// then empty slots. Returns the leftover that did not fit.
+export function containerAdd(container, id, count = 1, meta) {
+  let left = Math.max(0, Math.floor(count));
+  if (!id || left === 0) return left;
+  const defs = meta && (meta.defs || meta.tier !== undefined) ? meta.defs : meta;
+  const tier = meta && typeof meta === 'object' ? meta.tier : undefined;
+  const cap = maxStack(id, defs);
+  const probe = makeStack(id, 1, tier);
+  for (let i = 0; i < container.slots.length && left > 0; i++) {
+    const s = container.slots[i];
+    if (sameKind(s, probe) && s.count < cap) {
+      const move = Math.min(cap - s.count, left);
+      s.count += move;
+      left -= move;
+    }
+  }
+  for (let i = 0; i < container.slots.length && left > 0; i++) {
+    if (!container.slots[i]) {
+      const move = Math.min(cap, left);
+      container.slots[i] = makeStack(id, move, tier);
+      left -= move;
+    }
+  }
+  return left;
+}
+
+export function containerCount(container, id) {
+  let total = 0;
+  for (const s of container.slots) if (s && s.id === id) total += s.count;
+  return total;
+}
+
+export function containerRemove(container, id, count = 1) {
+  let left = Math.max(0, Math.floor(count));
+  const start = left;
+  for (let i = 0; i < container.slots.length && left > 0; i++) {
+    const s = container.slots[i];
+    if (s && s.id === id) {
+      const take = Math.min(s.count, left);
+      s.count -= take;
+      left -= take;
+      if (s.count <= 0) container.slots[i] = null;
+    }
+  }
+  return start - left;
+}
+
+// Shift-click style transfer: move as much of one inventory stack into
+// the container as fits. Armor and offhand never transfer this way.
+// Returns how many items moved.
+export function transferToContainer(inv, index, container, defs) {
+  if (!Number.isInteger(index) || index < 0 || index >= ARMOR_START) return 0;
+  const s = inv.slots[index];
+  if (!s) return 0;
+  const leftover = containerAdd(container, s.id, s.count, { defs, tier: s.tier });
+  const moved = s.count - leftover;
+  if (leftover === 0) inv.slots[index] = null;
+  else s.count = leftover;
+  return moved;
+}
+
+// Reverse transfer: one container stack into the player inventory
+// (hotbar and main only, through addItem). Returns how many moved.
+export function transferToInventory(container, index, inv, defs) {
+  if (!Number.isInteger(index) || index < 0 || index >= container.slots.length) return 0;
+  const s = container.slots[index];
+  if (!s) return 0;
+  const leftover = addItem(inv, s.id, s.count, { defs, tier: s.tier });
+  const moved = s.count - leftover;
+  if (leftover === 0) container.slots[index] = null;
+  else s.count = leftover;
+  return moved;
+}
+
+// Default smelting table. Games may pass their own recipes and fuels
+// to tickFurnace; ids here are generic mechanics, not copied assets.
+export const SMELT_RECIPES = [
+  { input: 'raw_iron', output: { id: 'iron_ingot', count: 1 } },
+  { input: 'raw_gold', output: { id: 'gold_ingot', count: 1 } },
+  { input: 'raw_copper', output: { id: 'copper_ingot', count: 1 } },
+  { input: 'sand', output: { id: 'glass', count: 1 } },
+  { input: 'cobblestone', output: { id: 'stone', count: 1 } },
+  { input: 'log', output: { id: 'charcoal', count: 1 } },
+  { input: 'clay_ball', output: { id: 'brick', count: 1 } },
+  { input: 'potato', output: { id: 'baked_potato', count: 1 } },
+  { input: 'beef', output: { id: 'cooked_beef', count: 1 } },
+  { input: 'porkchop', output: { id: 'cooked_porkchop', count: 1 } },
+  { input: 'chicken', output: { id: 'cooked_chicken', count: 1 } },
+];
+
+// Burn seconds per fuel item. One coal smelts 8 items at 10s each.
+export const FUEL_SECONDS = {
+  coal: 80,
+  charcoal: 80,
+  coal_block: 800,
+  log: 15,
+  planks: 15,
+  stick: 5,
+  lava_bucket: 1000,
+};
+
+export function smeltRecipeFor(id, recipes = SMELT_RECIPES) {
+  if (!id || !Array.isArray(recipes)) return null;
+  return recipes.find((r) => r && r.input === id) || null;
+}
+
+export function fuelSeconds(id, fuels = FUEL_SECONDS) {
+  if (!id || !fuels) return 0;
+  const v = fuels instanceof Map ? fuels.get(id) : fuels[id];
+  return Number.isFinite(v) && v > 0 ? v : 0;
+}
+
+export function createFurnace() {
+  return {
+    input: null,
+    fuel: null,
+    output: null,
+    burnLeft: 0, // seconds of lit fuel remaining
+    burnTotal: 0, // seconds the current fuel item burns in total
+    cookProgress: 0, // seconds cooked toward the current item
+    cookTotal: FURNACE_COOK_SECONDS,
+    cookingId: null, // input id the progress belongs to
+  };
+}
+
+function furnaceCanSmelt(f, recipes, defs) {
+  if (!f.input || f.input.count <= 0) return null;
+  const recipe = smeltRecipeFor(f.input.id, recipes);
+  if (!recipe) return null;
+  const out = recipe.output;
+  if (!f.output) return recipe;
+  if (f.output.id !== out.id) return null;
+  if (f.output.count + out.count > maxStack(out.id, defs)) return null;
+  return recipe;
+}
+
+// Advance the furnace by dt seconds. Fuel is lit only when an item can
+// actually smelt; a lit fuel keeps burning even if cooking stalls.
+// Returns { smelted, lit, burning } for UI and sound hooks.
+export function tickFurnace(f, dt, opts = {}) {
+  const recipes = opts.recipes || SMELT_RECIPES;
+  const fuels = opts.fuels || FUEL_SECONDS;
+  const defs = opts.defs;
+  let left = Math.max(0, Number(dt) || 0);
+  let smelted = 0;
+  let lit = false;
+  // Swapping or removing the input loses cook progress.
+  if (!f.input || f.cookingId !== f.input.id) {
+    if (!f.input || f.cookingId !== null) f.cookProgress = 0;
+    f.cookingId = f.input ? f.input.id : null;
+  }
+  while (left > 0) {
+    const recipe = furnaceCanSmelt(f, recipes, defs);
+    if (f.burnLeft <= 0) {
+      if (!recipe || !f.fuel || fuelSeconds(f.fuel.id, fuels) <= 0) break;
+      f.burnTotal = fuelSeconds(f.fuel.id, fuels);
+      f.burnLeft = f.burnTotal;
+      f.fuel.count -= 1;
+      if (f.fuel.count <= 0) f.fuel = null;
+      lit = true;
+    }
+    const step = Math.min(left, f.burnLeft, recipe ? f.cookTotal - f.cookProgress : f.burnLeft);
+    if (step <= 0) break;
+    f.burnLeft -= step;
+    left -= step;
+    if (recipe) {
+      f.cookProgress += step;
+      if (f.cookProgress >= f.cookTotal) {
+        f.cookProgress = 0;
+        f.input.count -= 1;
+        if (f.input.count <= 0) { f.input = null; f.cookingId = null; }
+        const out = recipe.output;
+        if (f.output) f.output.count += out.count;
+        else f.output = makeStack(out.id, out.count, out.tier);
+        smelted += 1;
+      }
+    } else {
+      // Burning with nothing to cook: progress decays, fuel is wasted.
+      f.cookProgress = 0;
+    }
+    if (f.burnLeft <= 0 && !furnaceCanSmelt(f, recipes, defs)) break;
+  }
+  if (f.burnLeft <= 0) { f.burnLeft = 0; f.burnTotal = 0; }
+  return { smelted, lit, burning: f.burnLeft > 0 };
+}
+
+// ------------------------------------------------- survival mechanics 0.5.0
+// DAO PawCraft 1.0 Stable step. Numbers follow the public wiki model
+// (hunger, experience, health, armor, effects, fluid, fire, TNT and
+// redstone pages linked in README/docs). Own names and assets only.
+
+export const SPEED_WALK = 4.317;
+export const SPEED_SPRINT = 5.612;
+export const SPEED_SNEAK = 1.295;
+export const SPEED_SWIM = 2.2;
+export const SPEED_SPRINT_SWIM = 5.612;
+export const SPEED_FLY = 10.89;
+export function movementSpeed(opts = {}) {
+  let base;
+  if (opts.flying) base = SPEED_FLY * (opts.sprint ? 2 : 1);
+  else if (opts.swimming) base = opts.sprint && opts.canSprint !== false ? SPEED_SPRINT_SWIM : SPEED_SWIM;
+  else if (opts.sneaking) base = SPEED_SNEAK;
+  else if (opts.sprint && opts.canSprint !== false) base = SPEED_SPRINT;
+  else base = SPEED_WALK;
+  // Deep Freeze: Freezing slows gradually to half speed (opts.freezing 0..1).
+  const fz = Math.max(0, Math.min(1, opts.freezing || 0));
+  return base * (1 - 0.5 * fz) * (opts.speedMultiplier || 1);
+}
+export const PLAYER_SNEAK_HEIGHT = 1.5;
+export const PLAYER_SNEAK_EYE_HEIGHT = 1.27;
+export const JUMP_VELOCITY = 8.5; // about 1.25 blocks with GRAVITY 32
+export const SWIM_UP_VELOCITY = 3.2;
+export const SWIM_SINK_VELOCITY = -1.6;
+// Java fall damage: safe up to 3 blocks, then 1 per extra block.
+export function fallDamage(distance, opts = {}) {
+  if (opts.featherFalling) distance -= opts.featherFalling;
+  return Math.max(0, Math.ceil(distance - 3 - 1e-9));
+}
+// Movement wiring slice (DAO movement vote, 2026-12-27): one tick that
+// turns input into velocity for sprint, sneak, swimming and fall damage,
+// so derived games stop owning four different copies. body is the
+// stepPhysics body {pos, vel, onGround} plus fall tracking fields this
+// helper maintains (peakY, wasOnGround). input is createKeyState axis()
+// shaped {x, z, jump, sneak, sprint} in local space (z -1 is forward),
+// rotated by opts.yaw (yaw 0 faces -Z). opts: stats (hunger sprint rule
+// and exhaustion), inWater, swimming (sprint-swim pose), flying,
+// featherFalling, freezing 0..1, speedMultiplier, externalVel
+// (knockback the game decays itself), edgeGuard (default on
+// while sneaking). Returns events: {speed, sprinting, sneaking,
+// swimming, fallDistance, fallDamage} where fallDamage is set on the
+// landing tick only. Water and powder snow style landings reset the
+// fall (opts.softLanding). Honest limit: no elytra, no crawling, no
+// dolphin grace, sprint is key held, not double tap W.
+export function tickMovement(body, input = {}, dt, isSolid, opts = {}) {
+  const stats = opts.stats || null;
+  const sneaking = !!input.sneak && !opts.flying;
+  const sprintWanted = !!input.sprint && !sneaking;
+  const sprinting = sprintWanted && (!stats || canSprint(stats));
+  const inWater = !!opts.inWater;
+  const swimming = inWater && (!!opts.swimming || sprinting);
+  const speed = movementSpeed({ sprint: sprinting, sneaking, swimming: inWater,
+    flying: opts.flying, canSprint: !stats || canSprint(stats),
+    freezing: opts.freezing, speedMultiplier: opts.speedMultiplier });
+  const yaw = opts.yaw || 0;
+  const sin = Math.sin(yaw), cos = Math.cos(yaw);
+  let lx = input.x || 0, lz = input.z || 0;
+  const len = Math.hypot(lx, lz);
+  if (len > 1) { lx /= len; lz /= len; }
+  // Local forward is -Z; rotate local (x,z) into world by yaw.
+  const wx = lx * cos - lz * sin;
+  const wz = lx * sin + lz * cos;
+  const before = { ...body.pos };
+  const wasOnGround = !!body.onGround;
+  body.vel.x = wx * speed + (opts.externalVel?.x || 0);
+  body.vel.z = wz * speed + (opts.externalVel?.z || 0);
+  if (opts.flying) {
+    body.vel.y = (input.jump ? SPEED_FLY * 0.6 : 0) - (input.sneak ? SPEED_FLY * 0.6 : 0);
+  } else if (inWater) {
+    // Swim physics: gentle sink, jump swims up, vertical drag.
+    if (input.jump) body.vel.y = Math.min(body.vel.y + 24 * dt, SWIM_UP_VELOCITY);
+    else body.vel.y = Math.max(body.vel.y - 10 * dt, SWIM_SINK_VELOCITY);
+    body.vel.y *= Math.max(0, 1 - 1.8 * dt);
+  } else if (input.jump && wasOnGround) {
+    body.vel.y = JUMP_VELOCITY * (opts.jumpMultiplier || 1);
+    if (stats) addExhaustion(stats, sprinting ? EXHAUSTION.sprintJump : EXHAUSTION.jump);
+  }
+  // Step assist (opts.stepHeight, games pass about 1.02): walking into
+  // a ledge at most stepHeight tall lifts the feet onto it instead of
+  // stopping dead, matching the heightmap games. Sneak edge guard and
+  // jumping are unaffected. Headroom above the ledge must be clear.
+  if (opts.stepHeight > 0 && wasOnGround && !inWater && !opts.flying && (wx || wz)) {
+    const halfW = (opts.width ?? PLAYER_WIDTH) / 2 + 0.01;
+    const nx = body.pos.x + wx * (speed * dt + halfW), nz = body.pos.z + wz * (speed * dt + halfW);
+    const cx = Math.floor(nx), cz = Math.floor(nz);
+    let top = null;
+    for (let y = Math.floor(body.pos.y) - 1; y <= Math.floor(body.pos.y + opts.stepHeight); y++)
+      if (isSolid(cx, y, cz)) top = y + 1;
+    if (top !== null && top > body.pos.y + 0.01 && top - body.pos.y <= opts.stepHeight &&
+        !isSolid(cx, Math.floor(top), cz) && !isSolid(cx, Math.floor(top) + 1, cz))
+      body.pos.y = top;
+  }
+  stepPhysics(body, dt, isSolid, { ...opts,
+    gravity: inWater || opts.flying ? 0 : (opts.gravity ?? GRAVITY),
+    height: sneaking ? PLAYER_SNEAK_HEIGHT : (opts.height ?? PLAYER_HEIGHT) });
+  // Sneak edge guard (Bedrock style): while sneaking on the ground, a
+  // step that would leave no solid block under the feet is undone.
+  if (sneaking && wasOnGround && opts.edgeGuard !== false && !inWater && !opts.flying) {
+    const feetY = Math.floor(body.pos.y - 0.01);
+    const half = 0; // probe the center column so sneak stops at the edge
+    let supported = false;
+    for (const dx of [-half, half]) for (const dz of [-half, half])
+      if (isSolid(Math.floor(body.pos.x + dx), feetY, Math.floor(body.pos.z + dz))) supported = true;
+    if (!supported && body.pos.y <= before.y + 0.01) {
+      body.pos.x = before.x; body.pos.z = before.z; body.onGround = true;
+    }
+  }
+  // Fall tracking: peak since leaving the ground, damage on landing.
+  if (body.peakY == null) body.peakY = body.pos.y;
+  if (!body.onGround && !inWater) body.peakY = Math.max(body.peakY, body.pos.y);
+  let landedFall = 0, landedDamage = 0;
+  if (body.onGround && !wasOnGround) {
+    landedFall = Math.max(0, body.peakY - body.pos.y);
+    landedDamage = opts.softLanding ? 0
+      : fallDamage(landedFall, { featherFalling: opts.featherFalling });
+    body.peakY = body.pos.y;
+  }
+  if (body.onGround || inWater) body.peakY = body.pos.y;
+  if (inWater) { body.peakY = body.pos.y; landedDamage = 0; }
+  if (stats && len > 0) {
+    const moved = Math.hypot(body.pos.x - before.x, body.pos.z - before.z);
+    if (sprinting && !inWater) addExhaustion(stats, moved * EXHAUSTION.sprintPerMeter);
+    else if (inWater) addExhaustion(stats, moved * EXHAUSTION.swimPerMeter);
+  }
+  return { speed, sprinting, sneaking, swimming, inWater,
+    fallDistance: landedFall, fallDamage: landedDamage,
+    eyeHeight: sneaking ? PLAYER_SNEAK_EYE_HEIGHT : PLAYER_EYE_HEIGHT };
+}
+export const TOOL_TIERS = {
+  wood: { speed: 2, durability: 59, miningLevel: 0, damage: 4 },
+  stone: { speed: 4, durability: 131, miningLevel: 1, damage: 5 },
+  iron: { speed: 6, durability: 250, miningLevel: 2, damage: 6 },
+  diamond: { speed: 8, durability: 1561, miningLevel: 3, damage: 7 },
+  netherite: { speed: 9, durability: 2031, miningLevel: 4, damage: 8 },
+  gold: { speed: 12, durability: 32, miningLevel: 0, damage: 4 },
+};
+export function damageDurability(stack, amount = 1, opts = {}) {
+  if (!stack) return { broken: false, left: 0 };
+  const max = opts.maxDurability ?? stack.maxDurability ?? TOOL_TIERS[stack.tier]?.durability ?? 0;
+  if (!max) return { broken: false, left: Infinity };
+  let hits = amount;
+  const unb = opts.unbreaking ?? stack.unbreaking ?? 0;
+  if (unb > 0) { const rng = opts.rng || Math.random; hits = 0; for (let i=0;i<amount;i++) if (rng() < 1/(unb+1)) hits++; }
+  stack.damage = (stack.damage || 0) + hits;
+  stack.maxDurability = max;
+  const broken = stack.damage >= max;
+  return { broken, left: Math.max(0, max - stack.damage), applied: hits };
+}
+export function durabilityBar(stack) {
+  const max = stack?.maxDurability ?? TOOL_TIERS[stack?.tier]?.durability;
+  if (!max || !stack.damage) return null;
+  const ratio = 1 - stack.damage / max;
+  return { ratio, widthPx: Math.round(13 * ratio), color: ratio > 0.5 ? '#5f5' : ratio > 0.25 ? '#ff5' : '#f55' };
+}
+// Shield blocks frontal damage fully; an axe hit disables it 5 seconds.
+export function shieldBlock(amount, opts = {}) {
+  if (!opts.blocking || opts.facing === false) return { damage: amount, blocked: 0, disabledSeconds: 0 };
+  return { damage: 0, blocked: amount, disabledSeconds: opts.axe ? 5 : 0,
+    shieldDamage: amount >= 3 ? Math.floor(amount) + 1 : 1 };
+}
+export const SHIELD_DURABILITY = 336;
+// Durability hook for games (DAO #576 step 3): using the item in a slot
+// (tool swing, bow shot, armor hit) wears it down; at zero durability the
+// stack breaks and the slot clears, exactly like the wiki. Items without
+// a durability pool are untouched. Returns the damageDurability result
+// plus the slot and whether the stack broke.
+export function useHeldItem(inv, slot, amount = 1, opts = {}) {
+  const stack = inv?.slots?.[slot] ?? inv?.[slot] ?? null;
+  if (!stack) return { broken: false, left: 0, slot, empty: true };
+  const r = damageDurability(stack, amount, opts);
+  if (r.broken) { if (inv.slots) inv.slots[slot] = null; else inv[slot] = null; }
+  return { ...r, slot, id: stack.id };
+}
+// Shield use from the offhand (DAO #576 step 3): only a shield actually
+// held in the offhand slot blocks, it wears by shieldBlock's shieldDamage
+// (336 pool), an axe hit disables blocking for 5 s (opts.now in seconds),
+// and a broken shield leaves the offhand empty.
+export function blockWithOffhand(inv, amount, opts = {}) {
+  const slots = inv?.slots ?? inv;
+  const stack = slots?.[OFFHAND_SLOT] ?? null;
+  const isShield = !!stack && /(^|[_:-])shield$/.test(String(stack.id).toLowerCase());
+  const now = opts.now ?? 0;
+  const disabled = isShield && (stack.disabledUntil ?? 0) > now;
+  const r = shieldBlock(amount, { ...opts, blocking: !!opts.blocking && isShield && !disabled });
+  let broken = false;
+  if (isShield && r.blocked > 0) {
+    const d = damageDurability(stack, r.shieldDamage, { maxDurability: SHIELD_DURABILITY, ...opts });
+    broken = d.broken;
+    if (r.disabledSeconds && !broken) stack.disabledUntil = now + r.disabledSeconds;
+    if (broken) slots[OFFHAND_SLOT] = null;
+  }
+  return { ...r, shield: isShield, disabled, broken };
+}
+export function pickBlock(origin, dir, isSolid, opts = {}) {
+  const reach = opts.creative ? REACH_CREATIVE : REACH_SURVIVAL;
+  return voxelRaycast(origin, dir, opts.reach ?? reach, isSolid);
+}
+// Chunk storage: 16x16 columns, sections keyed cx,cz.
+export const CHUNK_SIZE = 16;
+export function chunkOf(x, z) { return { cx: Math.floor(x / 16), cz: Math.floor(z / 16) }; }
+export function chunkKey(cx, cz) { return cx + ',' + cz; }
+export function createChunkStore() {
+  const chunks = new Map();
+  const ensure = (cx, cz) => { const k = chunkKey(cx, cz);
+    if (!chunks.has(k)) chunks.set(k, new Map()); return chunks.get(k); };
+  return {
+    set(x, y, z, id) { const { cx, cz } = chunkOf(x, z);
+      const c = ensure(cx, cz); const k = blockKey(x, y, z);
+      if (id == null) c.delete(k); else c.set(k, id); },
+    get(x, y, z) { const { cx, cz } = chunkOf(x, z);
+      return chunks.get(chunkKey(cx, cz))?.get(blockKey(x, y, z)) ?? null; },
+    isSolid(x, y, z) { return this.get(x, y, z) != null; },
+    chunkCount() { return chunks.size; },
+    serialize() { return [...chunks].map(([k, c]) => [k, [...c]]); },
+    load(data) { chunks.clear(); for (const [k, entries] of data || []) chunks.set(k, new Map(entries)); },
+  };
+}
+
+// Health, hunger, saturation, exhaustion, breath and experience.
+export const MAX_HEALTH = 20, MAX_HUNGER = 20, MAX_BREATH_TICKS = 300;
+export const FOOD_VALUES = {
+  apple: { hunger: 4, saturation: 2.4 }, bread: { hunger: 5, saturation: 6 },
+  cooked_beef: { hunger: 8, saturation: 12.8 }, cooked_porkchop: { hunger: 8, saturation: 12.8 },
+  cooked_chicken: { hunger: 6, saturation: 7.2 }, baked_potato: { hunger: 5, saturation: 6 },
+  carrot: { hunger: 3, saturation: 3.6 }, golden_carrot: { hunger: 6, saturation: 14.4 },
+  melon_slice: { hunger: 2, saturation: 1.2 }, cookie: { hunger: 2, saturation: 0.4 },
+  pumpkin_pie: { hunger: 8, saturation: 4.8 }, mushroom_stew: { hunger: 6, saturation: 7.2 },
+  rabbit_stew: { hunger: 10, saturation: 12 }, beetroot_soup: { hunger: 6, saturation: 7.2 },
+  dried_kelp: { hunger: 1, saturation: 0.6 }, sweet_berries: { hunger: 2, saturation: 0.4 },
+  honey_bottle: { hunger: 6, saturation: 1.2 }, rotten_flesh: { hunger: 4, saturation: 0.8 },
+};
+export const EXHAUSTION = { sprintPerMeter: 0.1, swimPerMeter: 0.01, jump: 0.05,
+  sprintJump: 0.2, breakBlock: 0.005, attack: 0.1, damageTaken: 0.1, regenPerHp: 6 };
+export function createPlayerStats(opts = {}) {
+  return { health: opts.health ?? 20, maxHealth: 20, hunger: opts.hunger ?? 20,
+    saturation: opts.saturation ?? 5, exhaustion: 0, breathTicks: MAX_BREATH_TICKS,
+    xp: opts.xp ?? 0, effects: {}, foodTimer: 0, starveTimer: 0, drownTimer: 0,
+    difficulty: opts.difficulty || 'normal', hungerEnabled: opts.hungerEnabled !== false,
+    freezeTicks: 0, freezeTimer: 0, entityType: opts.entityType || 'player' };
+}
+export function canSprint(stats) { return !stats.hungerEnabled || stats.hunger > 6; }
+export function addExhaustion(stats, amount) {
+  if (!stats.hungerEnabled) return stats;
+  stats.exhaustion += amount;
+  while (stats.exhaustion >= 4) { stats.exhaustion -= 4;
+    if (stats.saturation > 0) stats.saturation = Math.max(0, stats.saturation - 1);
+    else stats.hunger = Math.max(0, stats.hunger - 1); }
+  stats.saturation = Math.min(stats.saturation, stats.hunger);
+  return stats;
+}
+export function eatFood(stats, id, foods = FOOD_VALUES) {
+  const food = typeof id === 'string' ? foods[id] : id;
+  if (!food || (stats.hunger >= 20 && !food.alwaysEdible)) return false;
+  stats.hunger = Math.min(20, stats.hunger + food.hunger);
+  stats.saturation = Math.min(stats.hunger, stats.saturation + food.saturation);
+  return true;
+}
+export function heal(stats, amount) {
+  const before = stats.health;
+  stats.health = Math.min(stats.maxHealth, stats.health + amount);
+  return stats.health - before;
+}
+export function tickSurvival(stats, dt, opts = {}) {
+  const events = [];
+  if (opts.underwater) { stats.breathTicks -= dt * 20;
+    if (stats.breathTicks <= 0) { stats.drownTimer += dt;
+      while (stats.drownTimer >= 1) { stats.drownTimer -= 1; stats.health -= 2; events.push('drown'); } }
+  } else { stats.breathTicks = MAX_BREATH_TICKS; stats.drownTimer = 0; }
+  if (stats.hungerEnabled && stats.health > 0 && stats.health < stats.maxHealth) {
+    if (stats.hunger >= 20 && stats.saturation > 0) {
+      stats.foodTimer += dt;
+      while (stats.foodTimer >= 0.5 && stats.health < stats.maxHealth && stats.saturation > 0) {
+        stats.foodTimer -= 0.5;
+        const amount = Math.min(stats.saturation / 6, 1, stats.maxHealth - stats.health);
+        stats.health += amount; addExhaustion(stats, amount * EXHAUSTION.regenPerHp); events.push('fast-regen'); }
+    } else if (stats.hunger >= 18) {
+      stats.foodTimer += dt;
+      while (stats.foodTimer >= 4 && stats.health < stats.maxHealth) {
+        stats.foodTimer -= 4; stats.health = Math.min(stats.maxHealth, stats.health + 1);
+        addExhaustion(stats, EXHAUSTION.regenPerHp); events.push('regen'); }
+    } else stats.foodTimer = 0;
+  }
+  if (stats.hungerEnabled && stats.hunger <= 0 && stats.difficulty !== 'peaceful') {
+    const floor = stats.difficulty === 'easy' ? 10 : stats.difficulty === 'normal' ? 1 : 0;
+    stats.starveTimer += dt;
+    while (stats.starveTimer >= 4) { stats.starveTimer -= 4;
+      if (stats.health > floor) { stats.health -= 1; events.push('starve'); } }
+  } else stats.starveTimer = 0;
+  events.push(...tickEffects(stats, dt, opts));
+  return events;
+}
+// Experience curve, three wiki bands.
+export function xpForLevel(level) {
+  if (level <= 16) return level * level + 6 * level;
+  if (level <= 31) return Math.floor(2.5 * level * level - 40.5 * level + 360);
+  return Math.floor(4.5 * level * level - 162.5 * level + 2220);
+}
+export function xpToNextLevel(level) {
+  if (level <= 15) return 2 * level + 7;
+  if (level <= 30) return 5 * level - 38;
+  return 9 * level - 158;
+}
+export function levelFromXp(xp) {
+  let level = 0;
+  while (xpForLevel(level + 1) <= xp) level++;
+  const into = xp - xpForLevel(level), need = xpToNextLevel(level);
+  return { level, into, need, progress: need ? into / need : 0 };
+}
+export function addXp(stats, points) {
+  const before = levelFromXp(stats.xp).level;
+  stats.xp = Math.max(0, stats.xp + points);
+  const after = levelFromXp(stats.xp);
+  return { ...after, levelsGained: after.level - before };
+}
+export function spendLevels(stats, levels) {
+  const cur = levelFromXp(stats.xp);
+  if (cur.level < levels) return false;
+  const target = cur.level - levels;
+  stats.xp = xpForLevel(target) + Math.floor(cur.progress * xpToNextLevel(target));
+  return true;
+}
+export function xpDeathDrop(level) { return Math.min(100, level * 7); }
+export function splitXpOrbs(points) {
+  const sizes = [2477,1237,617,307,149,73,37,17,7,3,1], orbs = [];
+  let left = points;
+  for (const s of sizes) while (left >= s) { orbs.push(s); left -= s; }
+  return orbs;
+}
+export function enchantingOffers(level, bookshelves = 15, rng = Math.random) {
+  const power = Math.min(15, bookshelves);
+  const base = 1 + Math.floor(rng() * 8) + Math.floor(power / 2) + Math.floor(rng() * (power + 1));
+  const offers = [Math.max(1, Math.floor(base / 3)), Math.floor(base * 2 / 3) + 1, Math.max(base, power * 2)];
+  return offers.map((required, i) => ({ slot: i + 1, requiredLevel: Math.min(30, required),
+    costLevels: i + 1, lapis: i + 1, available: level >= Math.min(30, required) }));
+}
+// Armor: points and toughness, Java reduction formula.
+export const ARMOR_SETS = {
+  leather: { points: [1,3,2,1], toughness: 0 }, chainmail: { points: [2,5,4,1], toughness: 0 },
+  iron: { points: [2,6,5,2], toughness: 0 }, gold: { points: [2,5,3,1], toughness: 0 },
+  diamond: { points: [3,8,6,3], toughness: 2 }, netherite: { points: [3,8,6,3], toughness: 3 },
+};
+export function armorTotals(pieces = []) {
+  return pieces.reduce((a, p) => p ? { points: a.points + (p.points || 0),
+    toughness: a.toughness + (p.toughness || 0) } : a, { points: 0, toughness: 0 });
+}
+export function armorReducedDamage(damage, points, toughness = 0, opts = {}) {
+  if (opts.bypassesArmor) return damage;
+  const effective = Math.min(20, Math.max(points / 5, points - damage / (2 + toughness / 4)));
+  let out = damage * (1 - effective / 25);
+  if (opts.protection) out *= 1 - Math.min(0.8, opts.protection * 0.04);
+  if (opts.resistance) out *= Math.max(0, 1 - opts.resistance * 0.2);
+  return out;
+}
+// Status effects: amplifier 0 is level I.
+export const EFFECTS = { speed: { perLevel: 0.2 }, slowness: { perLevel: -0.15 },
+  haste: { perLevel: 0.2 }, mining_fatigue: { perLevel: -0.3 }, strength: { perLevel: 3 },
+  regeneration: {}, poison: {}, wither: {}, resistance: {}, fire_resistance: {},
+  water_breathing: {}, night_vision: {}, invisibility: {}, hunger: {}, freezing: {} };
+export function applyEffect(stats, id, seconds, amplifier = 0) {
+  const cur = stats.effects[id];
+  if (!cur || amplifier > cur.amplifier || (amplifier === cur.amplifier && seconds > cur.seconds))
+    stats.effects[id] = { seconds, amplifier };
+  return stats.effects[id];
+}
+// Deep Freeze 26.4 Freezing: 140 ticks (7 s) of gradual slowing to half
+// speed, then 1.5 HP every 40 ticks (2 s); fire vulnerable mobs take 5x.
+// Leather armor, being on fire, or standing in fire or lava nullifies
+// the freezing without removing the effect. Undead, snow golems, polar
+// bears and ender dragons are immune. Powder snow (opts.inPowderSnow)
+// freezes the same way even without the effect. Wiki: Freezing page.
+export const FREEZE_RAMP_TICKS = 140;
+export const FREEZE_DAMAGE = 1.5;
+export const FREEZE_DAMAGE_INTERVAL = 2;
+export const FREEZING_IMMUNE = ['zombie', 'husk', 'drowned', 'frostbite',
+  'skeleton', 'stray', 'wither', 'snow_golem', 'polar_bear', 'ender_dragon'];
+export const FREEZING_VULNERABLE = ['blaze', 'magma_cube', 'strider'];
+export function freezingProgress(stats) {
+  return Math.max(0, Math.min(1, (stats.freezeTicks || 0) / FREEZE_RAMP_TICKS));
+}
+export function freezingJumpMultiplier(stats) {
+  return 1 - 0.45 * freezingProgress(stats);
+}
+export function isFreezingImmune(entityType) {
+  return FREEZING_IMMUNE.includes(entityType);
+}
+export function tickEffects(stats, dt, opts = {}) {
+  const events = [];
+  const type = opts.entityType || stats.entityType || 'player';
+  const freezingActive = !!(stats.effects?.freezing || opts.inPowderSnow);
+  const nullified = !!(opts.leatherArmor || opts.onFire || opts.inFireOrLava);
+  if (freezingActive && !isFreezingImmune(type) && !nullified) {
+    const beforeTicks = stats.freezeTicks || 0;
+    stats.freezeTicks = Math.min(FREEZE_RAMP_TICKS, beforeTicks + dt * 20);
+    if (stats.freezeTicks >= FREEZE_RAMP_TICKS) {
+      // Only the part of this tick spent fully frozen counts to damage.
+      const frozenSeconds = Math.max(0, dt - Math.max(0, FREEZE_RAMP_TICKS - beforeTicks) / 20);
+      stats.freezeTimer = (stats.freezeTimer || 0) + frozenSeconds;
+      while (stats.freezeTimer >= FREEZE_DAMAGE_INTERVAL) {
+        stats.freezeTimer -= FREEZE_DAMAGE_INTERVAL;
+        const mult = FREEZING_VULNERABLE.includes(type) ? 5 : 1;
+        stats.health -= FREEZE_DAMAGE * mult;
+        events.push('freezing');
+      }
+    }
+  } else {
+    // Leaving the cold, leather or fire: the frost fades back down.
+    stats.freezeTicks = Math.max(0, (stats.freezeTicks || 0) - dt * 20);
+    if (stats.freezeTicks < FREEZE_RAMP_TICKS) stats.freezeTimer = 0;
+  }
+  for (const [id, e] of Object.entries(stats.effects || {})) {
+    e.seconds -= dt; e.timer = (e.timer || 0) + dt;
+    const interval = id === 'regeneration' ? Math.max(0.05, 2.5 / (2 ** e.amplifier))
+      : id === 'poison' || id === 'wither' ? Math.max(0.05, 1.25 / (2 ** e.amplifier)) : 0;
+    if (interval) while (e.timer >= interval) { e.timer -= interval;
+      if (id === 'regeneration') heal(stats, 1);
+      else if (id === 'poison') stats.health = Math.max(1, stats.health - 1);
+      else stats.health -= 1; }
+    if (id === 'hunger') addExhaustion(stats, 0.1 * (e.amplifier + 1) * dt);
+    if (e.seconds <= 0) delete stats.effects[id];
+  }
+  return events;
+}
+export function effectSpeedMultiplier(stats) {
+  let m = 1;
+  if (stats.effects?.speed) m *= 1 + 0.2 * (stats.effects.speed.amplifier + 1);
+  if (stats.effects?.slowness) m *= Math.max(0, 1 - 0.15 * (stats.effects.slowness.amplifier + 1));
+  m *= 1 - 0.5 * freezingProgress(stats);
+  return m;
+}
+// Brewing basics: awkward base, then ingredient decides the potion.
+export const BREW_RECIPES = {
+  nether_wart: 'awkward', sugar: 'swiftness', rabbit_foot: 'leaping',
+  blaze_powder: 'strength', glistering_melon: 'healing', spider_eye: 'poison',
+  ghast_tear: 'regeneration', magma_cream: 'fire_resistance', pufferfish: 'water_breathing',
+  golden_carrot: 'night_vision', turtle_shell: 'turtle_master', phantom_membrane: 'slow_falling',
+  fermented_spider_eye: 'weakness', redstone: 'extended', glowstone: 'strong', gunpowder: 'splash',
+  ice_ball: 'freezing',
+};
+export function brewPotion(current, ingredient) {
+  if (current === 'water' && ingredient === 'nether_wart') return 'awkward';
+  if (current === 'water' && ingredient === 'fermented_spider_eye') return 'weakness';
+  if (current !== 'awkward' && !['redstone','glowstone','gunpowder'].includes(ingredient)) return current;
+  return BREW_RECIPES[ingredient] || current;
+}
+// Potion of Freezing lasts 0:45, lingering 0:11, arrow 0:05 (wiki).
+export const FREEZING_POTION_SECONDS = 45;
+export const FREEZING_LINGERING_SECONDS = 11;
+export const FREEZING_ARROW_SECONDS = 5;
+// Ice ball (Deep Freeze): throwable, no use cooldown, stacks to 16,
+// damage and knockback scale with throw speed, capped at 4 HP.
+export const ICE_BALL = { id: 'ice_ball', stackSize: 16, cooldownSeconds: 0,
+  maxDamage: 4, knockback: 0.4 };
+export function iceBallDamage(speed) {
+  return Math.max(0, Math.min(ICE_BALL.maxDamage, Math.abs(speed || 0) * 0.25));
+}
+export function throwIceBall(origin, dir, speed = 16) {
+  const len = Math.hypot(dir.x, dir.y, dir.z || 0) || 1;
+  const vel = { x: dir.x / len * speed, y: dir.y / len * speed,
+    z: (dir.z || 0) / len * speed };
+  return { id: 'ice_ball', pos: { ...origin }, vel, speed,
+    damage: iceBallDamage(speed), knockback: ICE_BALL.knockback,
+    cooldownSeconds: 0 };
+}
+// Frostbite (Deep Freeze): frozen zombie variant, 24 HP, 2 armor,
+// melee applies Freezing for 3 s, about a quarter throw ice balls,
+// drops rotten flesh 0-2 and ice balls 0-3 plus looting. Conversion:
+// zombie in powder snow shakes then converts (leather prevents),
+// frostbite underwater converts back after 30 s, husk and drowned
+// become zombies in powder snow after 30 s. Own descriptor only, mob
+// AI and spawning stay per game. Wiki: Deep Freeze, Frostbite pages.
+export const FROSTBITE = { health: 24, armor: 2, meleeFreezingSeconds: 3,
+  rangedChance: 0.25, rangedRange: 16,
+  meleeDamage: { easy: 2.5, normal: 3, hard: 4.5 } };
+export function createFrostbite(opts = {}) {
+  const rng = opts.rng || Math.random;
+  return { type: 'frostbite', health: FROSTBITE.health, armor: FROSTBITE.armor,
+    baby: !!opts.baby, ranged: opts.ranged ?? rng() < FROSTBITE.rangedChance,
+    convertTicks: 0 };
+}
+export function frostbiteMelee(targetStats, difficulty = 'normal') {
+  const damage = FROSTBITE.meleeDamage[difficulty] ?? FROSTBITE.meleeDamage.normal;
+  if (targetStats) {
+    targetStats.health -= damage;
+    applyEffect(targetStats, 'freezing', FROSTBITE.meleeFreezingSeconds);
+  }
+  return { damage, freezingSeconds: FROSTBITE.meleeFreezingSeconds };
+}
+export function frostbiteDrops(rng = Math.random, looting = 0) {
+  const roll = (max) => Math.floor(rng() * (max + 1 + looting));
+  return [{ id: 'rotten_flesh', count: roll(2) },
+    { id: 'ice_ball', count: roll(3) }].filter((d) => d.count > 0);
+}
+// Advance a conversion timer. entity {type, convertTicks}; env
+// {inPowderSnow, underwater, leatherArmor}; dt seconds. Returns the
+// new type on the converting tick, else null. Shake starts at 7 s.
+export function tickColdConversion(entity, env = {}, dt = 1) {
+  const total = entity.type === 'frostbite' ? 30
+    : entity.type === 'zombie' ? 22 : 30;
+  const active = entity.type === 'frostbite' ? env.underwater
+    : env.inPowderSnow && !env.leatherArmor;
+  if (!active || !['zombie', 'frostbite', 'husk', 'drowned', 'skeleton'].includes(entity.type)) {
+    entity.convertTicks = 0; entity.shaking = false; return null;
+  }
+  entity.convertTicks = (entity.convertTicks || 0) + dt;
+  entity.shaking = entity.convertTicks >= 7;
+  if (entity.convertTicks < total) return null;
+  entity.convertTicks = 0; entity.shaking = false;
+  entity.type = entity.type === 'zombie' ? 'frostbite'
+    : entity.type === 'skeleton' ? 'stray' : 'zombie';
+  return entity.type;
+}
+// Villager trading basics with stock and demand price moves.
+export function createTrade(offer) { return { uses: 0, maxUses: 12, demand: 0, ...offer }; }
+export function tradePrice(trade) {
+  return Math.max(1, Math.round(trade.cost * (1 + trade.demand * 0.05)));
+}
+export function doTrade(trade) {
+  if (trade.uses >= trade.maxUses) return null;
+  trade.uses++; trade.demand++;
+  return { give: trade.give, cost: tradePrice(trade) };
+}
+// Day cycle 24000 ticks, weather, sleeping, mob spawning light rules.
+export const DAY_TICKS = 24000;
+export function timeOfDay(tick) { const t = ((tick % DAY_TICKS) + DAY_TICKS) % DAY_TICKS;
+  return { tick: t, phase: t < 12000 ? 'day' : t < 13000 ? 'sunset' : t < 23000 ? 'night' : 'sunrise',
+    canSleep: t >= 12542 && t <= 23459 }; }
+export function sleepSkip(tick) { return (Math.floor(tick / DAY_TICKS) + 1) * DAY_TICKS; }
+export function weatherAt(seed, tick) {
+  const x = Math.sin(seed * 999 + Math.floor(tick / 12000)) * 10000, r = x - Math.floor(x);
+  return r < 0.65 ? 'clear' : r < 0.9 ? 'rain' : 'thunder';
+}
+export function canMobSpawn(opts = {}) {
+  if (opts.hostile && (opts.light ?? 15) > 0 && !opts.spawner) return false;
+  if ((opts.count ?? 0) >= (opts.cap ?? 70)) return false;
+  if ((opts.distance ?? 32) < 24 && !opts.spawner) return false;
+  return true;
+}
+// Blocks: hardness, blast resistance, harvest level.
+export const BLOCK_PROPS = {
+  stone: { hardness: 1.5, blast: 6, tool: 'pickaxe', level: 0 },
+  cobblestone: { hardness: 2, blast: 6, tool: 'pickaxe', level: 0 },
+  dirt: { hardness: 0.5, blast: 0.5, tool: 'shovel', level: 0 },
+  obsidian: { hardness: 50, blast: 1200, tool: 'pickaxe', level: 3 },
+  bedrock: { hardness: -1, blast: 3600000, tool: null, level: 99 },
+  oak_log: { hardness: 2, blast: 2, tool: 'axe', level: 0 },
+  iron_ore: { hardness: 3, blast: 3, tool: 'pickaxe', level: 1 },
+  diamond_ore: { hardness: 3, blast: 3, tool: 'pickaxe', level: 2 },
+  sand: { hardness: 0.5, blast: 0.5, tool: 'shovel', level: 0 },
+  glass: { hardness: 0.3, blast: 0.3, tool: null, level: 0 },
+  tnt: { hardness: 0, blast: 0, tool: null, level: 0 },
+};
+export function canHarvest(blockId, toolTier) {
+  const b = BLOCK_PROPS[blockId]; if (!b) return true;
+  if (b.hardness < 0) return false;
+  return (TOOL_TIERS[toolTier]?.miningLevel ?? 0) >= b.level;
+}
+// Fluid flow, fire spread, TNT, beds, portals: compact wiki-model helpers.
+export function fluidFlow(levels) { // levels: Map key->0..7 source 0
+  const next = new Map(levels);
+  for (const [k, level] of levels) { if (level >= 7) continue;
+    const { x, y, z } = parseBlockKey(k);
+    for (const n of neighbors6({ x, y, z })) { if (n.y > y) continue;
+      const nk = blockKey(n.x, n.y, n.z), nl = n.y < y ? 0 : level + 1;
+      if (!next.has(nk) || next.get(nk) > nl) next.set(nk, nl); } }
+  return next;
+}
+// Lava and water contact, the cobblestone generator rules (wiki
+// model, own code): water meeting a lava source makes obsidian,
+// water meeting flowing lava makes cobblestone, and lava flowing
+// down onto water from above makes stone. fluidContact(target,
+// incoming, opts) answers for one cell being entered: target and
+// incoming are {type:'water'|'lava', source:boolean} or plain type
+// strings, opts.fromAbove says the incoming fluid falls into the
+// target. Returns the formed block id or null.
+export function fluidContact(target, incoming, opts = {}) {
+  const t = typeof target === 'string' ? { type: target } : target;
+  const i = typeof incoming === 'string' ? { type: incoming } : incoming;
+  if (!t || !i || t.type === i.type) return null;
+  if (t.type === 'lava' && i.type === 'water')
+    return t.source ? 'obsidian' : 'cobblestone';
+  if (t.type === 'water' && i.type === 'lava')
+    return opts.fromAbove ? 'stone' : 'cobblestone';
+  return null;
+}
+// One interaction tick over a fluid grid: cells is a Map of
+// blockKey -> {type, source}. Every lava cell touching water (side
+// or above/below) resolves by fluidContact; lava above water forms
+// stone in the water cell, everything else forms in the lava cell,
+// so a cobble generator keeps its lava source and only the flowing
+// cell turns to cobble, ready to be mined and reflow. Returns
+// {cells, formed:[{x,y,z,id,rule}]} with a fresh Map, input intact.
+export function tickFluidInteractions(cells) {
+  const next = new Map(cells);
+  const formed = [];
+  const dirs = [[1,0,0],[-1,0,0],[0,0,1],[0,0,-1],[0,1,0],[0,-1,0]];
+  for (const [k, cell] of cells) {
+    if (cell.type !== 'lava') continue;
+    const { x, y, z } = parseBlockKey(k);
+    let best = null;
+    for (const [dx, dy, dz] of dirs) {
+      const n = cells.get(blockKey(x + dx, y + dy, z + dz));
+      if (!n || n.type !== 'water') continue;
+      // Water above lava falls onto it; lava above water (dy -1,
+      // water below) flows down onto the water and makes stone.
+      const id = dy === -1
+        ? fluidContact(n, cell, { fromAbove: true })
+        : fluidContact(cell, n, { fromAbove: dy === 1 });
+      if (!id) continue;
+      const at = dy === -1 ? { x: x + dx, y: y + dy, z: z + dz } : { x, y, z };
+      const rule = id === 'obsidian' ? 'water-on-lava-source'
+        : id === 'stone' ? 'lava-from-above-on-water' : 'flowing-lava-meets-water';
+      const rank = id === 'obsidian' ? 3 : id === 'stone' ? 2 : 1;
+      if (!best || rank > best.rank) best = { ...at, id, rule, rank };
+    }
+    if (best && next.has(blockKey(best.x, best.y, best.z))) {
+      next.delete(blockKey(best.x, best.y, best.z));
+      const { rank, ...entry } = best;
+      formed.push(entry);
+    }
+  }
+  return { cells: next, formed };
+}
+export function fireSpreadChance(opts = {}) {
+  if (opts.rain) return 0;
+  return Math.min(1, (opts.flammability ?? 5) / 300 * (opts.humid ? 0.5 : 1) * 10);
+}
+export const TNT_FUSE_TICKS = 80, TNT_POWER = 4;
+export function explosionDamage(distance, power = TNT_POWER) {
+  const radius = power * 2;
+  if (distance >= radius) return 0;
+  const impact = 1 - distance / radius;
+  return Math.floor(((impact * impact + impact) / 2) * 7 * radius + 1);
+}
+export function setRespawn(player, bedPos, opts = {}) {
+  if (opts.dimension && opts.dimension !== 'overworld') return { ok: false, explodes: true };
+  player.spawn = { ...bedPos }; return { ok: true, explodes: false };
+}
+export function portalFrameValid(width, height) {
+  return width >= 2 && width <= 21 && height >= 3 && height <= 21;
+}
+
+// ------------------------------------------------------------ redstone 0.5.0
+// Power 0-15, dust loses 1 per block, repeaters refresh to 15 with
+// 1-4 redstone tick delay (2-8 game ticks) and side locking,
+// comparators compare/subtract and read containers, torches invert
+// with burnout, pistons push 12, observers pulse, hoppers move one
+// item per 8 game ticks and lock when powered. Strong power: a
+// repeater, comparator or torch strongly powers the block it faces
+// or sits under, and that block powers adjacent dust. Weak power:
+// dust powers adjacent mechanisms but not through solid blocks.
+// Quasi-connectivity: pistons, dispensers and droppers also check
+// the block above when opts.quasiConnectivity is on (Java model).
+export const REDSTONE_MAX = 15;
+const RS_DIRS = { north: [0,0,-1], south: [0,0,1], west: [-1,0,0], east: [1,0,0], up: [0,1,0], down: [0,-1,0] };
+export function createRedstone(opts = {}) {
+  return { cells: new Map(), tick: 0, quasiConnectivity: opts.quasiConnectivity !== false, events: [] };
+}
+export function rsSet(world, x, y, z, type, opts = {}) {
+  const cell = { x, y, z, type, facing: opts.facing || 'east', delay: opts.delay || 1,
+    mode: opts.mode || 'compare', on: !!opts.on, power: 0, strong: 0, weak: 0,
+    output: 0, locked: false, extended: false, container: opts.container || null,
+    items: opts.items || [], cooldown: 0, toggles: [], burnedOut: false,
+    scheduled: [], lastInput: false, pulseUntil: -1, sticky: type === 'sticky_piston' };
+  world.cells.set(blockKey(x, y, z), cell);
+  if (type === 'observer') cell.pulseUntil = world.tick + 2;
+  return cell;
+}
+export function rsGet(world, x, y, z) { return world.cells.get(blockKey(x, y, z)) || null; }
+export function containerSignal(container) {
+  if (!container) return 0;
+  const slots = Array.isArray(container) ? container : container.slots || [];
+  if (!slots.length) return 0;
+  let fullness = 0, any = false;
+  for (const s of slots) if (s) { any = true; fullness += s.count / (s.maxStack || 64); }
+  return any ? Math.floor(14 * (fullness / slots.length)) + 1 : 0;
+}
+function rsNeighbors(world, c) {
+  return Object.values(RS_DIRS).map(([dx,dy,dz]) => rsGet(world, c.x+dx, c.y+dy, c.z+dz)).filter(Boolean);
+}
+function rsFacingCell(world, c) { const d = RS_DIRS[c.facing] || RS_DIRS.east;
+  return rsGet(world, c.x+d[0], c.y+d[1], c.z+d[2]); }
+function rsBackCell(world, c) { const d = RS_DIRS[c.facing] || RS_DIRS.east;
+  return rsGet(world, c.x-d[0], c.y-d[1], c.z-d[2]); }
+function rsSideCells(world, c) {
+  const horiz = ['north','south'].includes(c.facing) ? ['west','east'] : ['north','south'];
+  return horiz.map(name => { const d = RS_DIRS[name]; return rsGet(world, c.x+d[0], c.y, c.z+d[2]); }).filter(Boolean);
+}
+function rsEmitted(world, c, toward) {
+  if (!c) return 0;
+  if (c.type === 'source' || c.type === 'lever' || c.type === 'button' || c.type === 'redstone_block')
+    return c.on || c.type === 'redstone_block' ? 15 : 0;
+  if (c.type === 'torch') return c.output;
+  if (c.type === 'repeater' || c.type === 'comparator') {
+    const f = rsFacingCell(world, c);
+    return toward && f === toward ? c.output : 0;
+  }
+  if (c.type === 'observer') { const f = rsFacingCell(world, c);
+    return toward && f === toward && world.tick < c.pulseUntil ? 15 : 0; }
+  if (c.type === 'dust') return c.power;
+  if (c.type === 'solid') return Math.max(c.strong, 0);
+  return 0;
+}
+function rsInputPower(world, c) {
+  let best = 0;
+  for (const n of rsNeighbors(world, c)) best = Math.max(best, rsEmitted(world, n, c));
+  return best;
+}
+function rsRecompute(world) {
+  // Dust and solid power settle instantly; delayed parts use output.
+  for (let pass = 0; pass < 40; pass++) {
+    let changed = false;
+    for (const c of world.cells.values()) {
+      if (c.type === 'solid') {
+        let strong = 0, weak = 0;
+        for (const n of rsNeighbors(world, c)) {
+          const e = rsEmitted(world, n, c);
+          if (['repeater','comparator'].includes(n.type) && e) strong = Math.max(strong, e);
+          else if (n.type === 'torch' && n.y === c.y - 1) strong = Math.max(strong, e);
+          else weak = Math.max(weak, e);
+        }
+        if (strong !== c.strong || weak !== c.weak) { c.strong = strong; c.weak = weak; changed = true; }
+      }
+      if (c.type === 'dust') {
+        let best = 0;
+        for (const n of rsNeighbors(world, c)) {
+          if (n.type === 'dust') best = Math.max(best, n.power - 1);
+          else if (n.type === 'solid') best = Math.max(best, n.strong);
+          else best = Math.max(best, rsEmitted(world, n, c));
+        }
+        best = Math.max(0, Math.min(15, best));
+        if (best !== c.power) { c.power = best; changed = true; }
+      }
+    }
+    if (!changed) break;
+  }
+  for (const c of world.cells.values()) {
+    if (['lamp','door','trapdoor','note_block','tnt','rail','powered_rail','activator_rail','detector_rail'].includes(c.type))
+      c.powered = rsInputPower(world, c) > 0 || (world.quasiConnectivity && false);
+    if (['piston','sticky_piston','dispenser','dropper'].includes(c.type)) {
+      let input = rsInputPower(world, c) > 0;
+      if (!input && world.quasiConnectivity) {
+        const above = rsGet(world, c.x, c.y + 1, c.z);
+        if (above) input = rsInputPower(world, above) > 0 || rsEmitted(world, above, c) > 0;
+      }
+      c.powered = input;
+    }
+    if (c.type === 'hopper') c.locked = rsInputPower(world, c) > 0;
+  }
+}
+export function rsPower(world, x, y, z) {
+  rsRecompute(world);
+  const c = rsGet(world, x, y, z);
+  if (!c) return 0;
+  if (c.type === 'dust') return c.power;
+  if (c.type === 'solid') return Math.max(c.strong, c.weak);
+  return Math.max(c.output || 0, rsInputPower(world, c));
+}
+function rsSchedule(world, c, atTick, value) {
+  c.scheduled = c.scheduled.filter(s => s.at !== atTick);
+  c.scheduled.push({ at: atTick, value });
+}
+export function rsTick(world, ticks = 1) {
+  const events = [];
+  for (let i = 0; i < ticks; i++) {
+    world.tick++;
+    rsRecompute(world);
+    for (const c of world.cells.values()) {
+      // Delayed outputs land.
+      for (const s of [...c.scheduled]) if (s.at <= world.tick) {
+        c.output = s.value; c.scheduled = c.scheduled.filter(x => x !== s);
+        if (c.type === 'torch') { c.toggles.push(world.tick);
+          c.toggles = c.toggles.filter(t => world.tick - t <= 60);
+          if (c.toggles.length > 8) { c.burnedOut = true; c.output = 0; events.push({ type: 'torch-burnout', x: c.x, y: c.y, z: c.z }); } }
+      }
+    }
+    rsRecompute(world);
+    for (const c of world.cells.values()) {
+      if (c.type === 'torch') {
+        const attached = rsBackCell(world, c) || rsGet(world, c.x, c.y - 1, c.z);
+        const powered = attached ? Math.max(rsInputPower(world, attached),
+          attached.type === 'solid' ? Math.max(attached.strong, attached.weak) : 0) > 0 : false;
+        const want = !powered && !c.burnedOut ? 15 : 0;
+        if (want !== c.output && !c.scheduled.length) rsSchedule(world, c, world.tick + 2, want);
+        if (c.burnedOut && world.tick - (c.toggles[c.toggles.length-1] || 0) > 60) c.burnedOut = false;
+      }
+      if (c.type === 'repeater') {
+        const sideLock = rsSideCells(world, c).some(s =>
+          ['repeater','comparator'].includes(s.type) && rsEmitted(world, s, c) > 0);
+        c.locked = sideLock;
+        if (!sideLock) {
+          const back = rsBackCell(world, c);
+          const input = back ? rsEmitted(world, back, c) : 0;
+          const want = input > 0 ? 15 : 0;
+          const pending = c.scheduled[c.scheduled.length - 1]?.value;
+          if (want !== (pending ?? c.output)) rsSchedule(world, c, world.tick + c.delay * 2, want);
+        }
+      }
+      if (c.type === 'comparator') {
+        const back = rsBackCell(world, c);
+        let rear = back ? rsEmitted(world, back, c) : 0;
+        if (back?.container || back?.type === 'container') rear = containerSignal(back.container || back);
+        if (c.container) rear = containerSignal(c.container);
+        const side = Math.max(0, ...rsSideCells(world, c).map(s => rsEmitted(world, s, c)));
+        const want = c.mode === 'subtract' ? Math.max(0, rear - side) : (rear >= side ? rear : 0);
+        const pending = c.scheduled[c.scheduled.length - 1]?.value;
+        if (want !== (pending ?? c.output)) rsSchedule(world, c, world.tick + 2, want);
+      }
+      if (['piston','sticky_piston'].includes(c.type)) {
+        const want = !!c.powered;
+        if (want && !c.extended) {
+          const d = RS_DIRS[c.facing] || RS_DIRS.east;
+          const line = [];
+          let x = c.x + d[0], y = c.y + d[1], z = c.z + d[2], ok = true;
+          while (rsGet(world, x, y, z) && rsGet(world, x, y, z).type !== 'air') {
+            line.push(rsGet(world, x, y, z));
+            if (line.length > 12 || rsGet(world, x, y, z).type === 'bedrock') { ok = false; break; }
+            x += d[0]; y += d[1]; z += d[2];
+          }
+          if (ok) { for (const b of [...line].reverse()) {
+              world.cells.delete(blockKey(b.x, b.y, b.z));
+              b.x += d[0]; b.y += d[1]; b.z += d[2];
+              world.cells.set(blockKey(b.x, b.y, b.z), b); }
+            c.extended = true; events.push({ type: 'piston-extend', pushed: line.length }); }
+        } else if (!want && c.extended) {
+          c.extended = false;
+          if (c.sticky) { const d = RS_DIRS[c.facing] || RS_DIRS.east;
+            const b = rsGet(world, c.x + d[0] * 2, c.y + d[1] * 2, c.z + d[2] * 2);
+            if (b) { world.cells.delete(blockKey(b.x, b.y, b.z));
+              b.x -= d[0]; b.y -= d[1]; b.z -= d[2];
+              world.cells.set(blockKey(b.x, b.y, b.z), b); } }
+          events.push({ type: 'piston-retract' });
+        }
+      }
+      if (c.type === 'hopper') {
+        if (c.cooldown > 0) c.cooldown--;
+        else if (!c.locked && c.items.length) {
+          const d = RS_DIRS[c.facing] || [0,-1,0];
+          const target = rsGet(world, c.x + d[0], c.y + d[1], c.z + d[2]);
+          if (target && (target.items || target.container)) {
+            const item = c.items.shift();
+            (target.items = target.items || []).push(item);
+            c.cooldown = 8; events.push({ type: 'hopper-move', item });
+          }
+        }
+      }
+      if (['dispenser','dropper','note_block','tnt'].includes(c.type)) {
+        const input = !!c.powered || rsInputPower(world, c) > 0;
+        if (input && !c.lastInput) events.push({ type: c.type + '-trigger', x: c.x, y: c.y, z: c.z,
+          fuseTicks: c.type === 'tnt' ? TNT_FUSE_TICKS : undefined });
+        c.lastInput = input;
+      }
+    }
+    rsRecompute(world);
+  }
+  world.events.push(...events);
+  return events;
+}
+export function rsObserve(world, x, y, z) {
+  const c = rsGet(world, x, y, z);
+  if (c?.type === 'observer') c.pulseUntil = world.tick + 2;
+  return c;
+}
+
+
 // ------------------------------------------------------- compat aliases
 // Names early vendored copies used, kept so games can migrate by syncing.
 export const TICK_SECONDS = 0.05;
@@ -918,3 +2167,307 @@ export const INVENTORY_SIZE = HOTBAR_SIZE + MAIN_SIZE;
 export function cloneStack(s) { return s ? { ...s } : null; }
 export function hasItemAnywhere(inv, id) { return countItem(inv, id) > 0; }
 export const canAddItem = canFit;
+
+// ---------------------------------------------------------------- villagers
+// NPC model following the public wiki: https://minecraft.wiki/w/Villager
+// https://minecraft.wiki/w/Trading https://minecraft.wiki/w/Gossip
+// https://minecraft.wiki/w/Raid https://minecraft.wiki/w/Wandering_Trader
+// Factual numbers only, own names and hand drawn design, no copied assets.
+export const VILLAGER_LEVELS = ['novice', 'apprentice', 'journeyman', 'expert', 'master'];
+export const VILLAGER_LEVEL_XP = [0, 10, 70, 150, 250]; // total XP to reach level 1..5
+export const VILLAGER_LEVEL_BADGES = ['stone', 'iron', 'gold', 'emerald', 'diamond'];
+export const VILLAGER_HEALTH = 20;
+export const VILLAGER_BIOMES = ['plains', 'desert', 'savanna', 'snowy', 'taiga', 'jungle', 'swamp'];
+export const VILLAGER_PROFESSIONS = {
+  armorer: 'blast_furnace', butcher: 'smoker', cartographer: 'cartography_table',
+  cleric: 'brewing_stand', farmer: 'composter', fisherman: 'barrel',
+  fletcher: 'fletching_table', leatherworker: 'cauldron', librarian: 'lectern',
+  mason: 'stonecutter', shepherd: 'loom', toolsmith: 'smithing_table',
+  weaponsmith: 'grindstone',
+};
+export const VILLAGER_ROBE_COLORS = {
+  none: '#6b4a2f', nitwit: '#3f7a3a', armorer: '#3a3f45', butcher: '#e8e0cc',
+  cartographer: '#8a6a3b', cleric: '#5a3a7a', farmer: '#8a6a2b',
+  fisherman: '#2e6b7a', fletcher: '#5d7a3a', leatherworker: '#7a4a2b',
+  librarian: '#e8e0cc', mason: '#6e6e6e', shepherd: '#a03a2e',
+  toolsmith: '#4a4a52', weaponsmith: '#2b2b33', wandering_trader: '#2e5a8a',
+};
+export const VILLAGER_BIOME_ROBES = {
+  plains: '#6b4a2f', desert: '#d9c08a', savanna: '#b06a2e', snowy: '#dfe8ee',
+  taiga: '#4a5d3a', jungle: '#3a7a3a', swamp: '#4a5d4a',
+};
+// Default offer pools per profession and level (1..5). Cost is emeralds
+// unless buy names an item the player sells. Games may pass own offers.
+const V = (level, cost, give, giveCount = 1, maxUses = 12, xp = 2) =>
+  ({ level, cost, give, giveCount, maxUses, xp });
+const S = (level, buy, buyCount, xp = 2, maxUses = 12) =>
+  ({ level, cost: 0, buy, buyCount, give: 'emerald', giveCount: 1, maxUses, xp });
+export const VILLAGER_OFFERS = {
+  farmer: [S(1, 'wheat', 20), S(1, 'potato', 26), V(1, 1, 'bread', 6), V(2, 1, 'pumpkin_pie', 4),
+    S(2, 'pumpkin', 6), V(3, 1, 'apple', 4), S(3, 'melon', 4), V(4, 3, 'cookie', 18),
+    V(4, 1, 'cake', 1), V(5, 3, 'golden_carrot', 3), V(5, 4, 'glistering_melon_slice', 1)],
+  librarian: [S(1, 'paper', 24), V(1, 9, 'bookshelf', 1), V(1, 5, 'enchanted_book', 1, 12, 5),
+    V(2, 1, 'lantern', 1), S(2, 'book', 4), V(3, 1, 'glass', 4), V(3, 20, 'enchanted_book', 1, 12, 10),
+    S(4, 'ink_sac', 5), V(4, 5, 'clock', 1), V(5, 20, 'name_tag', 1, 12, 30)],
+  cleric: [S(1, 'rotten_flesh', 32), V(1, 1, 'redstone', 2), V(2, 1, 'lapis_lazuli', 1),
+    V(2, 1, 'glowstone', 1), S(3, 'rabbit_foot', 2), V(3, 5, 'bottle_o_enchanting', 1, 12, 10),
+    S(4, 'turtle_scute', 4), V(4, 4, 'ender_pearl', 1), V(5, 3, 'nether_wart', 1)],
+  armorer: [S(1, 'coal', 15), V(1, 5, 'iron_leggings', 1), V(2, 4, 'iron_boots', 1),
+    S(2, 'iron_ingot', 4), V(3, 36, 'chainmail_chestplate', 1), V(4, 19, 'diamond_leggings', 1, 12, 15),
+    S(4, 'lava_bucket', 1), V(5, 13, 'diamond_boots', 1, 12, 30), V(5, 21, 'diamond_chestplate', 1, 12, 30)],
+  weaponsmith: [S(1, 'coal', 15), V(1, 3, 'iron_axe', 1), S(2, 'iron_ingot', 4),
+    V(2, 7, 'iron_sword', 1), V(3, 36, 'bell', 1), V(4, 13, 'diamond_axe', 1, 12, 15),
+    S(4, 'flint', 24), V(5, 13, 'diamond_sword', 1, 12, 30)],
+  toolsmith: [S(1, 'coal', 15), V(1, 1, 'stone_axe', 1), V(2, 1, 'stone_pickaxe', 1),
+    S(2, 'iron_ingot', 4), V(3, 36, 'bell', 1), V(4, 8, 'diamond_hoe', 1, 12, 15),
+    V(5, 13, 'diamond_pickaxe', 1, 12, 30)],
+  butcher: [S(1, 'chicken', 14), S(1, 'porkchop', 7), V(1, 1, 'rabbit_stew', 1),
+    S(2, 'coal', 15), V(2, 1, 'cooked_porkchop', 5), S(3, 'mutton', 7),
+    V(3, 1, 'cooked_chicken', 8), S(4, 'sweet_berries', 10), V(5, 1, 'cooked_beef', 3)],
+  cartographer: [S(1, 'paper', 24), V(1, 7, 'map', 1), V(2, 14, 'ocean_explorer_map', 1, 12, 5),
+    V(3, 14, 'woodland_explorer_map', 1, 12, 10), S(3, 'glass_pane', 11),
+    V(4, 7, 'item_frame', 1), V(5, 8, 'globe_banner_pattern', 1)],
+  fisherman: [S(1, 'string', 20), S(1, 'coal', 10), V(1, 1, 'cooked_cod', 6),
+    V(2, 1, 'campfire', 1), S(2, 'cod', 15), V(3, 1, 'cooked_salmon', 6),
+    S(3, 'salmon', 13), V(4, 3, 'fishing_rod', 1), V(5, 8, 'boat', 1)],
+  fletcher: [S(1, 'stick', 32), V(1, 1, 'arrow', 16), S(2, 'flint', 26),
+    V(2, 2, 'bow', 1), S(3, 'string', 14), V(3, 3, 'crossbow', 1),
+    V(4, 2, 'tipped_arrow', 5), V(5, 8, 'bow', 1, 12, 30)],
+  leatherworker: [S(1, 'leather', 6), V(1, 3, 'leather_leggings', 1), V(2, 5, 'leather_chestplate', 1),
+    S(2, 'flint', 26), V(3, 4, 'leather_helmet', 1), V(4, 6, 'leather_horse_armor', 1),
+    S(4, 'rabbit_hide', 9), V(5, 5, 'saddle', 1, 12, 30)],
+  mason: [S(1, 'clay_ball', 10), V(1, 1, 'brick', 10), S(2, 'stone', 20),
+    V(2, 1, 'chiseled_stone_bricks', 4), S(3, 'granite', 16), V(3, 1, 'polished_granite', 4),
+    V(4, 1, 'terracotta', 1), V(5, 1, 'quartz_block', 1)],
+  shepherd: [S(1, 'white_wool', 18), V(1, 2, 'shears', 1), V(2, 1, 'white_wool', 1),
+    S(2, 'white_dye', 12), V(3, 1, 'white_carpet', 4), V(4, 1, 'white_bed', 1),
+    S(4, 'white_bed', 1), V(5, 2, 'painting', 3)],
+};
+export const WANDERING_TRADER_OFFERS = [
+  V(1, 1, 'fern', 1), V(1, 1, 'dandelion', 1), V(1, 5, 'blue_ice', 1),
+  V(1, 3, 'podzol', 3), V(1, 1, 'packed_ice', 1), V(1, 1, 'cactus', 1),
+  V(1, 1, 'sugar_cane', 1), V(1, 1, 'kelp', 1), V(1, 5, 'coral_block', 1),
+  V(1, 1, 'sea_pickle', 1), V(1, 1, 'nautilus_shell', 1),
+];
+let villagerSeq = 0;
+export function villagerLevelForXp(xp) {
+  let level = 1;
+  for (let i = 0; i < VILLAGER_LEVEL_XP.length; i++)
+    if (xp >= VILLAGER_LEVEL_XP[i]) level = i + 1;
+  return level;
+}
+export function createVillager(opts = {}) {
+  const profession = opts.profession || 'none';
+  const v = {
+    id: opts.id ?? ('villager-' + (++villagerSeq)),
+    name: opts.name || null,
+    profession, biome: opts.biome || 'plains',
+    baby: !!opts.baby, ageTicks: opts.ageTicks || 0,
+    health: VILLAGER_HEALTH, xp: opts.xp || 0,
+    workstation: VILLAGER_PROFESSIONS[profession] || null,
+    bed: opts.bed || null, foodPoints: opts.foodPoints || 0,
+    willing: false, breedCooldownTicks: 0, restocksToday: 0,
+    lastRestockDay: -1, gossip: {}, curedBy: opts.curedBy || null,
+    cureCount: opts.cureCount || 0, traded: false, zombie: false,
+    offers: [], schedule: 'wander',
+  };
+  v.level = villagerLevelForXp(v.xp);
+  if (profession !== 'none' && profession !== 'nitwit')
+    v.offers = (opts.offers || VILLAGER_OFFERS[profession] || [])
+      .map((o) => ({ uses: 0, demand: 0, ...o }));
+  if (profession === 'wandering_trader')
+    v.offers = WANDERING_TRADER_OFFERS.map((o) => ({ uses: 0, demand: 0, ...o }));
+  return v;
+}
+export function villagerBadge(v) { return VILLAGER_LEVEL_BADGES[(v.level || 1) - 1]; }
+export function villagerCanTrade(v) {
+  return !v.baby && !v.zombie && v.profession !== 'none' && v.profession !== 'nitwit';
+}
+// Claim a workstation: unemployed adult takes the matching profession.
+// Nitwits and babies never take a job. Traded villagers keep theirs.
+export function villagerClaimWorkstation(v, blockId) {
+  if (v.baby || v.profession === 'nitwit' || v.traded) return false;
+  const prof = Object.keys(VILLAGER_PROFESSIONS)
+    .find((p) => VILLAGER_PROFESSIONS[p] === blockId);
+  if (!prof) return false;
+  v.profession = prof; v.workstation = blockId;
+  v.offers = (VILLAGER_OFFERS[prof] || []).map((o) => ({ uses: 0, demand: 0, ...o }));
+  return true;
+}
+export function villagerLoseWorkstation(v) {
+  if (v.traded || v.profession === 'nitwit') return false;
+  v.profession = 'none'; v.workstation = null; v.offers = [];
+  return true;
+}
+// Price model: base, demand move, gossip reputation, cure discount and
+// Hero of the Village discount. Reputation -100..100 scales price by
+// reputation/100 of base in the wiki model, clamped so price stays >= 1.
+export function villagerReputation(v, playerId) {
+  const g = v.gossip[playerId] || {};
+  return Math.max(-100, Math.min(100,
+    (g.majorPositive || 0) * 5 + (g.minorPositive || 0) +
+    (g.trading || 0) + (g.majorNegative || 0) * -5 + (g.minorNegative || 0) * -1));
+}
+export function villagerOfferPrice(v, offer, opts = {}) {
+  if (offer.buy) return 1; // player sells, always 1 emerald out
+  let price = offer.cost + Math.max(0, Math.floor(offer.cost * (offer.demand || 0) * 0.05));
+  const rep = villagerReputation(v, opts.playerId || 'player');
+  price -= Math.floor(offer.cost * rep / 100);
+  if (v.curedBy && v.curedBy === (opts.playerId || 'player'))
+    price -= Math.floor(offer.cost * 0.5); // cure discount, first cure strongest
+  const hero = opts.heroLevel || 0;
+  if (hero > 0) price -= Math.floor(offer.cost * (0.3 + (hero - 1) * 0.0625));
+  return Math.max(1, price);
+}
+export function villagerAvailableOffers(v) {
+  if (!villagerCanTrade(v)) return [];
+  return v.offers.filter((o) => o.level <= v.level);
+}
+// Do one trade. Returns {give, giveCount, cost, xpOrbs} or null when
+// locked, under level, or the villager cannot trade.
+export function villagerTrade(v, offerIndex, opts = {}) {
+  const offer = v.offers[offerIndex];
+  if (!offer || !villagerCanTrade(v) || offer.level > v.level) return null;
+  if (offer.uses >= offer.maxUses) return null;
+  const cost = villagerOfferPrice(v, offer, opts);
+  offer.uses++; offer.demand = Math.min(10, (offer.demand || 0) + 1);
+  v.traded = true;
+  const before = v.level;
+  v.xp += offer.xp || 2;
+  v.level = villagerLevelForXp(v.xp);
+  villagerGossip(v, opts.playerId || 'player', 'trading', 1);
+  return { give: offer.give, giveCount: offer.giveCount || 1, cost,
+    buy: offer.buy || null, buyCount: offer.buyCount || 0,
+    xpOrbs: 3 + Math.floor(Math.random() * 4), leveledUp: v.level > before };
+}
+// Restock at the workstation, at most twice per day. Demand decays.
+export function villagerRestock(v, day) {
+  if (!villagerCanTrade(v) || !v.workstation) return false;
+  if (v.lastRestockDay !== day) { v.lastRestockDay = day; v.restocksToday = 0; }
+  if (v.restocksToday >= 2) return false;
+  v.restocksToday++;
+  for (const o of v.offers) {
+    o.uses = 0;
+    o.demand = Math.max(0, (o.demand || 0) - 1);
+  }
+  return true;
+}
+export const GOSSIP_TYPES = ['major_positive', 'minor_positive', 'trading',
+  'major_negative', 'minor_negative'];
+export function villagerGossip(v, playerId, type, amount = 1) {
+  const key = { major_positive: 'majorPositive', minor_positive: 'minorPositive',
+    trading: 'trading', major_negative: 'majorNegative',
+    minor_negative: 'minorNegative' }[type] || type;
+  const g = v.gossip[playerId] = v.gossip[playerId] || {};
+  g[key] = Math.min(100, (g[key] || 0) + amount);
+  return villagerReputation(v, playerId);
+}
+// Villagers share gossip with nearby villagers, weaker each hop.
+export function villagerShareGossip(from, to, playerId) {
+  const g = from.gossip[playerId]; if (!g) return false;
+  for (const [k, val] of Object.entries(g)) {
+    const t = to.gossip[playerId] = to.gossip[playerId] || {};
+    t[k] = Math.max(t[k] || 0, Math.floor(val / 2));
+  }
+  return true;
+}
+// Breeding: 12 food points (bread 4, carrot/potato/beetroot 1) makes a
+// villager willing. A free bed with headroom is required for the baby.
+export const VILLAGER_FOOD_POINTS = { bread: 4, carrot: 1, potato: 1, beetroot: 1 };
+export function villagerFeed(v, itemId, count = 1) {
+  const pts = (VILLAGER_FOOD_POINTS[itemId] || 0) * count;
+  v.foodPoints = Math.min(24, v.foodPoints + pts);
+  v.willing = v.foodPoints >= 12;
+  return v.willing;
+}
+export function villagerCanBreed(a, b, freeBeds) {
+  return !a.baby && !b.baby && a.willing && b.willing &&
+    a.breedCooldownTicks <= 0 && b.breedCooldownTicks <= 0 && freeBeds > 0;
+}
+export function villagerBreed(a, b, freeBeds, rng = Math.random) {
+  if (!villagerCanBreed(a, b, freeBeds)) return null;
+  for (const v of [a, b]) {
+    v.foodPoints = Math.max(0, v.foodPoints - 12);
+    v.willing = v.foodPoints >= 12;
+    v.breedCooldownTicks = 6000; // 5 minutes
+  }
+  const baby = createVillager({ baby: true,
+    biome: rng() < 0.5 ? a.biome : b.biome,
+    profession: rng() < 0.05 ? 'nitwit' : 'none' });
+  return baby;
+}
+export const BABY_GROW_TICKS = 24000; // 20 minutes
+export function tickVillager(v, ticks = 1) {
+  if (v.breedCooldownTicks > 0) v.breedCooldownTicks -= ticks;
+  if (v.baby) {
+    v.ageTicks += ticks;
+    if (v.ageTicks >= BABY_GROW_TICKS) { v.baby = false; return 'grew_up'; }
+  }
+  return null;
+}
+// Daily schedule by tick of day (24000 tick day, dawn at 0).
+export function villagerSchedule(tickOfDay) {
+  const t = ((tickOfDay % DAY_TICKS) + DAY_TICKS) % DAY_TICKS;
+  if (t < 2000) return 'wander';
+  if (t < 9000) return 'work';
+  if (t < 11000) return 'gather';
+  if (t < 12000) return 'wander';
+  return 'sleep';
+}
+// Iron golem: villagers that slept and gossiped recently summon one when
+// at least 3 villagers panic or gather, simplified to a helper check.
+export function villageCanSummonGolem(villagers, opts = {}) {
+  const adults = villagers.filter((v) => !v.baby);
+  const slept = adults.filter((v) => v.sleptRecently).length;
+  return adults.length >= 3 && slept >= 3 && !(opts.golemNearby);
+}
+// Zombie conversion chance by difficulty, then curing with weakness
+// effect plus a golden apple. Cure takes 3600 to 6000 ticks.
+export const ZOMBIE_CONVERSION = { peaceful: 0, easy: 0, normal: 0.5, hard: 1 };
+export function villagerZombieConvert(v, difficulty = 'normal', rng = Math.random) {
+  if (rng() >= (ZOMBIE_CONVERSION[difficulty] ?? 0.5)) return false;
+  v.zombie = true; return true;
+}
+export function villagerCure(v, opts = {}) {
+  if (!v.zombie || !opts.weakness || !opts.goldenApple) return null;
+  v.zombie = false;
+  v.curedBy = opts.playerId || 'player';
+  v.cureCount++;
+  villagerGossip(v, v.curedBy, 'major_positive', 20);
+  return { cureTicks: 3600 + Math.floor((opts.rng || Math.random)() * 2400) };
+}
+// Raids: waves by difficulty, Bad Omen level adds waves. Winning grants
+// Hero of the Village, discount 30 percent at I up to 55 percent at V.
+export const RAID_WAVES = { easy: 3, normal: 5, hard: 7 };
+export function raidWaves(difficulty = 'normal', badOmenLevel = 1) {
+  return (RAID_WAVES[difficulty] || 5) + Math.max(0, badOmenLevel - 1);
+}
+export function heroDiscount(heroLevel) {
+  if (!heroLevel) return 0;
+  return 0.3 + (Math.min(5, heroLevel) - 1) * 0.0625;
+}
+export function createWanderingTrader(opts = {}) {
+  const v = createVillager({ ...opts, profession: 'wandering_trader' });
+  v.llamas = 2; v.despawnTicks = 48000; // 40 minutes
+  return v;
+}
+// Design descriptor for renderers: big nose, unibrow, robe by profession
+// over biome robe, arms crossed, level badge. Own hand drawn shapes.
+export function villagerDesign(v) {
+  return {
+    nose: 'big', unibrow: true, arms: 'crossed',
+    robe: VILLAGER_ROBE_COLORS[v.profession] || VILLAGER_ROBE_COLORS.none,
+    biomeRobe: VILLAGER_BIOME_ROBES[v.biome] || VILLAGER_BIOME_ROBES.plains,
+    badge: villagerCanTrade(v) ? villagerBadge(v) : null,
+    hat: v.profession === 'farmer' ? 'straw' :
+      v.profession === 'librarian' ? 'glasses' :
+      v.profession === 'cleric' ? 'hood' : null,
+    baby: !!v.baby, zombie: !!v.zombie,
+  };
+}
+// Hmm sound synth parameters, own synthesis, no samples.
+export function villagerHmm(kind = 'idle', rng = Math.random) {
+  const base = { idle: 140, trade: 180, hurt: 220, deny: 110, celebrate: 200 }[kind] || 140;
+  return { freq: base * (0.9 + rng() * 0.2), durationMs: 180 + rng() * 120,
+    type: 'sawtooth', lowpassHz: 600 };
+}
