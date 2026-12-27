@@ -46,3 +46,4 @@
 .pc-cook{width:64px;height:16px;background:#555;border:2px solid #373737;box-sizing:border-box;overflow:hidden}
 .pc-cook-fill{height:100%;background:repeating-linear-gradient(90deg,#e8e8e8 0 8px,#bdbdbd 8px 16px)}
 .pc-screen-note{font-size:12px;color:#444;margin-top:6px}
+.pc-pixicon{width:34px;height:34px;image-rendering:pixelated;image-rendering:crisp-edges;pointer-events:none;vertical-align:middle}

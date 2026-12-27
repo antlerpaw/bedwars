@@ -231,7 +231,7 @@ console.log('minecraft UI and base tests passed');
 import * as paw from '../pawcraft.js';
 import { createInventory as logicCreateInventory } from '../logic.mjs';
 assert.equal(logicCreateInventory, paw.createInventory, 'logic.mjs re-exports PawCraft');
-assert.equal(paw.PAWCRAFT_VERSION, '0.7.0');
+assert.equal(paw.PAWCRAFT_VERSION, '0.8.0');
 for (const fn of ['maxStack', 'createInventory', 'addItem', 'removeItem', 'countItem',
   'clickSlot', 'shiftClick', 'gatherStack', 'matchRecipe', 'craftFromGrid',
   'mergeItemEntities', 'tickItemEntities', 'pickupItemEntities', 'createItemEntity',
@@ -435,7 +435,7 @@ console.log('minecraft mechanics wiring tests passed');
 
 // PawCraft 0.4.0 physics helpers re-exported through logic.mjs (DAO #431)
 import { PAWCRAFT_VERSION as PCV, voxelRaycast, tickMining, createMiningState, playerAABB, PLAYER_HEIGHT } from '../logic.mjs';
-assert.equal(PCV, '0.7.0');
+assert.equal(PCV, '0.8.0');
 assert.equal(PLAYER_HEIGHT, 1.8);
 assert.equal(playerAABB({x:0,y:0,z:0}).max.y, 1.8);
 const pcHit = voxelRaycast({x:.5,y:.5,z:.5},{x:1,y:0,z:0},4.5,(x,y,z)=>x===2&&y===0&&z===0);
@@ -486,4 +486,23 @@ console.log('pawcraft 0.5.0 helpers ok');
   for (const up of TEAM_UPGRADES) assert.ok(up.costs.length >= 1 && up.costs.every(c => c > 0), up.id + ' diamond costs');
   assert.equal(canRespawn(true), true); assert.equal(canRespawn(false), false);
   console.log('hypixel bedwars core loop tests passed (#434)');
+}
+
+// Shared PawCraft pixel icons for tools, armor and food.
+{
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const ui = readFileSync(new URL('../pawcraft-ui.js', import.meta.url), 'utf8');
+  assert.match(html, /import \{ createContainerUI, itemIconHTML, hasItemIcon \} from '.\/pawcraft-ui\.js'/);
+  assert.match(html, /function shopIcon\(id\)/);
+  assert.match(html, /b\.innerHTML=shopIcon\(icon\)/);
+  assert.match(ui, /export function itemIconPixels/);
+  assert.match(ui, /golden_apple: 'apple'/);
+  const { itemIconPixels } = await import('../pawcraft-ui.js');
+  for (const [id, tier, mat] of [['sword',1,'wooden'],['sword',4,'diamond'],
+      ['pick',3,'iron'],['axe',2,'stone'],['armor',0,'leather'],['armor',3,'diamond'],
+      ['heal',undefined,'food'],['kb',undefined,'iron'],['shears',undefined,'iron']]) {
+    const p = itemIconPixels(id, { tier });
+    assert.ok(p, id); assert.equal(p.material, mat, id);
+    assert.equal(p.rows.length, 16);
+  }
 }

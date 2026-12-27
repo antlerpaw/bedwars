@@ -1,4 +1,4 @@
-// PawCraft 0.7.0
+// PawCraft 0.8.0
 // Common Minecraft clone framework for Antler & Paw derived games.
 // Hand coded, no dependencies, no copied Minecraft assets, textures or code.
 // Mechanics follow the public wiki descriptions linked in README.md.
@@ -11,7 +11,7 @@
 //   40      offhand
 // A stack is { id, count, tier? }. An empty slot is null.
 
-export const PAWCRAFT_VERSION = '0.7.0';
+export const PAWCRAFT_VERSION = '0.8.0';
 
 export const HOTBAR_START = 0;
 export const HOTBAR_SIZE = 9;
