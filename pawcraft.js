@@ -1,4 +1,4 @@
-// PawCraft 0.9.0
+// PawCraft 0.18.0
 // Common Minecraft clone framework for Antler & Paw derived games.
 // Hand coded, no dependencies, no copied Minecraft assets, textures or code.
 // Mechanics follow the public wiki descriptions linked in README.md.
@@ -11,7 +11,7 @@
 //   40      offhand
 // A stack is { id, count, tier? }. An empty slot is null.
 
-export const PAWCRAFT_VERSION = '0.17.0';
+export const PAWCRAFT_VERSION = '0.18.0';
 
 export const HOTBAR_START = 0;
 export const HOTBAR_SIZE = 9;
@@ -2284,6 +2284,223 @@ export function setRespawn(player, bedPos, opts = {}) {
 }
 export function portalFrameValid(width, height) {
   return width >= 2 && width <= 21 && height >= 3 && height <= 21;
+}
+
+
+// ------------------------------------------------- falling blocks 0.18.0
+// Gravity-affected blocks (wiki model, own code):
+// https://minecraft.wiki/w/Falling_block - sand, red sand, gravel,
+// suspicious sand/gravel, dragon egg, anvils and every
+// *_concrete_powder fall when the block below is replaceable
+// (air, water, torch and friends), becoming a falling-block
+// entity with item gravity 0.04 blocks/tick^2 and 0.02 drag
+// (terminal about 2 blocks/tick). It lands as a block again on
+// the first solid top surface; landing on a non-full block such
+// as a torch breaks it into an item drop instead. Concrete
+// powder touching water solidifies into concrete, mid-fall or
+// on landing. Suspicious blocks break on landing and drop
+// nothing. A falling anvil hurts entities in the landing cell
+// for 2 HP per block fallen after the first, capped at 40, a
+// helmet cuts that by a quarter, and a fall over 1 block may
+// degrade the anvil one stage (5 percent per block fallen in
+// this model; a damaged anvil that would degrade breaks).
+// Pointed dripstone deals 6 per block after the first, same cap.
+// An entity alive over 600 ticks, or 100 ticks in the void,
+// destroys itself and drops as an item. Not yet: scaffolding
+// sideways fall, dragon egg teleport, stalactite chains, and
+// games wiring this into their worlds.
+export const GRAVITY_BLOCKS = ['sand', 'red_sand', 'gravel',
+  'suspicious_sand', 'suspicious_gravel', 'dragon_egg', 'anvil',
+  'chipped_anvil', 'damaged_anvil', 'pointed_dripstone'];
+export const REPLACEABLE_BLOCKS = ['air', 'water', 'lava', 'torch',
+  'redstone_wire', 'grass', 'fern', 'snow_layer', 'fire'];
+export const FALLING_GRAVITY = 0.04; // blocks per tick^2
+export const FALLING_DRAG = 0.02; // fraction of velocity lost
+export const FALLING_MAX_AGE_TICKS = 600; // 30 seconds
+export const FALLING_VOID_AGE_TICKS = 100; // 5 seconds in void
+export function isGravityBlock(id) {
+  return GRAVITY_BLOCKS.includes(id) ||
+    (typeof id === 'string' && id.endsWith('_concrete_powder'));
+}
+export function isConcretePowder(id) {
+  return typeof id === 'string' && id.endsWith('_concrete_powder');
+}
+export function concreteForPowder(id) {
+  return isConcretePowder(id) ? id.slice(0, -'_powder'.length) : null;
+}
+export function fallingBlockDamage(id, fallDistance, opts = {}) {
+  const per = ['anvil', 'chipped_anvil', 'damaged_anvil'].includes(id) ? 2
+    : id === 'pointed_dripstone' ? 6 : 0;
+  if (!per) return 0;
+  const blocks = Math.floor(Math.max(0, fallDistance || 0));
+  let dmg = Math.min(40, per * Math.max(0, blocks - 1));
+  if (opts.helmet && per === 2) dmg = Math.floor(dmg * 0.75);
+  return dmg;
+}
+const ANVIL_STAGES = ['anvil', 'chipped_anvil', 'damaged_anvil'];
+export function anvilAfterFall(id, fallDistance, rng = Math.random) {
+  const stage = ANVIL_STAGES.indexOf(id);
+  if (stage < 0) return { id, degraded: false, broke: false };
+  const blocks = Math.floor(Math.max(0, fallDistance || 0));
+  if (blocks <= 1 || rng() >= Math.min(1, 0.05 * blocks))
+    return { id, degraded: false, broke: false };
+  if (stage === ANVIL_STAGES.length - 1)
+    return { id: null, degraded: true, broke: true };
+  return { id: ANVIL_STAGES[stage + 1], degraded: true, broke: false };
+}
+// A gravity world: blocks is a Map of blockKey -> block id for
+// blocks the sim owns, opts.solid(x, y, z) reports terrain the
+// game owns, opts.water(x, y, z) or a Set of blockKeys reports
+// water cells. falling holds live entities {id, x, y, z, vy,
+// age, fallDistance} where y is the float bottom of the block.
+export function createGravityWorld(opts = {}) {
+  return { blocks: opts.blocks ? new Map(opts.blocks) : new Map(),
+    falling: [], tick: 0, frameAcc: 0,
+    solid: opts.solid || null, water: opts.water || null,
+    voidY: opts.voidY ?? -64 };
+}
+function gravitySolid(world, x, y, z) {
+  const id = world.blocks.get(blockKey(x, y, z));
+  if (id) return !REPLACEABLE_BLOCKS.includes(id);
+  return typeof world.solid === 'function' ? !!world.solid(x, y, z)
+    : !!world.solid?.has(blockKey(x, y, z));
+}
+function gravityWater(world, x, y, z) {
+  if (world.blocks.get(blockKey(x, y, z)) === 'water') return true;
+  return typeof world.water === 'function' ? !!world.water(x, y, z)
+    : !!world.water?.has(blockKey(x, y, z));
+}
+// One game tick: unsupported gravity blocks become entities,
+// entities fall, land, solidify, break or drop. opts.entities
+// is a list of {x, y, z, helmet?, health?} hurt in a landing
+// cell (health is reduced in place when present). opts.rng
+// drives anvil degradation. Returns {tick, spawned, landed,
+// dropped, broken, solidified, hurt} for this tick; landed and
+// solidified entries carry the placed id, dropped entries are
+// item drops the game should spawn, hurt entries {entity,
+// damage, by}. opts.ticks runs several ticks and aggregates.
+export function tickGravityWorld(world, opts = {}) {
+  const agg = { tick: world.tick, spawned: [], landed: [],
+    dropped: [], broken: [], solidified: [], hurt: [] };
+  const ticks = Math.max(1, opts.ticks ?? 1);
+  for (let t = 0; t < ticks; t++) {
+    world.tick++;
+    // Spawn: a gravity block over a replaceable cell falls.
+    // Snapshot keys so a column cascades one block per tick.
+    const toSpawn = [];
+    for (const [k, id] of [...world.blocks]) {
+      if (!isGravityBlock(id)) continue;
+      const { x, y, z } = parseBlockKey(k);
+      if (gravitySolid(world, x, y - 1, z)) continue;
+      toSpawn.push([k, id, x, y, z]);
+    }
+    for (const [k, id, x, y, z] of toSpawn) {
+      world.blocks.delete(k);
+      const e = { id, x, y, z, vy: 0, age: 0, voidAge: 0,
+        fallDistance: 0 };
+      world.falling.push(e);
+      agg.spawned.push({ id, x, y, z });
+    }
+    const still = [];
+    for (const e of world.falling) {
+      e.age++;
+      const cellY = Math.floor(e.y);
+      // Concrete powder touching water solidifies where it is.
+      if (isConcretePowder(e.id) && gravityWater(world, e.x, cellY, e.z)) {
+        const id = concreteForPowder(e.id);
+        if (!gravitySolid(world, e.x, cellY, e.z))
+          world.blocks.set(blockKey(e.x, cellY, e.z), id);
+        agg.solidified.push({ id, x: e.x, y: cellY, z: e.z,
+          fallDistance: e.fallDistance });
+        continue;
+      }
+      if (e.y < world.voidY) e.voidAge++; else e.voidAge = 0;
+      if (e.age > FALLING_MAX_AGE_TICKS ||
+          e.voidAge > FALLING_VOID_AGE_TICKS) {
+        agg.dropped.push({ id: e.id, x: e.x, y: e.y, z: e.z,
+          rule: e.voidAge > FALLING_VOID_AGE_TICKS ? 'void' : 'age' });
+        continue;
+      }
+      e.vy = (e.vy - FALLING_GRAVITY) * (1 - FALLING_DRAG);
+      const newY = e.y + e.vy;
+      // Highest solid top the fall crosses this tick is the
+      // landing surface, so a fast fall cannot tunnel a floor.
+      let landY = null;
+      for (let s = Math.floor(e.y - 1e-9); s >= Math.floor(newY) - 1; s--) {
+        if (s + 1 > e.y + 1e-9) continue;
+        if (gravitySolid(world, e.x, s, e.z)) { landY = s + 1; break; }
+      }
+      if (landY === null || newY > landY) {
+        e.fallDistance += e.y - newY;
+        e.y = newY;
+        still.push(e);
+        continue;
+      }
+      e.fallDistance += e.y - landY;
+      e.y = landY;
+      const at = { x: e.x, y: landY, z: e.z,
+        fallDistance: e.fallDistance };
+      // Entities in the landing cell take the landing damage;
+      // touching a falling block mid-air hurts nobody.
+      for (const ent of opts.entities || []) {
+        if (Math.floor(ent.x) !== e.x || Math.floor(ent.y) !== landY ||
+            Math.floor(ent.z) !== e.z) continue;
+        const damage = fallingBlockDamage(e.id, e.fallDistance,
+          { helmet: ent.helmet });
+        if (!damage) continue;
+        if (typeof ent.health === 'number') ent.health -= damage;
+        agg.hurt.push({ entity: ent, damage, by: e.id, ...at });
+      }
+      const occupant = world.blocks.get(blockKey(e.x, landY, e.z));
+      if (occupant && REPLACEABLE_BLOCKS.includes(occupant) &&
+          occupant !== 'water' && occupant !== 'lava') {
+        // Lands on a torch-like non-full block: breaks to item.
+        agg.dropped.push({ id: e.id, ...at, rule: 'non-full-landing' });
+        continue;
+      }
+      if (e.id === 'suspicious_sand' || e.id === 'suspicious_gravel') {
+        agg.broken.push({ id: e.id, ...at, rule: 'suspicious-landing' });
+        continue;
+      }
+      let placed = e.id;
+      if (isConcretePowder(e.id) &&
+          (gravityWater(world, e.x, landY, e.z) ||
+           gravityWater(world, e.x, landY - 1, e.z) ||
+           [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) =>
+             gravityWater(world, e.x + dx, landY, e.z + dz)))) {
+        placed = concreteForPowder(e.id);
+        agg.solidified.push({ id: placed, ...at });
+      }
+      if (ANVIL_STAGES.includes(e.id)) {
+        const after = anvilAfterFall(e.id, e.fallDistance,
+          opts.rng || Math.random);
+        if (after.broke) {
+          agg.broken.push({ id: e.id, ...at, rule: 'anvil-degraded' });
+          continue;
+        }
+        placed = after.id;
+      }
+      world.blocks.set(blockKey(e.x, landY, e.z), placed);
+      agg.landed.push({ id: placed, from: e.id, ...at });
+    }
+    world.falling = still;
+  }
+  agg.tick = world.tick;
+  return agg;
+}
+// Frame-loop wiring, same contract as advanceFluidWorld: dt
+// seconds become whole 20 TPS game ticks, remainder carried,
+// hitch capped at opts.maxTicks (default 5), bad dt is zero.
+export function advanceGravityWorld(world, dtSeconds, opts = {}) {
+  const dt = Number.isFinite(dtSeconds) && dtSeconds > 0 ? dtSeconds : 0;
+  world.frameAcc = (world.frameAcc || 0) + dt * GAME_TICKS_PER_SECOND;
+  const maxTicks = Math.max(1, opts.maxTicks ?? 5);
+  let ticks = Math.floor(world.frameAcc + 1e-9);
+  if (ticks > maxTicks) { ticks = maxTicks; world.frameAcc = 0; }
+  else world.frameAcc -= ticks;
+  if (!ticks) return { ticks: 0, tick: world.tick, spawned: [],
+    landed: [], dropped: [], broken: [], solidified: [], hurt: [] };
+  return { ticks, ...tickGravityWorld(world, { ...opts, ticks }) };
 }
 
 // ------------------------------------------------------------ redstone 0.5.0
