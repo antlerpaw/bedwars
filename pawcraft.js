@@ -11,7 +11,7 @@
 //   40      offhand
 // A stack is { id, count, tier? }. An empty slot is null.
 
-export const PAWCRAFT_VERSION = '0.10.0';
+export const PAWCRAFT_VERSION = '0.10.1';
 
 export const HOTBAR_START = 0;
 export const HOTBAR_SIZE = 9;
@@ -1021,6 +1021,7 @@ export function canPlaceBlock(hit, isSolid, bodyPos, bodyOpts) {
 // at feet-center; vel is blocks per second. Gravity applies unless
 // opts.gravity is 0. Mutates and returns body; blocked axes zero vel.
 export function stepPhysics(body, dt, isSolid, opts = {}) {
+  if (!(dt > 0)) return body; // stale frame timestamps must not move the body
   const gravity = opts.gravity ?? GRAVITY;
   body.vel.y = Math.max(body.vel.y - gravity * dt, -TERMINAL_VELOCITY);
   body.onGround = false;
@@ -1338,6 +1339,7 @@ export function fallDamage(distance, opts = {}) {
 // fall (opts.softLanding). Honest limit: no elytra, no crawling, no
 // dolphin grace, sprint is key held, not double tap W.
 export function tickMovement(body, input = {}, dt, isSolid, opts = {}) {
+  if (!(dt > 0)) dt = 0; // negative dt from a stale rAF timestamp is a no-op tick
   const stats = opts.stats || null;
   const sneaking = !!input.sneak && !opts.flying;
   const sprintWanted = !!input.sprint && !sneaking;
