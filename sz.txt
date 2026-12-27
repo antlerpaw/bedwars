@@ -1,0 +1,22 @@
+c:BW LV
+c!BW +SZ
+c:BW K=Bedwars
+c+BW K=bed+protect
+c-BW K=bedx
+c:BW K=respawn-5s+bed
+c+BW K=rush-neighbour
+c:BW K=iron/gold-forge,diamonds-side,emeralds-middle
+c:BW +MD K=QuickMatch
+c:BW +MD K=CreateRoom
+c:BW +MD K=JoinRoom
+c:BW +MD K=SoloBots
+c:BW K=multiplayer-serverx,accountx,bots-fill
+c:BW UI K=ItemShop-Tab,TeamUpgrades-U,Inventory-E
+c:BW UI K=crafting-2x2,hotbar-1-9/wheel
+c:BW K=WASD-move,mouse-look,L-hit,R-block/F-use
+c:BW K=Space-jump,Ctrl-sprint,Shift-sneak,Q-drop,F5-view,Esc-cursor
+c:BW MB K=landscape,joystick/Dpad,camera-drag
+c:BW MB K=HIT+USE+RUN+SNEAK+JUMP+SHOP
+c:BW LK https://antlerpaw.github.io/bedwars/
+c:SZ LK https://antlerpaw.github.io/pawsnap-hub/cipher.html
+c:GH LK https://github.com/antlerpaw/bedwars
