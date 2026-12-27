@@ -1,4 +1,4 @@
-// PawCraft 0.8.0
+// PawCraft 0.9.0
 // Common Minecraft clone framework for Antler & Paw derived games.
 // Hand coded, no dependencies, no copied Minecraft assets, textures or code.
 // Mechanics follow the public wiki descriptions linked in README.md.
@@ -11,7 +11,7 @@
 //   40      offhand
 // A stack is { id, count, tier? }. An empty slot is null.
 
-export const PAWCRAFT_VERSION = '0.8.0';
+export const PAWCRAFT_VERSION = '0.9.0';
 
 export const HOTBAR_START = 0;
 export const HOTBAR_SIZE = 9;
@@ -879,6 +879,7 @@ export function createKeyState(target) {
         z: (keys.has('KeyS') ? 1 : 0) - (keys.has('KeyW') ? 1 : 0),
         jump: keys.has('Space'),
         sneak: keys.has('ShiftLeft') || keys.has('ShiftRight'),
+        sprint: keys.has('ControlLeft') || keys.has('ControlRight'),
       };
     },
     destroy() {
@@ -1301,16 +1302,108 @@ export const SPEED_SWIM = 2.2;
 export const SPEED_SPRINT_SWIM = 5.612;
 export const SPEED_FLY = 10.89;
 export function movementSpeed(opts = {}) {
-  if (opts.flying) return SPEED_FLY * (opts.sprint ? 2 : 1);
-  if (opts.swimming) return opts.sprint && opts.canSprint !== false ? SPEED_SPRINT_SWIM : SPEED_SWIM;
-  if (opts.sneaking) return SPEED_SNEAK;
-  if (opts.sprint && opts.canSprint !== false) return SPEED_SPRINT;
-  return SPEED_WALK;
+  let base;
+  if (opts.flying) base = SPEED_FLY * (opts.sprint ? 2 : 1);
+  else if (opts.swimming) base = opts.sprint && opts.canSprint !== false ? SPEED_SPRINT_SWIM : SPEED_SWIM;
+  else if (opts.sneaking) base = SPEED_SNEAK;
+  else if (opts.sprint && opts.canSprint !== false) base = SPEED_SPRINT;
+  else base = SPEED_WALK;
+  // Deep Freeze: Freezing slows gradually to half speed (opts.freezing 0..1).
+  const fz = Math.max(0, Math.min(1, opts.freezing || 0));
+  return base * (1 - 0.5 * fz) * (opts.speedMultiplier || 1);
 }
+export const PLAYER_SNEAK_HEIGHT = 1.5;
+export const PLAYER_SNEAK_EYE_HEIGHT = 1.27;
+export const JUMP_VELOCITY = 8.5; // about 1.25 blocks with GRAVITY 32
+export const SWIM_UP_VELOCITY = 3.2;
+export const SWIM_SINK_VELOCITY = -1.6;
 // Java fall damage: safe up to 3 blocks, then 1 per extra block.
 export function fallDamage(distance, opts = {}) {
   if (opts.featherFalling) distance -= opts.featherFalling;
   return Math.max(0, Math.ceil(distance - 3 - 1e-9));
+}
+// Movement wiring slice (DAO movement vote, 2026-12-27): one tick that
+// turns input into velocity for sprint, sneak, swimming and fall damage,
+// so derived games stop owning four different copies. body is the
+// stepPhysics body {pos, vel, onGround} plus fall tracking fields this
+// helper maintains (peakY, wasOnGround). input is createKeyState axis()
+// shaped {x, z, jump, sneak, sprint} in local space (z -1 is forward),
+// rotated by opts.yaw (yaw 0 faces -Z). opts: stats (hunger sprint rule
+// and exhaustion), inWater, swimming (sprint-swim pose), flying,
+// featherFalling, freezing 0..1, speedMultiplier, edgeGuard (default on
+// while sneaking). Returns events: {speed, sprinting, sneaking,
+// swimming, fallDistance, fallDamage} where fallDamage is set on the
+// landing tick only. Water and powder snow style landings reset the
+// fall (opts.softLanding). Honest limit: no elytra, no crawling, no
+// dolphin grace, sprint is key held, not double tap W.
+export function tickMovement(body, input = {}, dt, isSolid, opts = {}) {
+  const stats = opts.stats || null;
+  const sneaking = !!input.sneak && !opts.flying;
+  const sprintWanted = !!input.sprint && !sneaking;
+  const sprinting = sprintWanted && (!stats || canSprint(stats));
+  const inWater = !!opts.inWater;
+  const swimming = inWater && (!!opts.swimming || sprinting);
+  const speed = movementSpeed({ sprint: sprinting, sneaking, swimming: inWater,
+    flying: opts.flying, canSprint: !stats || canSprint(stats),
+    freezing: opts.freezing, speedMultiplier: opts.speedMultiplier });
+  const yaw = opts.yaw || 0;
+  const sin = Math.sin(yaw), cos = Math.cos(yaw);
+  let lx = input.x || 0, lz = input.z || 0;
+  const len = Math.hypot(lx, lz);
+  if (len > 1) { lx /= len; lz /= len; }
+  // Local forward is -Z; rotate local (x,z) into world by yaw.
+  const wx = lx * cos - lz * sin;
+  const wz = lx * sin + lz * cos;
+  const before = { ...body.pos };
+  const wasOnGround = !!body.onGround;
+  body.vel.x = wx * speed;
+  body.vel.z = wz * speed;
+  if (opts.flying) {
+    body.vel.y = (input.jump ? SPEED_FLY * 0.6 : 0) - (input.sneak ? SPEED_FLY * 0.6 : 0);
+  } else if (inWater) {
+    // Swim physics: gentle sink, jump swims up, vertical drag.
+    if (input.jump) body.vel.y = Math.min(body.vel.y + 24 * dt, SWIM_UP_VELOCITY);
+    else body.vel.y = Math.max(body.vel.y - 10 * dt, SWIM_SINK_VELOCITY);
+    body.vel.y *= Math.max(0, 1 - 1.8 * dt);
+  } else if (input.jump && wasOnGround) {
+    body.vel.y = JUMP_VELOCITY * (opts.jumpMultiplier || 1);
+    if (stats) addExhaustion(stats, sprinting ? EXHAUSTION.sprintJump : EXHAUSTION.jump);
+  }
+  stepPhysics(body, dt, isSolid, { ...opts,
+    gravity: inWater || opts.flying ? 0 : (opts.gravity ?? GRAVITY),
+    height: sneaking ? PLAYER_SNEAK_HEIGHT : (opts.height ?? PLAYER_HEIGHT) });
+  // Sneak edge guard (Bedrock style): while sneaking on the ground, a
+  // step that would leave no solid block under the feet is undone.
+  if (sneaking && wasOnGround && opts.edgeGuard !== false && !inWater && !opts.flying) {
+    const feetY = Math.floor(body.pos.y - 0.01);
+    const half = 0; // probe the center column so sneak stops at the edge
+    let supported = false;
+    for (const dx of [-half, half]) for (const dz of [-half, half])
+      if (isSolid(Math.floor(body.pos.x + dx), feetY, Math.floor(body.pos.z + dz))) supported = true;
+    if (!supported && body.pos.y <= before.y + 0.01) {
+      body.pos.x = before.x; body.pos.z = before.z; body.onGround = true;
+    }
+  }
+  // Fall tracking: peak since leaving the ground, damage on landing.
+  if (body.peakY == null) body.peakY = body.pos.y;
+  if (!body.onGround && !inWater) body.peakY = Math.max(body.peakY, body.pos.y);
+  let landedFall = 0, landedDamage = 0;
+  if (body.onGround && !wasOnGround) {
+    landedFall = Math.max(0, body.peakY - body.pos.y);
+    landedDamage = opts.softLanding ? 0
+      : fallDamage(landedFall, { featherFalling: opts.featherFalling });
+    body.peakY = body.pos.y;
+  }
+  if (body.onGround || inWater) body.peakY = body.pos.y;
+  if (inWater) { body.peakY = body.pos.y; landedDamage = 0; }
+  if (stats && len > 0) {
+    const moved = Math.hypot(body.pos.x - before.x, body.pos.z - before.z);
+    if (sprinting && !inWater) addExhaustion(stats, moved * EXHAUSTION.sprintPerMeter);
+    else if (inWater) addExhaustion(stats, moved * EXHAUSTION.swimPerMeter);
+  }
+  return { speed, sprinting, sneaking, swimming, inWater,
+    fallDistance: landedFall, fallDamage: landedDamage,
+    eyeHeight: sneaking ? PLAYER_SNEAK_EYE_HEIGHT : PLAYER_EYE_HEIGHT };
 }
 export const TOOL_TIERS = {
   wood: { speed: 2, durability: 59, miningLevel: 0, damage: 4 },
@@ -1421,7 +1514,8 @@ export function createPlayerStats(opts = {}) {
   return { health: opts.health ?? 20, maxHealth: 20, hunger: opts.hunger ?? 20,
     saturation: opts.saturation ?? 5, exhaustion: 0, breathTicks: MAX_BREATH_TICKS,
     xp: opts.xp ?? 0, effects: {}, foodTimer: 0, starveTimer: 0, drownTimer: 0,
-    difficulty: opts.difficulty || 'normal', hungerEnabled: opts.hungerEnabled !== false };
+    difficulty: opts.difficulty || 'normal', hungerEnabled: opts.hungerEnabled !== false,
+    freezeTicks: 0, freezeTimer: 0, entityType: opts.entityType || 'player' };
 }
 export function canSprint(stats) { return !stats.hungerEnabled || stats.hunger > 6; }
 export function addExhaustion(stats, amount) {
@@ -1471,7 +1565,7 @@ export function tickSurvival(stats, dt, opts = {}) {
     while (stats.starveTimer >= 4) { stats.starveTimer -= 4;
       if (stats.health > floor) { stats.health -= 1; events.push('starve'); } }
   } else stats.starveTimer = 0;
-  tickEffects(stats, dt);
+  events.push(...tickEffects(stats, dt, opts));
   return events;
 }
 // Experience curve, three wiki bands.
@@ -1540,14 +1634,58 @@ export function armorReducedDamage(damage, points, toughness = 0, opts = {}) {
 export const EFFECTS = { speed: { perLevel: 0.2 }, slowness: { perLevel: -0.15 },
   haste: { perLevel: 0.2 }, mining_fatigue: { perLevel: -0.3 }, strength: { perLevel: 3 },
   regeneration: {}, poison: {}, wither: {}, resistance: {}, fire_resistance: {},
-  water_breathing: {}, night_vision: {}, invisibility: {}, hunger: {} };
+  water_breathing: {}, night_vision: {}, invisibility: {}, hunger: {}, freezing: {} };
 export function applyEffect(stats, id, seconds, amplifier = 0) {
   const cur = stats.effects[id];
   if (!cur || amplifier > cur.amplifier || (amplifier === cur.amplifier && seconds > cur.seconds))
     stats.effects[id] = { seconds, amplifier };
   return stats.effects[id];
 }
-export function tickEffects(stats, dt) {
+// Deep Freeze 26.4 Freezing: 140 ticks (7 s) of gradual slowing to half
+// speed, then 1.5 HP every 40 ticks (2 s); fire vulnerable mobs take 5x.
+// Leather armor, being on fire, or standing in fire or lava nullifies
+// the freezing without removing the effect. Undead, snow golems, polar
+// bears and ender dragons are immune. Powder snow (opts.inPowderSnow)
+// freezes the same way even without the effect. Wiki: Freezing page.
+export const FREEZE_RAMP_TICKS = 140;
+export const FREEZE_DAMAGE = 1.5;
+export const FREEZE_DAMAGE_INTERVAL = 2;
+export const FREEZING_IMMUNE = ['zombie', 'husk', 'drowned', 'frostbite',
+  'skeleton', 'stray', 'wither', 'snow_golem', 'polar_bear', 'ender_dragon'];
+export const FREEZING_VULNERABLE = ['blaze', 'magma_cube', 'strider'];
+export function freezingProgress(stats) {
+  return Math.max(0, Math.min(1, (stats.freezeTicks || 0) / FREEZE_RAMP_TICKS));
+}
+export function freezingJumpMultiplier(stats) {
+  return 1 - 0.45 * freezingProgress(stats);
+}
+export function isFreezingImmune(entityType) {
+  return FREEZING_IMMUNE.includes(entityType);
+}
+export function tickEffects(stats, dt, opts = {}) {
+  const events = [];
+  const type = opts.entityType || stats.entityType || 'player';
+  const freezingActive = !!(stats.effects?.freezing || opts.inPowderSnow);
+  const nullified = !!(opts.leatherArmor || opts.onFire || opts.inFireOrLava);
+  if (freezingActive && !isFreezingImmune(type) && !nullified) {
+    const beforeTicks = stats.freezeTicks || 0;
+    stats.freezeTicks = Math.min(FREEZE_RAMP_TICKS, beforeTicks + dt * 20);
+    if (stats.freezeTicks >= FREEZE_RAMP_TICKS) {
+      // Only the part of this tick spent fully frozen counts to damage.
+      const frozenSeconds = Math.max(0, dt - Math.max(0, FREEZE_RAMP_TICKS - beforeTicks) / 20);
+      stats.freezeTimer = (stats.freezeTimer || 0) + frozenSeconds;
+      while (stats.freezeTimer >= FREEZE_DAMAGE_INTERVAL) {
+        stats.freezeTimer -= FREEZE_DAMAGE_INTERVAL;
+        const mult = FREEZING_VULNERABLE.includes(type) ? 5 : 1;
+        stats.health -= FREEZE_DAMAGE * mult;
+        events.push('freezing');
+      }
+    }
+  } else {
+    // Leaving the cold, leather or fire: the frost fades back down.
+    stats.freezeTicks = Math.max(0, (stats.freezeTicks || 0) - dt * 20);
+    if (stats.freezeTicks < FREEZE_RAMP_TICKS) stats.freezeTimer = 0;
+  }
   for (const [id, e] of Object.entries(stats.effects || {})) {
     e.seconds -= dt; e.timer = (e.timer || 0) + dt;
     const interval = id === 'regeneration' ? Math.max(0.05, 2.5 / (2 ** e.amplifier))
@@ -1559,11 +1697,13 @@ export function tickEffects(stats, dt) {
     if (id === 'hunger') addExhaustion(stats, 0.1 * (e.amplifier + 1) * dt);
     if (e.seconds <= 0) delete stats.effects[id];
   }
+  return events;
 }
 export function effectSpeedMultiplier(stats) {
   let m = 1;
   if (stats.effects?.speed) m *= 1 + 0.2 * (stats.effects.speed.amplifier + 1);
   if (stats.effects?.slowness) m *= Math.max(0, 1 - 0.15 * (stats.effects.slowness.amplifier + 1));
+  m *= 1 - 0.5 * freezingProgress(stats);
   return m;
 }
 // Brewing basics: awkward base, then ingredient decides the potion.
@@ -1573,12 +1713,80 @@ export const BREW_RECIPES = {
   ghast_tear: 'regeneration', magma_cream: 'fire_resistance', pufferfish: 'water_breathing',
   golden_carrot: 'night_vision', turtle_shell: 'turtle_master', phantom_membrane: 'slow_falling',
   fermented_spider_eye: 'weakness', redstone: 'extended', glowstone: 'strong', gunpowder: 'splash',
+  ice_ball: 'freezing',
 };
 export function brewPotion(current, ingredient) {
   if (current === 'water' && ingredient === 'nether_wart') return 'awkward';
   if (current === 'water' && ingredient === 'fermented_spider_eye') return 'weakness';
   if (current !== 'awkward' && !['redstone','glowstone','gunpowder'].includes(ingredient)) return current;
   return BREW_RECIPES[ingredient] || current;
+}
+// Potion of Freezing lasts 0:45, lingering 0:11, arrow 0:05 (wiki).
+export const FREEZING_POTION_SECONDS = 45;
+export const FREEZING_LINGERING_SECONDS = 11;
+export const FREEZING_ARROW_SECONDS = 5;
+// Ice ball (Deep Freeze): throwable, no use cooldown, stacks to 16,
+// damage and knockback scale with throw speed, capped at 4 HP.
+export const ICE_BALL = { id: 'ice_ball', stackSize: 16, cooldownSeconds: 0,
+  maxDamage: 4, knockback: 0.4 };
+export function iceBallDamage(speed) {
+  return Math.max(0, Math.min(ICE_BALL.maxDamage, Math.abs(speed || 0) * 0.25));
+}
+export function throwIceBall(origin, dir, speed = 16) {
+  const len = Math.hypot(dir.x, dir.y, dir.z || 0) || 1;
+  const vel = { x: dir.x / len * speed, y: dir.y / len * speed,
+    z: (dir.z || 0) / len * speed };
+  return { id: 'ice_ball', pos: { ...origin }, vel, speed,
+    damage: iceBallDamage(speed), knockback: ICE_BALL.knockback,
+    cooldownSeconds: 0 };
+}
+// Frostbite (Deep Freeze): frozen zombie variant, 24 HP, 2 armor,
+// melee applies Freezing for 3 s, about a quarter throw ice balls,
+// drops rotten flesh 0-2 and ice balls 0-3 plus looting. Conversion:
+// zombie in powder snow shakes then converts (leather prevents),
+// frostbite underwater converts back after 30 s, husk and drowned
+// become zombies in powder snow after 30 s. Own descriptor only, mob
+// AI and spawning stay per game. Wiki: Deep Freeze, Frostbite pages.
+export const FROSTBITE = { health: 24, armor: 2, meleeFreezingSeconds: 3,
+  rangedChance: 0.25, rangedRange: 16,
+  meleeDamage: { easy: 2.5, normal: 3, hard: 4.5 } };
+export function createFrostbite(opts = {}) {
+  const rng = opts.rng || Math.random;
+  return { type: 'frostbite', health: FROSTBITE.health, armor: FROSTBITE.armor,
+    baby: !!opts.baby, ranged: opts.ranged ?? rng() < FROSTBITE.rangedChance,
+    convertTicks: 0 };
+}
+export function frostbiteMelee(targetStats, difficulty = 'normal') {
+  const damage = FROSTBITE.meleeDamage[difficulty] ?? FROSTBITE.meleeDamage.normal;
+  if (targetStats) {
+    targetStats.health -= damage;
+    applyEffect(targetStats, 'freezing', FROSTBITE.meleeFreezingSeconds);
+  }
+  return { damage, freezingSeconds: FROSTBITE.meleeFreezingSeconds };
+}
+export function frostbiteDrops(rng = Math.random, looting = 0) {
+  const roll = (max) => Math.floor(rng() * (max + 1 + looting));
+  return [{ id: 'rotten_flesh', count: roll(2) },
+    { id: 'ice_ball', count: roll(3) }].filter((d) => d.count > 0);
+}
+// Advance a conversion timer. entity {type, convertTicks}; env
+// {inPowderSnow, underwater, leatherArmor}; dt seconds. Returns the
+// new type on the converting tick, else null. Shake starts at 7 s.
+export function tickColdConversion(entity, env = {}, dt = 1) {
+  const total = entity.type === 'frostbite' ? 30
+    : entity.type === 'zombie' ? 22 : 30;
+  const active = entity.type === 'frostbite' ? env.underwater
+    : env.inPowderSnow && !env.leatherArmor;
+  if (!active || !['zombie', 'frostbite', 'husk', 'drowned', 'skeleton'].includes(entity.type)) {
+    entity.convertTicks = 0; entity.shaking = false; return null;
+  }
+  entity.convertTicks = (entity.convertTicks || 0) + dt;
+  entity.shaking = entity.convertTicks >= 7;
+  if (entity.convertTicks < total) return null;
+  entity.convertTicks = 0; entity.shaking = false;
+  entity.type = entity.type === 'zombie' ? 'frostbite'
+    : entity.type === 'skeleton' ? 'stray' : 'zombie';
+  return entity.type;
 }
 // Villager trading basics with stock and demand price moves.
 export function createTrade(offer) { return { uses: 0, maxUses: 12, demand: 0, ...offer }; }

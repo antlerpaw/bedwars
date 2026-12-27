@@ -1244,13 +1244,20 @@ const HUD_CSS = `
 .pc-xpbar{height:7px;background:#222;border:1px solid #000;box-sizing:border-box}
 .pc-xpfill{height:100%;background:repeating-linear-gradient(90deg,#7ee83a 0 8px,#5fc92a 8px 16px)}
 .pc-xplevel{position:absolute;left:50%;top:-11px;transform:translateX(-50%);color:#7ee83a;font-weight:700;font-size:15px;text-shadow:2px 2px 0 #234d0d}
+.pc-frost{display:flex;align-items:center;gap:2px;color:#bfeaff;font-size:12px;text-shadow:1px 1px 0 #123}
+.pc-frost svg{width:15px;height:15px}
+.pc-frostbar{flex:1;height:6px;background:#123;border:1px solid #000}
+.pc-frostfill{height:100%;background:repeating-linear-gradient(90deg,#bfeaff 0 8px,#7fd4ff 8px 16px)}
 .pc-crosshair{position:relative;width:22px;height:22px;mix-blend-mode:difference}
 .pc-crosshair:before,.pc-crosshair:after{content:"";position:absolute;background:#fff}
 .pc-crosshair:before{left:10px;top:0;width:2px;height:22px}
 .pc-crosshair:after{top:10px;left:0;height:2px;width:22px}`;
 let hudCss = false;
-function heartSvg(fill) { // fill 0, 0.5 or 1
-  const red = '#e02020', dark = '#3a0d0d';
+function snowSvg() { // own hand drawn pixel snowflake, Deep Freeze HUD
+  return `<svg viewBox="0 0 9 9" shape-rendering="crispEdges" aria-hidden="true"><path d="M4 0h1v9H4zM0 4h9v1H0zM1 1h1v1H1zM7 1h1v1H7zM1 7h1v1H1zM7 7h1v1H7zM2 2h1v1H2zM6 2h1v1H6zM2 6h1v1H2zM6 6h1v1H6z" fill="#bfeaff"/></svg>`;
+}
+function heartSvg(fill, frozen = false) { // fill 0, 0.5 or 1
+  const red = frozen ? '#7fd4ff' : '#e02020', dark = frozen ? '#123a4d' : '#3a0d0d';
   const left = fill > 0 ? red : dark, right = fill >= 1 ? red : dark;
   return `<svg viewBox="0 0 9 9" shape-rendering="crispEdges" aria-hidden="true"><path d="M1 1h3v1h1V1h3v3H7v1H6v1H5v1H4V6H3V5H2V4H1z" fill="${dark}"/><path d="M1 1h3v6H3V6H2V5H1z" fill="${left}"/><path d="M5 1h3v4H7v1H6v1H5z" fill="${right}"/><rect x="2" y="2" width="1" height="1" fill="#ffb3b3"/></svg>`;
 }
@@ -1277,9 +1284,9 @@ export function createHudUI({ stats, armorPoints = 0 } = {}) {
   if (!hudCss && typeof document !== 'undefined') { hudCss = true;
     const st = document.createElement('style'); st.textContent = HUD_CSS; document.head.appendChild(st); }
   const el = document.createElement('div'); el.className = 'pc-hud';
-  function icons(value, max, fn) {
+  function icons(value, max, fn, extra) {
     let html = '';
-    for (let i = 0; i < max / 2; i++) html += fn(Math.max(0, Math.min(1, value / 2 - i)));
+    for (let i = 0; i < max / 2; i++) html += fn(Math.max(0, Math.min(1, value / 2 - i)), extra);
     return html;
   }
   function update(nextStats, nextArmor) {
@@ -1287,10 +1294,16 @@ export function createHudUI({ stats, armorPoints = 0 } = {}) {
     const xp = levelFromXp(s.xp || 0);
     const bubbles = s.breathTicks != null && s.breathTicks < 300
       ? Math.ceil(s.breathTicks / 30) : 0;
+    const freezeProgress = Math.max(0, Math.min(1, (s.freezeTicks || 0) / 140));
+    const frozen = freezeProgress > 0 || !!s.effects?.freezing;
+    const flakes = frozen ? Math.max(1, Math.ceil(freezeProgress * 10)) : 0;
     el.innerHTML =
+      (frozen ? `<div class="pc-frost" title="Freezing">${snowSvg().repeat(flakes)}` +
+        `<div class="pc-frostbar"><div class="pc-frostfill" style="width:${Math.round(freezeProgress * 100)}%"></div></div>` +
+        `<span>Freezing${freezeProgress >= 1 ? ' - taking frost damage' : ''}</span></div>` : '') +
       `<div class="pc-hud-row"><div class="pc-icons">${armor ? icons(armor, 20, armorSvg) : ''}</div>` +
       `<div class="pc-icons">${bubbles ? bubbleSvg().repeat(bubbles) : ''}</div></div>` +
-      `<div class="pc-hud-row"><div class="pc-icons" title="Health">${icons(s.health, 20, heartSvg)}</div>` +
+      `<div class="pc-hud-row"><div class="pc-icons" title="Health">${icons(s.health, 20, heartSvg, frozen && freezeProgress >= 1)}</div>` +
       `<div class="pc-icons" title="Hunger">${icons(s.hunger, 20, drumSvg)}</div></div>` +
       `<div class="pc-xpwrap"><div class="pc-xplevel">${xp.level || ''}</div>` +
       `<div class="pc-xpbar"><div class="pc-xpfill" style="width:${Math.round(xp.progress * 100)}%"></div></div></div>`;
