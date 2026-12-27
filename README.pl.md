@@ -59,6 +59,16 @@ Wszystkie assety rysowane ręcznie w kodzie, zero grafiki generowanej AI: proced
 
 ## Nowości
 
+- 2026-12-27: PawCraft 0.22.0 zwendorowane bajt w bajt,
+  obszary splash i lingering w core (splashPotionEffect,
+  splashPotionTargets, createLingeringCloud, tickLingeringCloud,
+  advanceLingeringCloud): splash promien 4 ze spadkiem liniowym,
+  trafienie bezposrednie pelne, prog 1 sekundy; chmura
+  lingering promien 3 w 600 tickow, 1/4 czasu, 0,5 promienia
+  za uzycie. Helpery re-eksportowane z logic.mjs i pokryte
+  testami. Uczciwa luka: rzucane mikstury nie sa jeszcze
+  wpiete w mape ani UI Bedwars, pelne 1:1 nie jest deklarowane.
+
 - 2026-12-27: PawCraft 0.21.0 zvendorowane bajt-identycznie,
   czas i paliwo stojaka alchemicznego w rdzeniu
   (createBrewingStand, tickBrewingStand, advanceBrewingStand):

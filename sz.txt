@@ -23,3 +23,4 @@ c:GH LK https://github.com/antlerpaw/bedwars
 c:BW PC-0.16.0 K=vendor+fluid-loop-core,map-fluid-0,1:1-NIE
 c:BW PC-0.17.0 K=vendor+fluid-neighbour-update-core,map-fluid-0,1:1-NIE
 c:BW PC-0.21.0 K=vendor+brewing-stand-400t+fuel20,map-stand-0,1:1-NIE
+c:BW PC-0.22.0 K=vendor+splash4-falloff+lingering-r3-600t,map-potion-0,1:1-NIE

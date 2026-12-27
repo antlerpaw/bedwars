@@ -239,7 +239,7 @@ console.log('minecraft UI and base tests passed');
 import * as paw from '../pawcraft.js';
 import { createInventory as logicCreateInventory } from '../logic.mjs';
 assert.equal(logicCreateInventory, paw.createInventory, 'logic.mjs re-exports PawCraft');
-assert.equal(paw.PAWCRAFT_VERSION, '0.21.0');
+assert.equal(paw.PAWCRAFT_VERSION, '0.22.0');
 for (const fn of ['maxStack', 'createInventory', 'addItem', 'removeItem', 'countItem',
   'clickSlot', 'shiftClick', 'gatherStack', 'matchRecipe', 'craftFromGrid',
   'mergeItemEntities', 'tickItemEntities', 'pickupItemEntities', 'createItemEntity',
@@ -443,7 +443,7 @@ console.log('minecraft mechanics wiring tests passed');
 
 // PawCraft 0.4.0 physics helpers re-exported through logic.mjs (DAO #431)
 import { PAWCRAFT_VERSION as PCV, voxelRaycast, tickMining, createMiningState, playerAABB, PLAYER_HEIGHT } from '../logic.mjs';
-assert.equal(PCV, '0.21.0');
+assert.equal(PCV, '0.22.0');
 assert.equal(PLAYER_HEIGHT, 1.8);
 assert.equal(playerAABB({x:0,y:0,z:0}).max.y, 1.8);
 const pcHit = voxelRaycast({x:.5,y:.5,z:.5},{x:1,y:0,z:0},4.5,(x,y,z)=>x===2&&y===0&&z===0);
@@ -550,4 +550,21 @@ console.log('pawcraft 0.5.0 helpers ok');
   assert.deepEqual(s.bottles, ['awkward', 'awkward', null]);
   assert.equal(s.fuelCharges, 19);
   console.log('pawcraft 0.21.0 brewing stand tests passed');
+}
+
+{
+  // PawCraft 0.22.0 splash and lingering, vendored and re-exported.
+  const logic = await import('../logic.mjs');
+  assert.equal(logic.SPLASH_RADIUS, 4);
+  assert.equal(logic.LINGERING_RADIUS, 3);
+  assert.equal(logic.LINGERING_TICKS, 600);
+  const speed = { id: 'speed', seconds: 180 };
+  assert.equal(logic.splashPotionEffect(speed, 2).seconds, 90);
+  assert.equal(logic.splashPotionEffect(speed, 4), null);
+  const cloud = logic.createLingeringCloud(speed, { x: 0, y: 0, z: 0 });
+  const r = logic.tickLingeringCloud(cloud, 11,
+    [{ id: 'a', pos: { x: 1, y: 0, z: 0 } }]);
+  assert.equal(r.applications.length, 1);
+  assert.equal(r.applications[0].effect.seconds, 45);
+  console.log('pawcraft 0.22.0 splash and lingering tests passed');
 }

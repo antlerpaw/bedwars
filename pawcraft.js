@@ -11,7 +11,7 @@
 //   40      offhand
 // A stack is { id, count, tier? }. An empty slot is null.
 
-export const PAWCRAFT_VERSION = '0.21.0';
+export const PAWCRAFT_VERSION = '0.22.0';
 
 export const HOTBAR_START = 0;
 export const HOTBAR_SIZE = 9;
@@ -1734,6 +1734,13 @@ export const BREW_RECIPES = {
   ice_ball: 'freezing',
 };
 export function brewPotion(current, ingredient) {
+  // Gunpowder makes any potion splash, dragon breath makes a splash
+  // potion lingering; the effect id rides along after the prefix.
+  if (ingredient === 'gunpowder' && current &&
+      !/^(splash|lingering)_/.test(current)) return 'splash_' + current;
+  if (ingredient === 'dragon_breath' && /^splash_/.test(current || ''))
+    return 'lingering_' + current.slice('splash_'.length);
+  if (['gunpowder','dragon_breath'].includes(ingredient)) return current;
   if (current === 'water' && ingredient === 'nether_wart') return 'awkward';
   if (current === 'water' && ingredient === 'fermented_spider_eye') return 'weakness';
   if (current !== 'awkward' && !['redstone','glowstone','gunpowder'].includes(ingredient)) return current;
@@ -1812,6 +1819,118 @@ export function advanceBrewingStand(stand, dtSeconds, opts = {}) {
   if (ticks > maxTicks) { ticks = maxTicks; stand.frameAcc = 0; }
   else stand.frameAcc -= ticks;
   return { ticks, ...tickBrewingStand(stand, ticks) };
+}
+// Splash and lingering areas (0.22.0, wiki Splash Potion and
+// Lingering Potion pages, Java model). Splash: entities within 4
+// blocks of the impact (distance to the closest hitbox point) are
+// hit, a direct hit is full, otherwise duration (or instant
+// potency) falls linearly to 0 at 4 blocks, rounded to the nearest
+// 1/20 second, and a result of 1 second or less is not applied.
+// Lingering: after a 10 tick wait a cloud of radius 3 shrinks to 0
+// over 600 ticks (30 s); standing in it reapplies every 20 ticks,
+// each application cuts the radius by 0.5, timed effects last 1/4
+// of the drinkable duration and instant effects are half potency.
+export const SPLASH_RADIUS = 4;
+export const LINGERING_RADIUS = 3;
+export const LINGERING_WAIT_TICKS = 10;
+export const LINGERING_TICKS = 600;
+export const LINGERING_REAPPLY_TICKS = 20;
+export const LINGERING_RADIUS_ON_USE = 0.5;
+function potionEffectOut(effect, scale, secondsScale) {
+  if (!effect || !(scale > 0)) return null;
+  const out = { id: effect.id || null, amplifier: effect.amplifier || 0,
+    scale };
+  if (effect.instant) {
+    out.instant = true;
+    out.potency = (effect.potency ?? 1) * scale;
+    if (!(out.potency > 0)) return null;
+  } else {
+    out.seconds = Math.round((effect.seconds || 0) * secondsScale * 20) / 20;
+  }
+  return out;
+}
+export function splashPotionEffect(effect, distance, opts = {}) {
+  const d = Math.max(0, Number(distance) || 0);
+  if (!opts.directHit && d >= SPLASH_RADIUS) return null;
+  const scale = opts.directHit ? 1 : 1 - d / SPLASH_RADIUS;
+  const out = potionEffectOut(effect, scale, scale);
+  if (!out) return null;
+  if (!out.instant && out.seconds <= 1) return null;
+  return out;
+}
+// Closest-point distance from a point to an entity: entity.box is
+// {min, max}, otherwise entity.pos is treated as a point.
+export function entityDistanceTo(point, entity) {
+  const b = entity?.box;
+  const c = b ? { x: Math.max(b.min.x, Math.min(point.x, b.max.x)),
+      y: Math.max(b.min.y, Math.min(point.y, b.max.y)),
+      z: Math.max(b.min.z, Math.min(point.z, b.max.z)) }
+    : (entity?.pos || entity || { x: 0, y: 0, z: 0 });
+  return Math.hypot(point.x - c.x, point.y - (c.y ?? 0),
+    (point.z ?? 0) - (c.z ?? 0));
+}
+export function splashPotionTargets(impact, entities, effect) {
+  const hits = [];
+  for (const e of entities || []) {
+    const distance = entityDistanceTo(impact, e);
+    const applied = splashPotionEffect(effect, distance,
+      { directHit: !!e.directHit });
+    if (applied) hits.push({ entity: e, distance, effect: applied });
+  }
+  return hits;
+}
+export function createLingeringCloud(effect, pos = { x: 0, y: 0, z: 0 },
+    opts = {}) {
+  return { effect, pos: { ...pos }, radius: opts.radius ?? LINGERING_RADIUS,
+    ageTicks: 0, waitTicks: opts.waitTicks ?? LINGERING_WAIT_TICKS,
+    durationTicks: opts.durationTicks ?? LINGERING_TICKS,
+    lastApplied: {}, frameAcc: 0, expired: false };
+}
+// Advance the cloud; entities are rechecked every tick so a long
+// step still reapplies on the 20 tick cadence and shrinks per use.
+// Returns the applications made during this step.
+export function tickLingeringCloud(cloud, ticks = 1, entities = []) {
+  const applications = [];
+  let left = Math.max(0, Math.floor(Number(ticks) || 0));
+  const shrinkPerTick = LINGERING_RADIUS / cloud.durationTicks;
+  while (left-- > 0 && !cloud.expired) {
+    cloud.ageTicks += 1;
+    if (cloud.ageTicks <= cloud.waitTicks) continue;
+    cloud.radius -= shrinkPerTick;
+    if (cloud.radius <= 1e-9 ||
+        cloud.ageTicks - cloud.waitTicks >= cloud.durationTicks) {
+      cloud.radius = 0; cloud.expired = true;
+      break;
+    }
+    for (const e of entities || []) {
+      const key = e.id ?? e;
+      const last = cloud.lastApplied[key];
+      if (last !== undefined &&
+          cloud.ageTicks - last < LINGERING_REAPPLY_TICKS) continue;
+      if (entityDistanceTo(cloud.pos, e) > cloud.radius) continue;
+      const applied = potionEffectOut(cloud.effect,
+        cloud.effect?.instant ? 0.5 : 1, 0.25);
+      if (!applied || (!applied.instant && !(applied.seconds > 0))) continue;
+      cloud.lastApplied[key] = cloud.ageTicks;
+      cloud.radius -= LINGERING_RADIUS_ON_USE;
+      applications.push({ entity: e, effect: applied,
+        radius: Math.max(0, cloud.radius), ageTicks: cloud.ageTicks });
+      if (cloud.radius <= 0) { cloud.radius = 0; cloud.expired = true; break; }
+    }
+  }
+  return { applications, radius: cloud.radius, ageTicks: cloud.ageTicks,
+    expired: cloud.expired };
+}
+// Frame-loop wiring: dt seconds to 20 TPS game ticks, hitch capped.
+export function advanceLingeringCloud(cloud, dtSeconds, entities = [],
+    opts = {}) {
+  const dt = Number.isFinite(dtSeconds) && dtSeconds > 0 ? dtSeconds : 0;
+  cloud.frameAcc = (cloud.frameAcc || 0) + dt * 20;
+  const maxTicks = Math.max(1, opts.maxTicks ?? 5);
+  let ticks = Math.floor(cloud.frameAcc + 1e-9);
+  if (ticks > maxTicks) { ticks = maxTicks; cloud.frameAcc = 0; }
+  else cloud.frameAcc -= ticks;
+  return { ticks, ...tickLingeringCloud(cloud, ticks, entities) };
 }
 // Potion of Freezing lasts 0:45, lingering 0:11, arrow 0:05 (wiki).
 export const FREEZING_POTION_SECONDS = 45;
