@@ -11,7 +11,7 @@
 //   40      offhand
 // A stack is { id, count, tier? }. An empty slot is null.
 
-export const PAWCRAFT_VERSION = '0.11.0';
+export const PAWCRAFT_VERSION = '0.12.0';
 
 export const HOTBAR_START = 0;
 export const HOTBAR_SIZE = 9;
@@ -1949,6 +1949,74 @@ export function tickFluidSources(cells, opts = {}) {
     formed.push({ x, y, z, id: 'water_source', rule: 'two-adjacent-sources' });
   }
   return { cells: next, formed };
+}
+// Fluid flow simulation step (wiki model, own code). cells is a
+// Map of blockKey -> {type:'water'|'lava', source, level?}; source
+// is level 0, flowing water reaches level 7, flowing lava level 3
+// in the overworld and 7 in the nether (opts.dimension, or
+// opts.maxLevel as a number or {water, lava}). Solidity comes
+// from opts.solid, a Set of blockKeys or predicate (x,y,z).
+// One snapshot tick: fluid falls into empty space below before
+// spreading sideways, spreads level+1 only over solid or same
+// fluid support, never enters solid, improves a weaker same-fluid
+// cell, and entering the opposite fluid resolves by fluidContact
+// instead of placing fluid (flowing lava + water = cobblestone,
+// water + lava source = obsidian, lava falling onto water =
+// stone). New cells do not spread until the next tick. Returns
+// {cells, formed, flowed} with a fresh Map, input intact. Not yet:
+// hole seeking, decay of unsupported flow, per-fluid tick rates.
+export function tickFluidFlow(cells, opts = {}) {
+  const isSolid = typeof opts.solid === 'function' ? opts.solid
+    : (x, y, z) => !!opts.solid?.has(blockKey(x, y, z));
+  const maxFor = (type) => typeof opts.maxLevel === 'number' ? opts.maxLevel
+    : opts.maxLevel?.[type] ?? (type === 'water' ? 7
+      : opts.dimension === 'nether' ? 7 : 3);
+  const levelOf = (c) => c.source ? 0 : (c.level ?? 1);
+  const next = new Map([...cells].map(([k, c]) => [k, { ...c }]));
+  const formed = [], flowed = [], formedKeys = new Set();
+  const form = (x, y, z, id) => {
+    const k = blockKey(x, y, z);
+    if (formedKeys.has(k)) return;
+    formedKeys.add(k); next.delete(k);
+    const rule = id === 'obsidian' ? 'water-on-lava-source'
+      : id === 'stone' ? 'lava-from-above-on-water' : 'flowing-lava-meets-water';
+    formed.push({ x, y, z, id, rule });
+  };
+  const place = (x, y, z, type, level, falling) => {
+    const k = blockKey(x, y, z), cur = next.get(k);
+    if (cur) {
+      if (cur.type !== type || cur.source || levelOf(cur) <= level) return;
+      next.set(k, { ...cur, level, falling: !!falling });
+    } else {
+      if (formedKeys.has(k)) return;
+      next.set(k, { type, source: false, level, falling: !!falling });
+    }
+    flowed.push({ x, y, z, type, level });
+  };
+  for (const [k, cell] of cells) {
+    if (cell.type !== 'water' && cell.type !== 'lava') continue;
+    const { x, y, z } = parseBlockKey(k), level = levelOf(cell);
+    const below = cells.get(blockKey(x, y - 1, z));
+    if (below && below.type !== cell.type) {
+      form(x, y - 1, z, fluidContact(below, cell, { fromAbove: true }));
+      continue;
+    }
+    if (!below && !isSolid(x, y - 1, z)) {
+      place(x, y - 1, z, cell.type, level === 0 ? 1 : level, true);
+      continue;
+    }
+    const nl = level + 1;
+    if (nl > maxFor(cell.type)) continue;
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = x + dx, nz = z + dz;
+      if (isSolid(nx, y, nz)) continue;
+      const target = cells.get(blockKey(nx, y, nz));
+      if (target && target.type !== cell.type)
+        form(nx, y, nz, fluidContact(target, cell));
+      else place(nx, y, nz, cell.type, nl, false);
+    }
+  }
+  return { cells: next, formed, flowed };
 }
 export function fireSpreadChance(opts = {}) {
   if (opts.rain) return 0;

@@ -282,5 +282,5 @@ export {
   rsGet, rsTick, rsPower, containerSignal,
   createVillager, villagerTrade, villagerRestock, villagerDesign,
   villagerGossip, villagerBreed, createWanderingTrader, raidWaves,
-  tickMovement, fluidContact, tickFluidInteractions,
+  tickMovement, fluidContact, tickFluidInteractions, tickFluidSources, tickFluidFlow,
 } from './pawcraft.js';
