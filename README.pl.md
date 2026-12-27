@@ -6,7 +6,7 @@
 
 Webowe Bedwars 3D od Antler & Paw Labs. Zagraj: https://antlerpaw.github.io/bedwars/
 
-Zbudowane na [frameworku PawCraft](https://github.com/antlerpaw/pawcraft), wspólnym rdzeniu klonu Minecrafta dla gier Antler & Paw. Vendored `pawcraft.js` w tym repo jest kopią kanonicznego rdzenia PawCraft 0.15.0 bajt w bajt, synchronizowaną narzędziami frameworka, nigdy forkowaną per gra.
+Zbudowane na [frameworku PawCraft](https://github.com/antlerpaw/pawcraft), wspólnym rdzeniu klonu Minecrafta dla gier Antler & Paw. Vendored `pawcraft.js` w tym repo jest kopią kanonicznego rdzenia PawCraft 0.16.0 bajt w bajt, synchronizowaną narzędziami frameworka, nigdy forkowaną per gra.
 
 Bed Wars w stylu Hypixela. Broń swojego łóżka, najpierw rushuj sąsiada, buduj mosty do wysp diamentów po ulepszenia drużyny i na środek po szmaragdy, przebijaj się przez obronę do cudzych łóżek, odradzaj się w 5 sekund, dopóki łóżko żyje, albo raz, jeśli pęknie, gdy jesteś martwy.
 
@@ -58,6 +58,13 @@ Dwa sklepy Hypixela w prawdziwym UI ekwipunku Minecrafta: wycentrowany szary pan
 Wszystkie assety rysowane ręcznie w kodzie, zero grafiki generowanej AI: proceduralne tekstury canvas dla trawy, ziemi, kamienia, desek, liści, piasku i wełny drużyn, gradientowa kopuła nieba ze słońcem, dryfujące kanciaste chmury i gwiazdy w trybach nocnych, warstwowe wyspy z drzewami i kwiatami, szczegółowe łóżka z poduszkami i banerami, kryształy generatorów, awatary z porożami i mieczami, cząsteczki, pop-in bloków i cienie real time, które auto quality może wyłączyć na słabych telefonach.
 
 ## Nowości
+
+- 2026-12-27: PawCraft 0.16.0 zvendorowane bajt-identycznie,
+  podpięcie płynów w pętlę gry w rdzeniu (advanceFluidWorld,
+  dt klatki na 20 TPS). Mapy Bedwars nie mają płynu, więc
+  świat płynów w tej pętli jeszcze nie działa, helpery są
+  re-eksportowane na czas, gdy mapa dostanie wodę albo lawę.
+  Pełne 1:1 nie jest deklarowane.
 
 - 2026-12-27: Nakładki HUD telefonu w landscape 740x360 naprawione: komunikat meczu na środku siedzi teraz między joystickiem a przyciskami pada zamiast pod SHOP, pasek zasobów przesuwa się w lewo, żeby szmaragd omijał USE, a przełącznik D-PAD wędruje nad joystick zamiast na sloty hotbara 1-2. Dowód screenshotem 740x360, testy zielone. Uczciwa luka: slot 9 hotbara nadal siedzi pod przyciskiem pada SNEAK. (Najnowszy commit naprawia też slot 9: czysty od SNEAK przy 740x360, sloty 40px przesunięte w lewo, siatka pada 54px.)
 - 2026-12-27: PawCraft 0.10.1 zsynchronizowany bajt w bajt (guard ujemnego dt, żeby przestarzały timestamp klatki nie teleportował gracza). Kompaktowy HUD dotyczy teraz też małych okien landscape bez coarse pointera, więc scoreboard, komunikat i feed nie nakładają się na przyciski przy 740x360. Far plane auto quality jest znowu honorowany (potato naprawdę renderuje krócej), a okno fps startuje przy starcie meczu zamiast ładowania strony. Uczciwa luka: headless swiftshader nadal raportuje potato fps, prawdziwy fps telefonu nie jest tu mierzony.

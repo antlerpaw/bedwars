@@ -4,7 +4,7 @@
 
 Web 3D Bedwars by Antler & Paw Labs. Play: https://antlerpaw.github.io/bedwars/
 
-Built on the [PawCraft framework](https://github.com/antlerpaw/pawcraft), the shared Minecraft clone core for Antler & Paw games. The vendored `pawcraft.js` in this repo is a byte-identical copy of the canonical PawCraft 0.15.0 core, synced with the framework tools, never forked per game.
+Built on the [PawCraft framework](https://github.com/antlerpaw/pawcraft), the shared Minecraft clone core for Antler & Paw games. The vendored `pawcraft.js` in this repo is a byte-identical copy of the canonical PawCraft 0.16.0 core, synced with the framework tools, never forked per game.
 
 Hypixel style Bed Wars. Protect your bed, first rush your neighbour, bridge to diamond islands for team upgrades and to the middle for emeralds, break enemy beds through their defense, respawn in 5 seconds while your bed lives, or once if it breaks while you are dead.
 
@@ -56,6 +56,12 @@ Mechanics sources, copied 1:1 from the Minecraft wiki: [Stack](https://minecraft
 All assets are hand drawn in code, no AI generated graphics: procedural canvas textures for grass, dirt, stone, planks, leaves, sand and team wool, gradient sky dome with sun, drifting blocky clouds and stars on night modes, layered islands with trees and flowers, detailed beds with pillows and banners, generator crystals, avatars with antlers and swords, particles, block pop-in and real time shadows that auto quality can disable on weak phones.
 
 ## News
+
+- 2026-12-27: PawCraft 0.16.0 vendored byte-identical, fluid
+  game-loop wiring in the core (advanceFluidWorld, frame dt to
+  20 TPS). Bedwars maps have no fluid, so no fluid world runs
+  in this loop yet, the helpers are re-exported for when a map
+  gets water or lava. Full 1:1 is not claimed.
 
 - 2026-12-27: Phone landscape 740x360 HUD overlaps fixed: the center
   match message now sits between joystick and pad buttons instead of

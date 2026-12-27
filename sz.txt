@@ -20,3 +20,4 @@ c:BW MB K=HIT+USE+RUN+SNEAK+JUMP+SHOP
 c:BW LK https://antlerpaw.github.io/bedwars/
 c:SZ LK https://antlerpaw.github.io/pawsnap-hub/cipher.html
 c:GH LK https://github.com/antlerpaw/bedwars
+c:BW PC-0.16.0 K=vendor+fluid-loop-core,map-fluid-0,1:1-NIE

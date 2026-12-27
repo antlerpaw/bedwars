@@ -11,7 +11,7 @@
 //   40      offhand
 // A stack is { id, count, tier? }. An empty slot is null.
 
-export const PAWCRAFT_VERSION = '0.15.0';
+export const PAWCRAFT_VERSION = '0.16.0';
 
 export const HOTBAR_START = 0;
 export const HOTBAR_SIZE = 9;
@@ -1982,7 +1982,7 @@ export function tickFluidSources(cells, opts = {}) {
 // every open side as before. Returns {cells, formed, flowed,
 // decayed} with a fresh Map, input intact; decayed entries
 // carry the new level, or null when the cell dried up. Not
-// yet: per-fluid tick rates, wiring into the game worlds.
+// yet: full block update propagation.
 export function tickFluidFlow(cells, opts = {}) {
   const isSolid = typeof opts.solid === 'function' ? opts.solid
     : (x, y, z) => !!opts.solid?.has(blockKey(x, y, z));
@@ -2128,7 +2128,7 @@ export function tickFluidFlow(cells, opts = {}) {
 // over opts.ticks game ticks (default 1). Honest gap: due
 // cells reschedule periodically instead of only on neighbour
 // updates, so reacting to a removed wall can be up to one
-// rate early; wiring into the game worlds is still owed.
+// rate early. advanceFluidWorld wires it into a frame loop.
 export const FLUID_TICK_RATES = { water: 5, lava: 30, lavaNether: 10 };
 export function fluidTickRate(type, opts = {}) {
   if (typeof opts.tickRate === 'number') return opts.tickRate;
@@ -2138,7 +2138,7 @@ export function fluidTickRate(type, opts = {}) {
     ? FLUID_TICK_RATES.lavaNether : FLUID_TICK_RATES.lava;
 }
 export function createFluidWorld(opts = {}) {
-  const world = { tick: 0, cells: new Map(opts.cells || []),
+  const world = { tick: 0, frameAcc: 0, cells: new Map(opts.cells || []),
     scheduled: new Map(), dimension: opts.dimension,
     solid: opts.solid, tickRate: opts.tickRate };
   for (const [k, cell] of world.cells)
@@ -2206,6 +2206,28 @@ export function tickFluidWorld(world, opts = {}) {
   }
   out.tick = world.tick;
   return out;
+}
+// Game-loop wiring for the fluid world: games call
+// advanceFluidWorld(world, dtSeconds) once per rendered frame
+// and it converts frame time into whole game ticks at 20 per
+// second, carrying the sub-tick remainder on world.frameAcc,
+// so water still acts every 5 ticks and lava every 30 (10
+// nether) no matter the frame rate. A long frame (tab switch,
+// hitch) runs at most opts.maxTicks ticks (default 5, a quarter
+// second) and drops the rest instead of spiralling; negative
+// or non-finite dt counts as zero. Returns the tickFluidWorld
+// aggregate plus ticks, how many game ticks this frame ran.
+export const GAME_TICKS_PER_SECOND = 20;
+export function advanceFluidWorld(world, dtSeconds, opts = {}) {
+  const dt = Number.isFinite(dtSeconds) && dtSeconds > 0 ? dtSeconds : 0;
+  world.frameAcc = (world.frameAcc || 0) + dt * GAME_TICKS_PER_SECOND;
+  const maxTicks = Math.max(1, opts.maxTicks ?? 5);
+  let ticks = Math.floor(world.frameAcc + 1e-9);
+  if (ticks > maxTicks) { ticks = maxTicks; world.frameAcc = 0; }
+  else world.frameAcc -= ticks;
+  if (!ticks) return { ticks: 0, tick: world.tick, due: [],
+    formed: [], flowed: [], decayed: [], sources: [] };
+  return { ticks, ...tickFluidWorld(world, { ...opts, ticks }) };
 }
 export function fireSpreadChance(opts = {}) {
   if (opts.rain) return 0;

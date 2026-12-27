@@ -283,4 +283,6 @@ export {
   createVillager, villagerTrade, villagerRestock, villagerDesign,
   villagerGossip, villagerBreed, createWanderingTrader, raidWaves,
   tickMovement, fluidContact, tickFluidInteractions, tickFluidSources, tickFluidFlow,
+  FLUID_TICK_RATES, fluidTickRate, createFluidWorld, setFluidCell, tickFluidWorld,
+  GAME_TICKS_PER_SECOND, advanceFluidWorld,
 } from './pawcraft.js';
