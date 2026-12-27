@@ -209,6 +209,14 @@ input,select{width:100%;padding:11px;margin:5px 0;border:2px solid #333;border-r
  #msg{bottom:118px;font-size:15px;padding:0 96px}
  #feed{top:96px;left:56px;font-size:11px;max-width:38vw}
 }
+@media(pointer:coarse) and (orientation:landscape) and (max-width:900px){
+ /* 740x360 proof: center msg between joystick and pad buttons (was
+    under SHOP), resource bar shifted left of USE, D-PAD toggle above
+    the joystick instead of over hotbar slots 1-2 */
+ #msg{bottom:118px;font-size:13px;padding:0 212px 0 158px}
+ #resBar{left:calc(50% - 36px);font-size:11px;padding:3px 8px}
+ #btnPadMode{left:56px;bottom:152px}
+}
 @media(max-height:500px){#mascotWrap,#oguriMascot{display:none!important}}
 @media(max-height:520px){
  #shop{padding:6px 8px;width:min(540px,98vw)}

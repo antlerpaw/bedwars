@@ -59,6 +59,9 @@ assert.ok(html.includes('lockHint'), 'click to capture hint shown');
 assert.ok(html.includes('btnSneak') && html.includes('edge guard'), 'Bedrock sneak button with edge guard');
 assert.ok(html.includes('dpadUp') && html.includes('btnPadMode'), 'Bedrock D-pad alternative to joystick');
 assert.ok(html.includes('tapTrack'), 'Bedrock tap hit, hold place, drag camera');
+assert.ok(html.includes('#msg{bottom:118px;font-size:13px;padding:0 212px 0 158px}'), '740x360 msg clears joystick and SHOP pad button');
+assert.ok(html.includes('#resBar{left:calc(50% - 36px)'), '740x360 resource bar clears USE pad button');
+assert.ok(html.includes('#btnPadMode{left:56px;bottom:152px}'), 'D-PAD toggle above joystick, not over hotbar slots 1-2');
 
 // Blocks must never replace island grass (grass slab center y=-0.5, top y=0)
 const isl=[{x:0,z:0,r:5.5}];

@@ -57,6 +57,13 @@ All assets are hand drawn in code, no AI generated graphics: procedural canvas t
 
 ## News
 
+- 2026-12-27: Phone landscape 740x360 HUD overlaps fixed: the center
+  match message now sits between joystick and pad buttons instead of
+  under SHOP, the resource bar shifts left so emerald clears USE, and
+  the D-PAD toggle moves above the joystick instead of over hotbar
+  slots 1-2. Screenshot proof at 740x360, tests green. Honest gap:
+  hotbar slot 9 still sits under the SNEAK pad button.
+
 - 2026-12-27: PawCraft 0.10.1 synced byte-identical (negative
   dt guard so a stale frame timestamp cannot teleport the
   player). Compact HUD now also applies to small landscape
