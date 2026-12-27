@@ -4,7 +4,7 @@
 
 Web 3D Bedwars by Antler & Paw Labs. Play: https://antlerpaw.github.io/bedwars/
 
-Built on the [PawCraft framework](https://github.com/antlerpaw/pawcraft), the shared Minecraft clone core for Antler & Paw games. The vendored `pawcraft.js` in this repo is a byte-identical copy of the canonical PawCraft 0.3.0 core, synced with the framework tools, never forked per game.
+Built on the [PawCraft framework](https://github.com/antlerpaw/pawcraft), the shared Minecraft clone core for Antler & Paw games. The vendored `pawcraft.js` in this repo is a byte-identical copy of the canonical PawCraft 0.10.0 core, synced with the framework tools, never forked per game.
 
 Hypixel style Bed Wars. Protect your bed, first rush your neighbour, bridge to diamond islands for team upgrades and to the middle for emeralds, break enemy beds through their defense, respawn in 5 seconds while your bed lives, or once if it breaks while you are dead.
 
@@ -56,6 +56,17 @@ Mechanics sources, copied 1:1 from the Minecraft wiki: [Stack](https://minecraft
 All assets are hand drawn in code, no AI generated graphics: procedural canvas textures for grass, dirt, stone, planks, leaves, sand and team wool, gradient sky dome with sun, drifting blocky clouds and stars on night modes, layered islands with trees and flowers, detailed beds with pillows and banners, generator crystals, avatars with antlers and swords, particles, block pop-in and real time shadows that auto quality can disable on weak phones.
 
 ## News
+
+- 2026-12-27: PawCraft 0.10.0 synced byte-identical (core, UI
+  and CSS) and tickMovement wired into the local player loop:
+  Ctrl sprint and Shift sneak at wiki speeds, sneak edge guard
+  for bridging, lower sneak eye height, fall damage from the
+  fall peak bypassing armor, step assist, knockback as external
+  velocity, Speed and Jump potions and trap slowness as
+  multipliers. Fluid contact rules (cobble, obsidian, stone)
+  live in the shared core. Honest gaps: Bedwars maps have no
+  water to swim in, bots keep their own steering, full 1:1
+  Hypixel is not claimed.
 
 - 2026-12-26: PawCraft 0.6.0 villager NPC slice, byte-identical vendor. ITEM SHOP (weaponsmith) and TEAM UPGRADES (cleric) NPCs now carry PawCraft villager professions, level badges, big nose, unibrow, robe and arms crossed design. Hypixel shop prices stay resource based, emerald trading is core opt-in. Tests green, see PawCraft checklist for honest gaps. Full 1:1 is not claimed yet.
 

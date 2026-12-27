@@ -11,7 +11,7 @@
 //   40      offhand
 // A stack is { id, count, tier? }. An empty slot is null.
 
-export const PAWCRAFT_VERSION = '0.9.0';
+export const PAWCRAFT_VERSION = '0.10.0';
 
 export const HOTBAR_START = 0;
 export const HOTBAR_SIZE = 9;
@@ -1330,7 +1330,8 @@ export function fallDamage(distance, opts = {}) {
 // shaped {x, z, jump, sneak, sprint} in local space (z -1 is forward),
 // rotated by opts.yaw (yaw 0 faces -Z). opts: stats (hunger sprint rule
 // and exhaustion), inWater, swimming (sprint-swim pose), flying,
-// featherFalling, freezing 0..1, speedMultiplier, edgeGuard (default on
+// featherFalling, freezing 0..1, speedMultiplier, externalVel
+// (knockback the game decays itself), edgeGuard (default on
 // while sneaking). Returns events: {speed, sprinting, sneaking,
 // swimming, fallDistance, fallDamage} where fallDamage is set on the
 // landing tick only. Water and powder snow style landings reset the
@@ -1356,8 +1357,8 @@ export function tickMovement(body, input = {}, dt, isSolid, opts = {}) {
   const wz = lx * sin + lz * cos;
   const before = { ...body.pos };
   const wasOnGround = !!body.onGround;
-  body.vel.x = wx * speed;
-  body.vel.z = wz * speed;
+  body.vel.x = wx * speed + (opts.externalVel?.x || 0);
+  body.vel.z = wz * speed + (opts.externalVel?.z || 0);
   if (opts.flying) {
     body.vel.y = (input.jump ? SPEED_FLY * 0.6 : 0) - (input.sneak ? SPEED_FLY * 0.6 : 0);
   } else if (inWater) {
@@ -1368,6 +1369,21 @@ export function tickMovement(body, input = {}, dt, isSolid, opts = {}) {
   } else if (input.jump && wasOnGround) {
     body.vel.y = JUMP_VELOCITY * (opts.jumpMultiplier || 1);
     if (stats) addExhaustion(stats, sprinting ? EXHAUSTION.sprintJump : EXHAUSTION.jump);
+  }
+  // Step assist (opts.stepHeight, games pass about 1.02): walking into
+  // a ledge at most stepHeight tall lifts the feet onto it instead of
+  // stopping dead, matching the heightmap games. Sneak edge guard and
+  // jumping are unaffected. Headroom above the ledge must be clear.
+  if (opts.stepHeight > 0 && wasOnGround && !inWater && !opts.flying && (wx || wz)) {
+    const halfW = (opts.width ?? PLAYER_WIDTH) / 2 + 0.01;
+    const nx = body.pos.x + wx * (speed * dt + halfW), nz = body.pos.z + wz * (speed * dt + halfW);
+    const cx = Math.floor(nx), cz = Math.floor(nz);
+    let top = null;
+    for (let y = Math.floor(body.pos.y) - 1; y <= Math.floor(body.pos.y + opts.stepHeight); y++)
+      if (isSolid(cx, y, cz)) top = y + 1;
+    if (top !== null && top > body.pos.y + 0.01 && top - body.pos.y <= opts.stepHeight &&
+        !isSolid(cx, Math.floor(top), cz) && !isSolid(cx, Math.floor(top) + 1, cz))
+      body.pos.y = top;
   }
   stepPhysics(body, dt, isSolid, { ...opts,
     gravity: inWater || opts.flying ? 0 : (opts.gravity ?? GRAVITY),
@@ -1842,6 +1858,62 @@ export function fluidFlow(levels) { // levels: Map key->0..7 source 0
       const nk = blockKey(n.x, n.y, n.z), nl = n.y < y ? 0 : level + 1;
       if (!next.has(nk) || next.get(nk) > nl) next.set(nk, nl); } }
   return next;
+}
+// Lava and water contact, the cobblestone generator rules (wiki
+// model, own code): water meeting a lava source makes obsidian,
+// water meeting flowing lava makes cobblestone, and lava flowing
+// down onto water from above makes stone. fluidContact(target,
+// incoming, opts) answers for one cell being entered: target and
+// incoming are {type:'water'|'lava', source:boolean} or plain type
+// strings, opts.fromAbove says the incoming fluid falls into the
+// target. Returns the formed block id or null.
+export function fluidContact(target, incoming, opts = {}) {
+  const t = typeof target === 'string' ? { type: target } : target;
+  const i = typeof incoming === 'string' ? { type: incoming } : incoming;
+  if (!t || !i || t.type === i.type) return null;
+  if (t.type === 'lava' && i.type === 'water')
+    return t.source ? 'obsidian' : 'cobblestone';
+  if (t.type === 'water' && i.type === 'lava')
+    return opts.fromAbove ? 'stone' : 'cobblestone';
+  return null;
+}
+// One interaction tick over a fluid grid: cells is a Map of
+// blockKey -> {type, source}. Every lava cell touching water (side
+// or above/below) resolves by fluidContact; lava above water forms
+// stone in the water cell, everything else forms in the lava cell,
+// so a cobble generator keeps its lava source and only the flowing
+// cell turns to cobble, ready to be mined and reflow. Returns
+// {cells, formed:[{x,y,z,id,rule}]} with a fresh Map, input intact.
+export function tickFluidInteractions(cells) {
+  const next = new Map(cells);
+  const formed = [];
+  const dirs = [[1,0,0],[-1,0,0],[0,0,1],[0,0,-1],[0,1,0],[0,-1,0]];
+  for (const [k, cell] of cells) {
+    if (cell.type !== 'lava') continue;
+    const { x, y, z } = parseBlockKey(k);
+    let best = null;
+    for (const [dx, dy, dz] of dirs) {
+      const n = cells.get(blockKey(x + dx, y + dy, z + dz));
+      if (!n || n.type !== 'water') continue;
+      // Water above lava falls onto it; lava above water (dy -1,
+      // water below) flows down onto the water and makes stone.
+      const id = dy === -1
+        ? fluidContact(n, cell, { fromAbove: true })
+        : fluidContact(cell, n, { fromAbove: dy === 1 });
+      if (!id) continue;
+      const at = dy === -1 ? { x: x + dx, y: y + dy, z: z + dz } : { x, y, z };
+      const rule = id === 'obsidian' ? 'water-on-lava-source'
+        : id === 'stone' ? 'lava-from-above-on-water' : 'flowing-lava-meets-water';
+      const rank = id === 'obsidian' ? 3 : id === 'stone' ? 2 : 1;
+      if (!best || rank > best.rank) best = { ...at, id, rule, rank };
+    }
+    if (best && next.has(blockKey(best.x, best.y, best.z))) {
+      next.delete(blockKey(best.x, best.y, best.z));
+      const { rank, ...entry } = best;
+      formed.push(entry);
+    }
+  }
+  return { cells: next, formed };
 }
 export function fireSpreadChance(opts = {}) {
   if (opts.rain) return 0;

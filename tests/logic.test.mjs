@@ -192,7 +192,10 @@ assert.ok(html.includes('buildBedDefense') && html.includes('bedDefended'), 'bed
 assert.ok(html.includes('throwProjectile') && html.includes('drinkPotion'), 'fireball, pearl and potions usable');
 assert.ok(html.includes('applyEvent') && html.includes('Sudden Death dragon'), 'timed events and sudden death');
 assert.ok(html.includes('RESPAWN_SECONDS'), 'respawn uses the Hypixel 5 second timer');
-assert.ok(html.includes("me.vel.y=effects.jumpUntil>matchT?11.5:8.4; jumpBuffer=0;"), 'jump line not swallowed by a comment');
+assert.ok(html.includes("jumpMultiplier:effects.jumpUntil>matchT?1.35:1"), 'jump potion multiplier wired into tickMovement');
+assert.ok(html.includes('tickMovement(body,'), 'local player loop calls PawCraft tickMovement');
+assert.ok(html.includes('sneak:!!sneaking,sprint:!!sprint'), 'sprint and sneak inputs wired');
+assert.ok(html.includes('mv.fallDamage>0'), 'fall damage from tickMovement wired');
 assert.ok(html.includes("k>='1'&&k<='9'"), 'nine slot hotbar keys');
 assert.ok(html.includes('applyDeathRules(inventory.slots,extras,ARMOR_START+1)'), 'death rules wired, grid and cursor included');
 assert.ok(html.includes('resources go to the killer or vanish'), 'resources to killer or vanish, never drop');
@@ -231,7 +234,7 @@ console.log('minecraft UI and base tests passed');
 import * as paw from '../pawcraft.js';
 import { createInventory as logicCreateInventory } from '../logic.mjs';
 assert.equal(logicCreateInventory, paw.createInventory, 'logic.mjs re-exports PawCraft');
-assert.equal(paw.PAWCRAFT_VERSION, '0.9.0');
+assert.equal(paw.PAWCRAFT_VERSION, '0.10.0');
 for (const fn of ['maxStack', 'createInventory', 'addItem', 'removeItem', 'countItem',
   'clickSlot', 'shiftClick', 'gatherStack', 'matchRecipe', 'craftFromGrid',
   'mergeItemEntities', 'tickItemEntities', 'pickupItemEntities', 'createItemEntity',
@@ -435,7 +438,7 @@ console.log('minecraft mechanics wiring tests passed');
 
 // PawCraft 0.4.0 physics helpers re-exported through logic.mjs (DAO #431)
 import { PAWCRAFT_VERSION as PCV, voxelRaycast, tickMining, createMiningState, playerAABB, PLAYER_HEIGHT } from '../logic.mjs';
-assert.equal(PCV, '0.9.0');
+assert.equal(PCV, '0.10.0');
 assert.equal(PLAYER_HEIGHT, 1.8);
 assert.equal(playerAABB({x:0,y:0,z:0}).max.y, 1.8);
 const pcHit = voxelRaycast({x:.5,y:.5,z:.5},{x:1,y:0,z:0},4.5,(x,y,z)=>x===2&&y===0&&z===0);
@@ -505,4 +508,25 @@ console.log('pawcraft 0.5.0 helpers ok');
     assert.ok(p, id); assert.equal(p.material, mat, id);
     assert.equal(p.rows.length, 16);
   }
+}
+
+// PawCraft 0.10.0 movement and fluid rules through Bedwars logic
+{
+  const logic = await import('../logic.mjs');
+  const ground = (x, y, z) => y < 0;
+  const body = () => ({ pos: { x: .5, y: 0, z: .5 }, vel: { x: 0, y: 0, z: 0 }, onGround: true });
+  assert.equal(logic.tickMovement(body(), { z: -1, sprint: true }, .1, ground, {}).speed, 5.612, 'sprint speed');
+  assert.equal(logic.tickMovement(body(), { z: -1, sneak: true }, .1, ground, {}).speed, 1.295, 'sneak speed');
+  const edge = body(); edge.pos.z = .35;
+  const platform = (x, y, z) => y < 0 && z >= 0;
+  for (let i = 0; i < 30; i++) logic.tickMovement(edge, { z: -1, sneak: true }, .05, platform, {});
+  assert.ok(edge.pos.z > 0 && edge.pos.y === 0, 'sneak edge guard holds for bridging');
+  const drop = body(); drop.pos.y = 10; drop.onGround = false; drop.peakY = 10;
+  let r = { fallDamage: 0 };
+  for (let i = 0; i < 200 && !drop.onGround; i++) r = logic.tickMovement(drop, {}, .05, ground, {});
+  assert.equal(r.fallDamage, 7, 'fall damage 10 blocks');
+  assert.equal(logic.fluidContact({ type: 'lava', source: false }, 'water'), 'cobblestone');
+  assert.equal(logic.fluidContact({ type: 'lava', source: true }, 'water'), 'obsidian');
+  assert.equal(logic.fluidContact('water', 'lava', { fromAbove: true }), 'stone');
+  console.log('pawcraft movement and fluid tests passed');
 }

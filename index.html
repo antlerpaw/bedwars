@@ -311,7 +311,7 @@ import { roomCode, matchGroup, assignSlots, COLORS, QUALITY_LEVELS, initialQuali
   recipeLayout,
   tickItemEntities, pickupItemEntities, ARMOR_START, OFFHAND_SLOT,
   PICKUP_DELAY_DROP, PICKUP_DELAY_THROW, createMiningState, tickMining,
-  playerAABB, blockAABB, aabbIntersects } from './logic.mjs';
+  playerAABB, blockAABB, aabbIntersects, tickMovement } from './logic.mjs';
 import { createContainer } from './pawcraft.js';
 import { createContainerUI, itemIconHTML, hasItemIcon } from './pawcraft-ui.js';
 const $=id=>document.getElementById(id);
@@ -1568,7 +1568,10 @@ function damage(p,dmg,from,opts={}){
   if(p===me) blip(140,.12,'sawtooth',.05);
   if(from){ const f=players.get(from);
     if(f){ const d=p.pos.clone().sub(f.pos).setY(0);
-      if(d.lengthSq()>0){ d.normalize(); p.vel.add(d.multiplyScalar(p.kbBoost?13:6.5)); p.vel.y=Math.max(p.vel.y,p.kbBoost?5.5:4.2); p.kbBoost=false; } } }
+      if(d.lengthSq()>0){ d.normalize(); const kb=p.kbBoost?13:6.5;
+      if(p===me){ me.kbVel=me.kbVel||{x:0,z:0}; me.kbVel.x+=d.x*kb; me.kbVel.z+=d.z*kb; }
+      else p.vel.add(d.multiplyScalar(kb));
+      p.vel.y=Math.max(p.vel.y,p.kbBoost?5.5:4.2); p.kbBoost=false; } } }
   if(p.hp<=0) kill(p,from);
   updateHud();
 }
@@ -2495,45 +2498,42 @@ function animate(){
       }
     }
     if(me.alive){
-      const sneaking=sneakTouch||keys['shift']; // Minecraft: Shift sneak, Ctrl sprint
+      // PawCraft tickMovement in the real loop: Ctrl sprint, Shift
+      // sneak with edge guard for bridging, wiki speeds, fall
+      // damage from the fall peak. Body coords are shifted +0.5 in
+      // x/z so integer-centred Bedwars blocks fill whole cells.
+      // No water in Bedwars maps, so swimming stays a core and
+      // Skyblock path here. Bots keep their own steering.
+      const sneaking=sneakTouch||keys['shift'];
       const sprint=(keys['control']||sprintTouch||Math.hypot(joyVec.x,joyVec.y)>.92)&&!sneaking;
-      const sp=(sneaking?2.6:(sprint?8.6:5.8))*(effects.speedUntil>matchT?1.35:1); // Speed II potion
-      const f=tmpF.set(Math.sin(yaw),0,Math.cos(yaw));
-      const r=tmpR.set(f.z,0,-f.x);
-      const mv=tmpMv.set(0,0,0);
       if(invOpen){ joyVec.x=0; joyVec.y=0; }
-      if(!invOpen&&keys['w']) mv.add(f); if(!invOpen&&keys['s']) mv.sub(f);
-      if(!invOpen&&keys['a']) mv.add(r); if(!invOpen&&keys['d']) mv.sub(r);
-      if(joyVec.y) mv.addScaledVector(f,-joyVec.y);
-      if(joyVec.x) mv.addScaledVector(r,-joyVec.x);
-      const feet=me.pos.y-1;
-      if(mv.lengthSq()>0){
-        mv.normalize().multiplyScalar(sp*dt*Math.min(1,Math.hypot(joyVec.x,joyVec.y)||1));
-        // axis separated wall collision with one block step assist
-        for(const axis of ['x','z']){
-          const nx=me.pos.x+(axis==='x'?mv.x:0),nz=me.pos.z+(axis==='z'?mv.z:0);
-          const top=groundTop(nx,nz);
-          if(top-feet>1.02&&me.vel.y<=0) continue;
-          if(sneaking&&grounded&&top<feet-.55) continue; // Bedrock sneak edge guard
-          me.pos.x=nx; me.pos.z=nz;
-        }
-        me.faceYaw=Math.atan2(mv.x,mv.z);
-      }
-      me.vel.y-=23*dt;
-      me.pos.addScaledVector(me.vel,dt);
-      me.vel.x*=.82; me.vel.z*=.82;
-      const top=groundTop(me.pos.x,me.pos.z);
-      if(top>-50&&me.pos.y<=top+1&&me.vel.y<=0){
-        if(me.vel.y<-15&&!grounded) damage(me,Math.floor((-me.vel.y-13)/2),null,{bypassArmor:true}); // fall damage
-        me.pos.y=top+1; me.vel.y=0; grounded=true; coyote=.13;
-      }else{
-        grounded=false; coyote-=dt;
-        if(top>-50&&me.pos.y<top+1&&top+1-me.pos.y<=1.02&&me.vel.y<=0){
-          me.pos.y=top+1; me.vel.y=0; grounded=true; coyote=.13; // step up
-        }
-      }
+      const fwd=(!invOpen&&keys['w']?1:0)-(!invOpen&&keys['s']?1:0)-joyVec.y;
+      const strafe=(!invOpen&&keys['d']?1:0)-(!invOpen&&keys['a']?1:0)+joyVec.x;
+      if(!me.body) me.body={pos:{x:me.pos.x+.5,y:me.pos.y-1,z:me.pos.z+.5},
+        vel:{x:0,y:me.vel.y,z:0},onGround:grounded,peakY:me.pos.y-1};
+      const body=me.body;
+      body.pos.x=me.pos.x+.5; body.pos.y=me.pos.y-1; body.pos.z=me.pos.z+.5;
+      body.vel.y=me.vel.y;
       if(keys[' ']&&coyote>0) jumpBuffer=Math.max(jumpBuffer,.05);
-      if(jumpBuffer>0&&coyote>0){ me.vel.y=effects.jumpUntil>matchT?11.5:8.4; jumpBuffer=0; coyote=0; grounded=false; blip(480,.05,'triangle',.025); }
+      body.onGround=grounded||(jumpBuffer>0&&coyote>0);
+      me.kbVel=me.kbVel||{x:0,z:0};
+      const isSolid=(cx,cy,cz)=>groundTop(cx-.5,cz-.5)>cy+0.01;
+      const mv=tickMovement(body,
+        {x:strafe,z:-fwd,jump:jumpBuffer>0,sneak:!!sneaking,sprint:!!sprint},
+        dt,isSolid,{yaw:Math.PI-yaw,stepHeight:1.02,
+          externalVel:me.kbVel,
+          jumpMultiplier:effects.jumpUntil>matchT?1.35:1,
+          speedMultiplier:(effects.speedUntil>matchT?1.35:1)*(me.slowUntil>matchT?0.6:1)});
+      me.lastMove=mv;
+      me.pos.set(body.pos.x-.5,body.pos.y+1,body.pos.z-.5);
+      me.vel.set(body.vel.x,body.vel.y,body.vel.z);
+      const kbDecay=Math.pow(0.001,dt); me.kbVel.x*=kbDecay; me.kbVel.z*=kbDecay;
+      if(Math.abs(strafe)+Math.abs(fwd)>0.1)
+        me.faceYaw=Math.atan2(body.vel.x,body.vel.z);
+      if(mv.fallDamage>0) damage(me,mv.fallDamage,null,{bypassArmor:true});
+      if(body.onGround){ grounded=true; coyote=.13; }
+      else { grounded=false; coyote-=dt; }
+      if(jumpBuffer>0&&body.vel.y>5){ jumpBuffer=0; coyote=0; grounded=false; blip(480,.05,'triangle',.025); }
       if(me.pos.y<-18){ me.hp=0; kill(me); }
       if(placing()) placeInFront();
       if(attacking()) attack();
@@ -2565,7 +2565,7 @@ function animate(){
     // camera follows me, or a survivor when eliminated
     const focus=me.alive||me.deadT>0?me:
       ([...players.values()].find(p=>p.alive)||me);
-    const eye=tmpEye.set(focus.pos.x,focus.pos.y+1.15,focus.pos.z);
+    const eye=tmpEye.set(focus.pos.x,focus.pos.y+(focus===me&&me.lastMove?.sneaking?0.8:1.15),focus.pos.z);
     const dir=tmpDir.set(Math.sin(yaw)*Math.cos(pitch),-Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch));
     const effView=focus===me?viewMode:1; // spectating a survivor stays third person
     if(effView===0){
@@ -2634,7 +2634,7 @@ window.BEDWARS={
     inventoryOpen:invOpen,craftSize,
     itemEntities:itemEntities.map(e=>({id:e.id,count:e.count,
       x:e.pos.x,y:e.pos.y,z:e.pos.z,pickupDelay:e.pickupDelay,age:e.age})),
-    upgrades:{...upgrades},matchT,
+    upgrades:{...upgrades},matchT,move:me.lastMove||null,grounded,
     nextEvent:nextEvent(matchT)?.label||null,diamondGens:diamondGens.length,
     blocks:blocks.size,view:VIEW_NAMES[viewMode],yaw,pitch,ghost:ghostTarget?{...ghostTarget,valid:ghostValid}:null,players:[...players.values()].map(p=>({nick:p.nick,bot:p.bot,hp:p.hp,alive:p.alive,x:p.pos.x,z:p.pos.z})),
     beds:beds.filter(Boolean).map(b=>({color:b.color,hp:b.hp,alive:b.alive}))}),
