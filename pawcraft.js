@@ -11,7 +11,7 @@
 //   40      offhand
 // A stack is { id, count, tier? }. An empty slot is null.
 
-export const PAWCRAFT_VERSION = '0.10.1';
+export const PAWCRAFT_VERSION = '0.11.0';
 
 export const HOTBAR_START = 0;
 export const HOTBAR_SIZE = 9;
@@ -1914,6 +1914,39 @@ export function tickFluidInteractions(cells) {
       const { rank, ...entry } = best;
       formed.push(entry);
     }
+  }
+  return { cells: next, formed };
+}
+// Water source creation, the infinite water rule (wiki model, own
+// code): a flowing water cell with at least two horizontally
+// adjacent water sources becomes a source itself when the cell
+// below is solid or a water source. Lava never creates sources
+// this way. cells is a Map of blockKey -> {type, source}; solidity
+// comes from opts.solid, a Set of blockKeys or a predicate
+// (x, y, z) -> boolean. One tick reads a snapshot, so a new source
+// only helps its neighbours on the next tick, like fluid updates
+// propagating. Returns {cells, formed:[{x,y,z,id,rule}]} with a
+// fresh Map, input intact.
+export function tickFluidSources(cells, opts = {}) {
+  const isSolid = typeof opts.solid === 'function' ? opts.solid
+    : (x, y, z) => !!opts.solid?.has(blockKey(x, y, z));
+  const next = new Map(cells);
+  const formed = [];
+  for (const [k, cell] of cells) {
+    if (cell.type !== 'water' || cell.source) continue;
+    const { x, y, z } = parseBlockKey(k);
+    let sources = 0;
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const n = cells.get(blockKey(x + dx, y, z + dz));
+      if (n?.type === 'water' && n.source) sources++;
+    }
+    if (sources < 2) continue;
+    const below = cells.get(blockKey(x, y - 1, z));
+    const supported = isSolid(x, y - 1, z) ||
+      (below?.type === 'water' && below.source);
+    if (!supported) continue;
+    next.set(k, { ...cell, source: true, level: 0 });
+    formed.push({ x, y, z, id: 'water_source', rule: 'two-adjacent-sources' });
   }
   return { cells: next, formed };
 }
