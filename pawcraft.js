@@ -1,4 +1,4 @@
-// PawCraft 0.19.0
+// PawCraft 0.20.0
 // Common Minecraft clone framework for Antler & Paw derived games.
 // Hand coded, no dependencies, no copied Minecraft assets, textures or code.
 // Mechanics follow the public wiki descriptions linked in README.md.
@@ -11,7 +11,7 @@
 //   40      offhand
 // A stack is { id, count, tier? }. An empty slot is null.
 
-export const PAWCRAFT_VERSION = '0.19.0';
+export const PAWCRAFT_VERSION = '0.20.0';
 
 export const HOTBAR_START = 0;
 export const HOTBAR_SIZE = 9;
@@ -2589,6 +2589,80 @@ export function pistonCanPull(id, cell = null) {
   return pistonPushClass(id, cell) === 'push' ||
     pistonPushClass(id, cell) === 'push-supported';
 }
+// Slime and honey structures (0.20.0, Java model, wiki Slime Block
+// and Honey Block pages): a moved slime or honey block attempts to
+// move every adjacent block a sticky piston could pull, chained
+// through more of the same sticky block. Slime and honey never
+// stick to each other, glazed terracotta never sticks, and
+// immovable or fragile neighbours are ignored and stay. A moved
+// block in turn pushes the block in front of it (fragile breaks,
+// immovable stops everything), and the 12 block limit counts the
+// whole structure. A normal block moved beside slime or honey
+// does not drag it: stickiness only spreads from a sticky block
+// that is itself moving.
+export const STICKY_BLOCKS = new Set(['slime_block', 'honey_block']);
+export function stickySticksTo(stickyId, otherId, otherCell = null) {
+  if (!STICKY_BLOCKS.has(stickyId)) return false;
+  if (STICKY_BLOCKS.has(otherId) && otherId !== stickyId) return false;
+  return pistonCanPull(otherId, otherCell);
+}
+// Collect what one piston stroke would move. seed is the first
+// cell, dir the movement direction, opts.pull for a sticky retract
+// (glazed in the way blocks instead of being pushed), opts.exclude
+// the acting piston cell. Returns {ok, moving, broken, blocker}.
+export function pistonStructure(world, seed, dir, opts = {}) {
+  const moving = new Map(), broken = new Map(), queue = [seed];
+  const fail = (blocker) => ({ ok: false, moving: [], broken: [], blocker });
+  while (queue.length) {
+    const b = queue.shift();
+    const key = blockKey(b.x, b.y, b.z);
+    if (moving.has(key) || broken.has(key)) continue;
+    const cls = pistonPushClass(b.type, b);
+    if (cls === 'break') { broken.set(key, b); continue; }
+    if (cls === 'immovable') return fail(b.type);
+    if (cls === 'push-no-pull' && opts.pull) return fail(b.type);
+    moving.set(key, b);
+    if (moving.size > 12) return fail('push-limit-12');
+    const front = rsGet(world, b.x + dir[0], b.y + dir[1], b.z + dir[2]);
+    if (front && front !== opts.exclude &&
+        !moving.has(blockKey(front.x, front.y, front.z)))
+      queue.push(front);
+    else if (front && front === opts.exclude) return fail(front.type);
+    if (STICKY_BLOCKS.has(b.type))
+      for (const [dx, dy, dz] of Object.values(RS_DIRS)) {
+        const n = rsGet(world, b.x + dx, b.y + dy, b.z + dz);
+        if (n && n !== opts.exclude && stickySticksTo(b.type, n.type, n))
+          queue.push(n);
+      }
+  }
+  return { ok: true, moving: [...moving.values()],
+    broken: [...broken.values()], blocker: null };
+}
+function applyPistonStructure(world, structure, dir) {
+  const broken = [...structure.broken];
+  for (const b of broken) world.cells.delete(blockKey(b.x, b.y, b.z));
+  for (const b of structure.moving)
+    world.cells.delete(blockKey(b.x, b.y, b.z));
+  for (const b of structure.moving) {
+    b.x += dir[0]; b.y += dir[1]; b.z += dir[2];
+    world.cells.set(blockKey(b.x, b.y, b.z), b);
+  }
+  // Rails and carpets moved off their support break, cascading.
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const b of structure.moving)
+      if (world.cells.get(blockKey(b.x, b.y, b.z)) === b &&
+          pistonPushClass(b.type, b) === 'push-supported' &&
+          !rsGet(world, b.x, b.y - 1, b.z)) {
+        world.cells.delete(blockKey(b.x, b.y, b.z));
+        broken.push(b); changed = true;
+      }
+  }
+  const moved = structure.moving.filter(
+    (b) => world.cells.get(blockKey(b.x, b.y, b.z)) === b).length;
+  return { moved, broken };
+}
 export function rsGet(world, x, y, z) { return world.cells.get(blockKey(x, y, z)) || null; }
 export function containerSignal(container) {
   if (!container) return 0;
@@ -2733,44 +2807,39 @@ export function rsTick(world, ticks = 1) {
         const want = !!c.powered;
         if (want && !c.extended) {
           const d = RS_DIRS[c.facing] || RS_DIRS.east;
-          const line = [], broken = [];
-          let x = c.x + d[0], y = c.y + d[1], z = c.z + d[2], ok = true, blocker = null;
-          while (true) {
-            const b = rsGet(world, x, y, z);
-            if (!b || b.type === 'air') break;
-            const cls = pistonPushClass(b.type, b);
-            if (cls === 'break') { broken.push(b); break; }
-            if (cls === 'immovable') { ok = false; blocker = b.type; break; }
-            line.push(b);
-            if (line.length > 12) { ok = false; blocker = 'push-limit-12'; break; }
-            x += d[0]; y += d[1]; z += d[2];
-          }
-          if (!ok) events.push({ type: 'piston-blocked', x: c.x, y: c.y, z: c.z, blocker });
+          const seed = rsGet(world, c.x + d[0], c.y + d[1], c.z + d[2]);
+          const structure = !seed || seed.type === 'air'
+            ? { ok: true, moving: [], broken: [], blocker: null }
+            : pistonStructure(world, seed, d, { exclude: c });
+          if (!structure.ok)
+            events.push({ type: 'piston-blocked', x: c.x, y: c.y, z: c.z,
+              blocker: structure.blocker });
           else {
-            for (const b of broken) world.cells.delete(blockKey(b.x, b.y, b.z));
-            for (const b of [...line].reverse()) {
-              world.cells.delete(blockKey(b.x, b.y, b.z));
-              b.x += d[0]; b.y += d[1]; b.z += d[2];
-              world.cells.set(blockKey(b.x, b.y, b.z), b); }
-            // Rails and carpets pushed off their support break.
-            for (const b of [...line])
-              if (pistonPushClass(b.type, b) === 'push-supported' &&
-                  !rsGet(world, b.x, b.y - 1, b.z)) {
-                world.cells.delete(blockKey(b.x, b.y, b.z)); broken.push(b); }
+            const { moved, broken } = applyPistonStructure(world, structure, d);
             c.extended = true;
-            events.push({ type: 'piston-extend', pushed: line.length - broken.filter((b) => line.includes(b)).length,
+            events.push({ type: 'piston-extend', pushed: moved,
               broken: broken.map((b) => ({ id: b.type, x: b.x, y: b.y, z: b.z, drop: b.type })) }); }
         } else if (!want && c.extended) {
           c.extended = false;
-          let pulled = null;
+          let pulled = null, pulledCount = 0, blocker = null, broken = [];
           if (c.sticky) { const d = RS_DIRS[c.facing] || RS_DIRS.east;
             const b = rsGet(world, c.x + d[0] * 2, c.y + d[1] * 2, c.z + d[2] * 2);
             // Glazed terracotta, immovable and fragile blocks stay.
+            // Slime or honey pulls its whole structure back; if the
+            // structure cannot move, the piston retracts empty.
             if (b && pistonCanPull(b.type, b)) {
-              world.cells.delete(blockKey(b.x, b.y, b.z));
-              b.x -= d[0]; b.y -= d[1]; b.z -= d[2];
-              world.cells.set(blockKey(b.x, b.y, b.z), b); pulled = b.type; } }
-          events.push({ type: 'piston-retract', pulled });
+              const back = [-d[0], -d[1], -d[2]];
+              const structure = pistonStructure(world, b, back,
+                { pull: true, exclude: c });
+              if (structure.ok) {
+                const done = applyPistonStructure(world, structure, back);
+                pulled = b.type; pulledCount = done.moved;
+                broken = done.broken.map((x) => ({ id: x.type, x: x.x,
+                  y: x.y, z: x.z, drop: x.type }));
+              } else blocker = structure.blocker;
+            } }
+          events.push({ type: 'piston-retract', pulled, pulledCount,
+            blocker, broken });
         }
       }
       if (c.type === 'hopper') {
