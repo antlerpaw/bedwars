@@ -1,4 +1,4 @@
-// PawCraft 0.23.0
+// PawCraft 0.36.0
 // Common Minecraft clone framework for Antler & Paw derived games.
 // Hand coded, no dependencies, no copied Minecraft assets, textures or code.
 // Mechanics follow the public wiki descriptions linked in README.md.
@@ -11,7 +11,7 @@
 //   40      offhand
 // A stack is { id, count, tier? }. An empty slot is null.
 
-export const PAWCRAFT_VERSION = '0.23.0';
+export const PAWCRAFT_VERSION = '0.72.0';
 
 export const HOTBAR_START = 0;
 export const HOTBAR_SIZE = 9;
@@ -1204,6 +1204,7 @@ export const FUEL_SECONDS = {
   planks: 15,
   stick: 5,
   lava_bucket: 1000,
+  fletching_table: 15, // smelts 1.5 items, wiki Fletching Table
 };
 
 export function smeltRecipeFor(id, recipes = SMELT_RECIPES) {
@@ -1630,6 +1631,6802 @@ export function enchantingOffers(level, bookshelves = 15, rng = Math.random) {
   return offers.map((required, i) => ({ slot: i + 1, requiredLevel: Math.min(30, required),
     costLevels: i + 1, lapis: i + 1, available: level >= Math.min(30, required) }));
 }
+// Anvil use (wiki Anvil mechanics, Java model): rename, repair with
+// material units, or combine a same-id sacrifice, keeping enchantments.
+// Prior work penalty is 2^uses - 1 (0, 1, 3, 7, 15, 31) and both items'
+// penalties are charged. Rename alone costs 1 + penalty capped at 39
+// and adds no use; every other job sets uses to max(both) + 1. A job
+// costing 40+ levels is refused as too expensive outside creative.
+// Each material unit restores floor(25% of max durability) for 1 level,
+// combining adds both remaining durabilities plus floor(12% of max)
+// for 2 levels, and each completed job has a 12% chance to degrade the
+// anvil one stage (anvil, chipped, damaged, then destroyed). Names cap
+// at 50 chars. Enchantment merge: higher level wins, equal levels go
+// one up (opts.enchantmentMax caps per id); a game may price brought-in
+// enchantments via opts.enchantmentCost(id, level, sacrifice).
+export const ANVIL_MAX_COST = 39;
+export const ANVIL_DEGRADE_CHANCE = 0.12;
+export const ANVIL_REPAIR_FRACTION = 0.25;
+export const ANVIL_COMBINE_BONUS = 0.12;
+export const ANVIL_RENAME_MAX = 50;
+export const ANVIL_STAGES_USE = ['anvil', 'chipped_anvil', 'damaged_anvil'];
+// Repair material by item id prefix (wiki Repair material page).
+export const REPAIR_MATERIALS = {
+  wooden: ['oak_planks', 'spruce_planks', 'birch_planks', 'jungle_planks',
+    'acacia_planks', 'dark_oak_planks', 'mangrove_planks', 'cherry_planks',
+    'bamboo_planks', 'crimson_planks', 'warped_planks', 'planks'],
+  stone: ['cobblestone', 'cobbled_deepslate', 'blackstone'],
+  iron: ['iron_ingot'], chainmail: ['iron_ingot'], gold: ['gold_ingot'],
+  golden: ['gold_ingot'], diamond: ['diamond'],
+  netherite: ['netherite_ingot'], leather: ['leather'],
+  turtle: ['scute'], elytra: ['phantom_membrane'], shield: ['planks',
+    'oak_planks', 'spruce_planks', 'birch_planks', 'jungle_planks',
+    'acacia_planks', 'dark_oak_planks', 'mangrove_planks', 'cherry_planks',
+    'bamboo_planks', 'crimson_planks', 'warped_planks'],
+};
+export function repairMaterialsFor(id) {
+  const s = String(id || '').toLowerCase();
+  if (REPAIR_MATERIALS[s]) return REPAIR_MATERIALS[s];
+  const prefix = s.split(/[_:-]/)[0];
+  return REPAIR_MATERIALS[prefix] || null;
+}
+export function anvilUsesOf(stack) {
+  if (!stack) return 0;
+  if (Number.isFinite(stack.anvilUses)) return Math.max(0, stack.anvilUses | 0);
+  // Derive from a stored repairCost penalty when uses were not kept.
+  const c = stack.repairCost;
+  return Number.isFinite(c) && c > 0 ? Math.round(Math.log2(c + 1)) : 0;
+}
+export function priorWorkPenalty(stackOrUses) {
+  const uses = typeof stackOrUses === 'number'
+    ? Math.max(0, stackOrUses | 0) : anvilUsesOf(stackOrUses);
+  return 2 ** uses - 1;
+}
+function enchantMap(e) {
+  const out = {};
+  if (Array.isArray(e)) {
+    for (const x of e) if (x?.id) out[x.id] = x.level ?? 1;
+  } else if (e && typeof e === 'object') {
+    for (const [k, v] of Object.entries(e))
+      out[k] = typeof v === 'number' ? v : (v?.level ?? 1);
+  }
+  return out;
+}
+export function anvilUse(target, opts = {}) {
+  const fail = (reason, extra = {}) => ({ ok: false, reason, cost: 0,
+    target: target ?? null, ...extra });
+  if (!target?.id) return fail('no-target');
+  const max = opts.maxDurability ?? target.maxDurability ??
+    TOOL_TIERS[target.tier]?.durability ?? 0;
+  const damage = Math.max(0, target.damage || 0);
+  const sacrifice = opts.sacrifice || null;
+  if (sacrifice && sacrifice.id !== target.id) return fail('wrong-sacrifice');
+  const material = opts.material || null;
+  const materialCount = Math.max(0,
+    opts.materialCount ?? material?.count ?? 0) | 0;
+  if (material?.id && materialCount > 0) {
+    const allowed = repairMaterialsFor(target.id);
+    if (allowed && !allowed.includes(String(material.id).toLowerCase()))
+      return fail('wrong-material', { allowed: [...allowed] });
+  }
+  const nameGiven = opts.name !== undefined && opts.name !== null;
+  const newName = nameGiven
+    ? String(opts.name).slice(0, ANVIL_RENAME_MAX) : undefined;
+  const renaming = nameGiven && newName !== (target.name || '');
+  let unitsUsed = 0, restored = 0;
+  if (!sacrifice && materialCount > 0 && max > 0 && damage > 0) {
+    const perUnit = Math.max(1, Math.floor(max * ANVIL_REPAIR_FRACTION));
+    unitsUsed = Math.min(materialCount, Math.ceil(damage / perUnit));
+    restored = Math.min(damage, unitsUsed * perUnit);
+  }
+  const combining = !!sacrifice;
+  if (!renaming && !unitsUsed && !combining) return fail('no-op');
+  let enchantCost = 0;
+  const merged = enchantMap(target.enchantments);
+  if (combining) {
+    for (const [id, level] of Object.entries(enchantMap(sacrifice.enchantments))) {
+      if (typeof opts.enchantmentCost === 'function')
+        enchantCost += Math.max(0, opts.enchantmentCost(id, level, sacrifice) | 0);
+      const cur = merged[id] || 0;
+      const cap = opts.enchantmentMax?.[id];
+      merged[id] = cur === level
+        ? (cap != null ? Math.min(cap, level + 1) : level + 1)
+        : Math.max(cur, level);
+    }
+  }
+  const renameOnly = renaming && !unitsUsed && !combining;
+  const base = (renaming ? 1 : 0) + unitsUsed + (combining ? 2 : 0) + enchantCost;
+  let cost = base + priorWorkPenalty(target) +
+    (combining ? priorWorkPenalty(sacrifice) : 0);
+  if (renameOnly) cost = Math.min(ANVIL_MAX_COST, cost);
+  if (cost > ANVIL_MAX_COST && !opts.creative)
+    return fail('too-expensive', { cost });
+  // Apply only after every refusal check, so failures never mutate.
+  if (renaming) { if (newName) target.name = newName; else delete target.name; }
+  if (unitsUsed) target.damage = damage - restored;
+  if (combining && max > 0) {
+    const left = (max - damage) + Math.max(0, max - (sacrifice.damage || 0)) +
+      Math.floor(max * ANVIL_COMBINE_BONUS);
+    target.damage = Math.max(0, max - Math.min(max, left));
+    restored = damage - target.damage;
+  }
+  if (max > 0) target.maxDurability = max;
+  if (combining && Object.keys(merged).length) target.enchantments = merged;
+  if (!renameOnly) {
+    target.anvilUses = Math.max(anvilUsesOf(target),
+      combining ? anvilUsesOf(sacrifice) : 0) + 1;
+    target.repairCost = priorWorkPenalty(target.anvilUses);
+  }
+  const rng = opts.rng || Math.random;
+  const stage = Math.max(0, ANVIL_STAGES_USE.indexOf(opts.anvil || 'anvil'));
+  const degraded = rng() < ANVIL_DEGRADE_CHANCE;
+  const anvil = !degraded ? (opts.anvil || 'anvil')
+    : stage + 1 < ANVIL_STAGES_USE.length ? ANVIL_STAGES_USE[stage + 1] : null;
+  return { ok: true, cost, renameOnly, renamed: renaming, unitsUsed,
+    materialLeft: materialCount - unitsUsed, restored, combined: combining,
+    enchantments: combining ? merged : enchantMap(target.enchantments),
+    anvilUses: anvilUsesOf(target), repairCost: priorWorkPenalty(target),
+    anvil, degraded, anvilBroke: degraded && anvil === null, target };
+}
+// Grindstone use (wiki Grindstone page, Java model): one enchanted
+// item disenchants, two same-id items repair by combining. Removing
+// enchantments keeps curses, the custom name and the durability, an
+// enchanted book comes back as a plain book, and the prior work
+// penalty resets to 0. Combining adds both remaining durabilities
+// plus floor(5% of max), capped at max, strips non-curse
+// enchantments from both inputs and keeps the top item name and trim.
+// Experience refund is a uniform integer from ceil(half) to the sum
+// of the removed enchantments' minimum modified levels; a game may
+// price each one via opts.enchantmentXp(id, level, stack), otherwise
+// a small verified table and any minModified stored on the entry are
+// used. No output for a single item with nothing removable (plain or
+// curse-only, unbreakable included) or for two enchanted books.
+// Inputs are never mutated: the caller consumes them when it takes
+// the returned output, like taking the grindstone output slot.
+export const GRINDSTONE_REPAIR_BONUS = 0.05;
+export const GRINDSTONE_CURSES = ['binding_curse', 'vanishing_curse',
+  'curse_of_binding', 'curse_of_vanishing'];
+export function isCurseEnchantment(id) {
+  const s = String(id || '').toLowerCase();
+  return GRINDSTONE_CURSES.includes(s) || s.startsWith('curse_') ||
+    s.endsWith('_curse');
+}
+// Minimum modified levels verified against the wiki grindstone XP
+// ranges (Sharpness V 23-45, Efficiency V 21-41, Fortune III 17-33,
+// Mending 13-25, Unbreaking III 11-21). Other enchantments price via
+// opts.enchantmentXp or a minModified value stored on the entry.
+export const GRINDSTONE_XP_BASE = { 'sharpness:5': 45,
+  'efficiency:5': 41, 'fortune:3': 33, 'mending:1': 25,
+  'unbreaking:3': 21 };
+function grindstoneSplit(stack) {
+  const removed = [], curses = {};
+  const raw = stack?.enchantments;
+  const entries = Array.isArray(raw)
+    ? raw.filter((x) => x?.id).map((x) => [x.id, x])
+    : Object.entries(raw || {}).map(([id, v]) =>
+      [id, typeof v === 'number' ? { level: v } : (v || {})]);
+  for (const [id, v] of entries) {
+    const level = Math.max(1, v.level ?? 1);
+    if (isCurseEnchantment(id)) curses[id] = Math.max(curses[id] || 0, level);
+    else removed.push({ id, level,
+      minModified: Number.isFinite(v.minModified) ? v.minModified : null,
+      stack });
+  }
+  return { removed, curses };
+}
+export function grindstoneXp(removed = [], opts = {}) {
+  let base = 0;
+  for (const e of removed) {
+    const priced = typeof opts.enchantmentXp === 'function'
+      ? opts.enchantmentXp(e.id, e.level, e.stack) : null;
+    const value = Number.isFinite(priced) ? priced
+      : Number.isFinite(e.minModified) ? e.minModified
+      : GRINDSTONE_XP_BASE[e.id + ':' + e.level] || 0;
+    base += Math.max(0, Math.floor(value));
+  }
+  const min = Math.ceil(base / 2), max = base;
+  const rng = opts.rng || Math.random;
+  const xp = base === 0 ? 0
+    : min + Math.min(max - min, Math.floor(rng() * (max - min + 1)));
+  return { base, min, max, xp };
+}
+export function grindstoneUse(top, opts = {}) {
+  const fail = (reason) => ({ ok: false, reason, cost: 0, xp: 0,
+    output: null, removed: [], keptCurses: {} });
+  if (!top?.id) return fail('no-input');
+  const second = opts.second || opts.bottom || null;
+  if (second && second.id !== top.id) return fail('wrong-second');
+  if (second && top.id === 'enchanted_book') return fail('two-books');
+  const a = grindstoneSplit(top);
+  const b = second ? grindstoneSplit(second)
+    : { removed: [], curses: {} };
+  const removed = [...a.removed, ...b.removed];
+  const max = opts.maxDurability ?? top.maxDurability ??
+    TOOL_TIERS[top.tier]?.durability ?? 0;
+  const damageOf = (st) => Math.max(0, Math.min(max, st.damage || 0));
+  const repairing = !!second && max > 0 &&
+    (damageOf(top) > 0 || damageOf(second) > 0);
+  if (!removed.length && !repairing) return fail('no-output');
+  const output = { ...top, count: 1 };
+  if (top.id === 'enchanted_book') output.id = 'book';
+  const keptCurses = { ...a.curses };
+  for (const [id, level] of Object.entries(b.curses))
+    keptCurses[id] = Math.max(keptCurses[id] || 0, level);
+  if (Object.keys(keptCurses).length) output.enchantments = keptCurses;
+  else delete output.enchantments;
+  let bonus = 0, restored = 0;
+  if (repairing) {
+    bonus = Math.floor(max * GRINDSTONE_REPAIR_BONUS);
+    const left = Math.min(max,
+      (max - damageOf(top)) + (max - damageOf(second)) + bonus);
+    output.damage = max - left;
+    output.maxDurability = max;
+    restored = damageOf(top) - output.damage;
+  }
+  output.anvilUses = 0;
+  output.repairCost = 0;
+  const refund = grindstoneXp(removed, opts);
+  return { ok: true, cost: 0, output, removed: removed.map(
+      ({ id, level }) => ({ id, level })),
+    keptCurses, repaired: repairing, bonus, restored,
+    xp: refund.xp, xpMin: refund.min, xpMax: refund.max,
+    xpBase: refund.base };
+}
+// Smithing table use (wiki Smithing Table and Netherite Upgrade
+// pages, Java model): three slots, template + base + addition, no
+// experience cost, every input is consumed by one when the output is
+// taken (inputs here are never mutated, like grindstoneUse). The
+// netherite upgrade template turns one diamond tool, weapon or armor
+// piece plus one netherite ingot into its netherite version, keeping
+// enchantments, custom name, trim, prior work penalty and the number
+// of durability points lost (not the remaining durability), so the
+// bigger netherite max durability is the only durability gain. A trim
+// template stamps its pattern onto one armor piece in the addition
+// material colour, keeping everything else; stamping the exact trim
+// already present gives no output. Trimming is cosmetic only.
+export const SMITHING_NETHERITE_TEMPLATE =
+  'netherite_upgrade_smithing_template';
+export const NETHERITE_UPGRADES = {
+  diamond_sword: 'netherite_sword', diamond_pickaxe: 'netherite_pickaxe',
+  diamond_axe: 'netherite_axe', diamond_shovel: 'netherite_shovel',
+  diamond_hoe: 'netherite_hoe', diamond_helmet: 'netherite_helmet',
+  diamond_chestplate: 'netherite_chestplate',
+  diamond_leggings: 'netherite_leggings',
+  diamond_boots: 'netherite_boots',
+};
+// Wiki max durability of the netherite results: tools and weapons
+// 2031, armor helmet 407, chestplate 592, leggings 555, boots 481.
+export const NETHERITE_MAX_DURABILITY = {
+  netherite_sword: 2031, netherite_pickaxe: 2031, netherite_axe: 2031,
+  netherite_shovel: 2031, netherite_hoe: 2031, netherite_helmet: 407,
+  netherite_chestplate: 592, netherite_leggings: 555,
+  netherite_boots: 481,
+};
+export const SMITHING_TRIM_PATTERNS = ['bolt', 'coast', 'dune', 'eye',
+  'flow', 'host', 'raiser', 'rib', 'sentry', 'shaper', 'silence',
+  'snout', 'spire', 'tide', 'vex', 'ward', 'wayfinder', 'wild'];
+// Addition item id to trim material name (wiki Armor Trim page).
+export const SMITHING_TRIM_MATERIALS = {
+  quartz: 'quartz', nether_quartz: 'quartz', iron_ingot: 'iron',
+  netherite_ingot: 'netherite', redstone: 'redstone',
+  copper_ingot: 'copper', gold_ingot: 'gold', emerald: 'emerald',
+  diamond: 'diamond', lapis_lazuli: 'lapis', amethyst_shard: 'amethyst',
+  resin_brick: 'resin',
+};
+// Template slot classification: { kind: 'netherite-upgrade' },
+// { kind: 'armor-trim', pattern }, or null for anything else. Real
+// ids end in _armor_trim_smithing_template; the shorter
+// _smithing_template ending is accepted for game-defined ids.
+export function smithingTemplateKind(template) {
+  const id = String(template?.id ?? template ?? '').toLowerCase();
+  if (id === SMITHING_NETHERITE_TEMPLATE)
+    return { kind: 'netherite-upgrade' };
+  const m = id.match(/^([a-z]+)_(?:armor_trim_)?smithing_template$/);
+  if (m && SMITHING_TRIM_PATTERNS.includes(m[1]))
+    return { kind: 'armor-trim', pattern: m[1] };
+  return null;
+}
+const isArmorPiece = (id) =>
+  /(helmet|chestplate|leggings|boots)$/.test(String(id || ''));
+export function smithingUse(template, base, addition, opts = {}) {
+  const fail = (reason, extra = {}) => ({ ok: false, reason, cost: 0,
+    output: null, consumed: { template: 0, base: 0, addition: 0 },
+    ...extra });
+  if (!template?.id) return fail('no-template');
+  if (!base?.id) return fail('no-base');
+  if (!addition?.id) return fail('no-addition');
+  const kind = smithingTemplateKind(template);
+  if (!kind) return fail('wrong-template');
+  if ((template.count ?? 1) < 1 || (base.count ?? 1) < 1 ||
+      (addition.count ?? 1) < 1) return fail('empty-slot');
+  const consumed = { template: 1, base: 1, addition: 1 };
+  if (kind.kind === 'netherite-upgrade') {
+    const upgraded = NETHERITE_UPGRADES[String(base.id).toLowerCase()];
+    if (!upgraded) return fail('wrong-base',
+      { allowed: Object.keys(NETHERITE_UPGRADES) });
+    if (String(addition.id).toLowerCase() !== 'netherite_ingot')
+      return fail('wrong-addition', { allowed: ['netherite_ingot'] });
+    const output = { ...base, id: upgraded, count: 1 };
+    if (base.tier) output.tier = 'netherite';
+    // Damage points lost carry over unchanged; only the max grows.
+    const max = opts.maxDurability ??
+      NETHERITE_MAX_DURABILITY[upgraded];
+    if (Number.isFinite(max) && max > 0) {
+      output.maxDurability = max;
+      if (Number.isFinite(output.damage))
+        output.damage = Math.max(0, Math.min(max, output.damage));
+    }
+    return { ok: true, cost: 0, mode: 'netherite-upgrade', output,
+      consumed };
+  }
+  // Armor trim: armor piece plus a trim material, cosmetic only.
+  if (!isArmorPiece(base.id)) return fail('wrong-base',
+    { allowed: ['helmet', 'chestplate', 'leggings', 'boots'] });
+  const material =
+    SMITHING_TRIM_MATERIALS[String(addition.id).toLowerCase()];
+  if (!material) return fail('wrong-addition',
+    { allowed: Object.keys(SMITHING_TRIM_MATERIALS) });
+  const trim = { pattern: kind.pattern, material };
+  if (base.trim?.pattern === trim.pattern &&
+      base.trim?.material === trim.material)
+    return fail('same-trim', { trim });
+  const output = { ...base, count: 1, trim };
+  return { ok: true, cost: 0, mode: 'armor-trim', output, trim,
+    consumed };
+}
+// Enchanting table use (wiki Enchanting mechanics page, Java model):
+// pick one of the three offers from enchantingOffers. Slot 1/2/3 costs
+// that many experience levels and that many lapis lazuli, and the
+// player level must reach the offer required level; creative needs
+// neither. The modified level is base + 1 + two rolls of
+// 0..floor(enchantability/4), scaled by a triangular 0.85..1.15 and
+// rounded, minimum 1. Candidates are game supplied entries
+// { id, level, weight?, minModified?, maxModified? } for the item:
+// treasure enchantments never come from the table, an entry only
+// enters the pool when the modified level is inside its window, and
+// overlapping windows for one id keep the highest level. One pick is
+// weighted (wiki weights ship in TABLE_ENCHANTMENT_WEIGHTS), then
+// extra picks repeat with (modified + 1) / 50 probability, removing
+// conflicts after each pick and halving the modified level (floor)
+// each time; the possible list itself is precomputed once. A book
+// that rolls several enchantments loses one at random and becomes an
+// enchanted book. An already enchanted item cannot use the table.
+// Inputs are never mutated: the caller spends costLevels and
+// lapisUsed and takes the output, like the other station uses.
+export const ENCHANTABILITY = { book: 1, bow: 1, crossbow: 1,
+  fishing_rod: 1, trident: 1, mace: 15, turtle_helmet: 9 };
+export const ENCHANTABILITY_BY_MATERIAL = {
+  stone: 5, diamond: 10, chainmail: 12, copper: 13, copper_armor: 8,
+  iron: 14, iron_armor: 9, wooden: 15, leather: 15, netherite: 15,
+  golden: 22, golden_armor: 25, gold: 22, gold_armor: 25,
+};
+export function enchantabilityFor(stackOrId) {
+  const id = String(stackOrId?.id ?? stackOrId ?? '').toLowerCase();
+  if (ENCHANTABILITY[id] != null) return ENCHANTABILITY[id];
+  const material = id.split('_')[0];
+  const armor = /(helmet|chestplate|leggings|boots)$/.test(id);
+  if (armor && ENCHANTABILITY_BY_MATERIAL[material + '_armor'] != null)
+    return ENCHANTABILITY_BY_MATERIAL[material + '_armor'];
+  return ENCHANTABILITY_BY_MATERIAL[material] ?? null;
+}
+export function modifiedEnchantLevel(baseLevel, enchantability,
+    rng = Math.random) {
+  const e = Math.max(0, Math.floor(enchantability || 0));
+  const roll = (n) => Math.min(n - 1, Math.floor(rng() * n));
+  const k = Math.max(1, Math.floor(baseLevel) || 1) + 1 +
+    roll(Math.floor(e / 4) + 1) + roll(Math.floor(e / 4) + 1);
+  const bonus = 1 + (rng() + rng() - 1) * 0.15;
+  return Math.max(1, Math.round(k * bonus));
+}
+// Wiki weights and maximum levels for table obtainable enchantments.
+export const TABLE_ENCHANTMENT_WEIGHTS = {
+  protection: 10, feather_falling: 5, fire_protection: 5,
+  projectile_protection: 5, aqua_affinity: 2, blast_protection: 2,
+  respiration: 2, depth_strider: 2, thorns: 1, sharpness: 10,
+  bane_of_arthropods: 5, knockback: 5, smite: 5, fire_aspect: 2,
+  looting: 2, sweeping_edge: 2, efficiency: 10, fortune: 2,
+  silk_touch: 1, power: 10, flame: 2, punch: 2, infinity: 1,
+  luck_of_the_sea: 2, lure: 2, loyalty: 5, impaling: 2, riptide: 2,
+  channeling: 1, piercing: 10, quick_charge: 5, multishot: 2,
+  density: 5, breach: 2, lunge: 5, unbreaking: 5,
+};
+export const TREASURE_ENCHANTMENTS = ['frost_walker', 'swift_sneak',
+  'binding_curse', 'curse_of_binding', 'soul_speed', 'wind_burst',
+  'mending', 'vanishing_curse', 'curse_of_vanishing'];
+export const ENCHANTMENT_CONFLICT_GROUPS = [
+  ['sharpness', 'smite', 'bane_of_arthropods', 'impaling', 'breach',
+    'density'],
+  ['protection', 'blast_protection', 'fire_protection',
+    'projectile_protection'],
+  ['silk_touch', 'fortune'],
+  ['depth_strider', 'frost_walker'],
+  ['mending', 'infinity'],
+  ['multishot', 'piercing'],
+];
+export function enchantmentsConflict(a, b) {
+  const x = String(a || '').toLowerCase(), y = String(b || '').toLowerCase();
+  if (x === y) return true;
+  if ((x === 'riptide' && ['loyalty', 'channeling'].includes(y)) ||
+      (y === 'riptide' && ['loyalty', 'channeling'].includes(x)))
+    return true;
+  return ENCHANTMENT_CONFLICT_GROUPS.some((g) =>
+    g.includes(x) && g.includes(y));
+}
+export function enchantingTableUse(item, opts = {}) {
+  const fail = (reason, extra = {}) => ({ ok: false, reason,
+    costLevels: 0, lapisUsed: 0, output: null, enchantments: {},
+    consumed: { item: 0, lapis: 0 }, ...extra });
+  if (!item?.id) return fail('no-item');
+  if ((item.count ?? 1) < 1) return fail('empty-slot');
+  const slot = opts.slot ?? opts.offer?.slot;
+  if (![1, 2, 3].includes(slot)) return fail('bad-slot');
+  const requiredLevel = opts.requiredLevel ?? opts.offer?.requiredLevel;
+  if (!Number.isFinite(requiredLevel)) return fail('no-offer');
+  if (Object.keys(enchantMap(item.enchantments)).length)
+    return fail('already-enchanted');
+  const enchantability = opts.enchantability ?? enchantabilityFor(item);
+  if (!Number.isFinite(enchantability)) return fail('not-enchantable');
+  const lapisStack = opts.lapis && typeof opts.lapis === 'object'
+    ? opts.lapis : null;
+  if (lapisStack && !['lapis_lazuli', 'lapis'].includes(
+      String(lapisStack.id || '').toLowerCase()))
+    return fail('wrong-lapis', { allowed: ['lapis_lazuli'] });
+  const lapisHave = Math.max(0,
+    lapisStack ? (lapisStack.count ?? 0) : (opts.lapis || 0)) | 0;
+  if (!opts.creative) {
+    if (Number.isFinite(opts.playerLevel) &&
+        opts.playerLevel < requiredLevel)
+      return fail('level-too-low', { requiredLevel });
+    if (lapisHave < slot) return fail('not-enough-lapis',
+      { lapisNeeded: slot });
+  }
+  const raw = (opts.candidates || []).filter((c) => c?.id &&
+    !TREASURE_ENCHANTMENTS.includes(String(c.id).toLowerCase()));
+  if (!raw.length) return fail('no-candidates');
+  const rng = opts.rng || Math.random;
+  const modifiedLevel = modifiedEnchantLevel(requiredLevel,
+    enchantability, rng);
+  // Step two: window filter, highest level per id wins the overlap.
+  const byId = new Map();
+  for (const c of raw) {
+    const id = String(c.id).toLowerCase();
+    const level = Math.max(1, Math.floor(c.level ?? 1));
+    if (Number.isFinite(c.minModified) && modifiedLevel < c.minModified)
+      continue;
+    if (Number.isFinite(c.maxModified) && modifiedLevel > c.maxModified)
+      continue;
+    const weight = Number.isFinite(c.weight) ? c.weight
+      : (TABLE_ENCHANTMENT_WEIGHTS[id] ?? 1);
+    if (!(weight > 0)) continue;
+    const prev = byId.get(id);
+    if (!prev || level > prev.level) byId.set(id, { id, level, weight });
+  }
+  let pool = [...byId.values()];
+  if (!pool.length) return fail('no-output', { modifiedLevel });
+  const pick = (list) => {
+    const total = list.reduce((a, c) => a + c.weight, 0);
+    let w = Math.min(total - 1, Math.floor(rng() * total));
+    for (const c of list) { w -= c.weight; if (w < 0) return c; }
+    return list[list.length - 1];
+  };
+  const chosen = [pick(pool)];
+  let m = modifiedLevel;
+  for (;;) {
+    if (rng() >= (m + 1) / 50) break;
+    pool = pool.filter((c) =>
+      !chosen.some((x) => enchantmentsConflict(x.id, c.id)));
+    if (!pool.length) break;
+    chosen.push(pick(pool));
+    m = Math.floor(m / 2);
+  }
+  // Books lose one random enchantment when several were generated.
+  if (String(item.id).toLowerCase() === 'book' && chosen.length > 1)
+    chosen.splice(Math.min(chosen.length - 1,
+      Math.floor(rng() * chosen.length)), 1);
+  const enchantments = {};
+  for (const c of chosen) enchantments[c.id] = c.level;
+  const output = { ...item, count: 1, enchantments };
+  if (String(item.id).toLowerCase() === 'book')
+    output.id = 'enchanted_book';
+  const costLevels = opts.creative ? 0 : slot;
+  const lapisUsed = opts.creative ? 0 : slot;
+  return { ok: true, slot, requiredLevel, modifiedLevel,
+    enchantability, costLevels, lapisUsed, enchantments, output,
+    consumed: { item: 1, lapis: lapisUsed } };
+}
+// Cartography table use (wiki Map and Cartography Table pages, Java
+// model): a filled map plus one addition. Paper zooms out one scale
+// level (0..4, size 128 * 2^scale blocks, 2^scale blocks per pixel),
+// an empty map clones into two linked copies sharing the map id, and
+// a plain glass pane locks a fresh copy so it never updates again.
+// Locked maps cannot zoom out and stained glass panes do not lock.
+// Zooming and locking create a new map (opts.newMapId, else no id
+// yet for the game to assign), zooming wipes the drawing, cloning
+// keeps everything including the lock. No experience cost. Inputs
+// are never mutated: the caller consumes one map and one addition
+// when it takes the output, like the other station uses.
+export const MAP_BASE_SIZE = 128;
+export const MAP_MAX_SCALE = 4;
+export const CARTOGRAPHY_ADDITIONS = { paper: 'zoom-out',
+  empty_map: 'clone', glass_pane: 'lock' };
+export function mapScaleSize(scale) {
+  const k = Math.min(MAP_MAX_SCALE, Math.max(0, Math.floor(scale) || 0));
+  return MAP_BASE_SIZE * 2 ** k;
+}
+export function mapBlocksPerPixel(scale) {
+  const k = Math.min(MAP_MAX_SCALE, Math.max(0, Math.floor(scale) || 0));
+  return 2 ** k;
+}
+// Map centres snap to the scale grid so same-scale maps tile a wall:
+// centre = floor((pos + 64) / size) * size + size / 2 - 64 per axis.
+export function mapCenterFor(x, z, scale = 0) {
+  const size = mapScaleSize(scale);
+  const snap = (v) => Math.floor((v + 64) / size) * size + size / 2 - 64;
+  return { x: snap(x || 0), z: snap(z || 0) };
+}
+function cloneMapStack(map, count) {
+  const out = { ...map, count };
+  if (map.center) out.center = { ...map.center };
+  if (Array.isArray(map.markers))
+    out.markers = map.markers.map((m) => ({ ...m }));
+  return out;
+}
+export function cartographyOperations(map) {
+  if (!map?.id || !['filled_map', 'map'].includes(
+      String(map.id).toLowerCase()) || (map.count ?? 1) < 1) return [];
+  const scale = Math.min(MAP_MAX_SCALE,
+    Math.max(0, Math.floor(map.scale) || 0));
+  const ops = [{ operation: 'clone', addition: 'empty_map',
+    outputCount: 2 }];
+  if (!map.locked && scale < MAP_MAX_SCALE)
+    ops.push({ operation: 'zoom-out', addition: 'paper',
+      scale: scale + 1, size: mapScaleSize(scale + 1) });
+  if (!map.locked)
+    ops.push({ operation: 'lock', addition: 'glass_pane' });
+  return ops;
+}
+export function cartographyUse(map, addition, opts = {}) {
+  const fail = (reason, extra = {}) => ({ ok: false, reason,
+    operation: null, output: null, costLevels: 0,
+    consumed: { map: 0, addition: 0 }, ...extra });
+  if (!map?.id) return fail('no-map');
+  if ((map.count ?? 1) < 1) return fail('empty-slot');
+  if (!['filled_map', 'map'].includes(String(map.id).toLowerCase()))
+    return fail('not-filled-map', { allowed: ['filled_map'] });
+  const addId = String(addition?.id ?? addition ?? '').toLowerCase();
+  if (!addId) return fail('no-addition',
+    { allowed: Object.keys(CARTOGRAPHY_ADDITIONS) });
+  if ((addition?.count ?? 1) < 1) return fail('empty-addition');
+  if (/_stained_glass_pane$/.test(addId))
+    return fail('stained-glass-pane',
+      { allowed: Object.keys(CARTOGRAPHY_ADDITIONS) });
+  const operation = CARTOGRAPHY_ADDITIONS[addId];
+  if (!operation) return fail('wrong-addition',
+    { allowed: Object.keys(CARTOGRAPHY_ADDITIONS) });
+  const scale = Math.min(MAP_MAX_SCALE,
+    Math.max(0, Math.floor(map.scale) || 0));
+  const done = (output, extra = {}) => ({ ok: true, operation,
+    output, costLevels: 0, consumed: { map: 1, addition: 1 },
+    ...extra });
+  if (operation === 'clone')
+    return done(cloneMapStack(map, 2), { scale,
+      size: mapScaleSize(scale) });
+  const fresh = cloneMapStack(map, 1);
+  if (opts.newMapId != null) fresh.mapId = opts.newMapId;
+  else delete fresh.mapId;
+  if (operation === 'lock') {
+    if (map.locked) return fail('already-locked');
+    fresh.locked = true;
+    return done(fresh, { scale, size: mapScaleSize(scale) });
+  }
+  // zoom-out
+  if (map.locked) return fail('locked');
+  if (scale >= MAP_MAX_SCALE) return fail('max-scale',
+    { scale, size: mapScaleSize(scale) });
+  fresh.scale = scale + 1;
+  fresh.explored = false; // the bigger map starts blank
+  delete fresh.pixels;
+  if (map.center) fresh.center = mapCenterFor(
+    map.center.x, map.center.z, scale + 1);
+  return done(fresh, { scale: scale + 1,
+    size: mapScaleSize(scale + 1) });
+}
+
+// Stonecutter use (wiki Stonecutter page, Java model): one stone-like
+// block in, one chosen cut out, no experience cost, exactly one input
+// consumed when the output is taken. Slabs come out two per block,
+// stairs, walls and chiseled or brick variants one per block, which
+// is why the stonecutter beats crafting for stairs (1:1 vs 6:4).
+// Inputs are never mutated, like the other station uses.
+const cut = (id, count = 1) => ({ id, count });
+export const STONECUTTER_RECIPES = {
+  stone: [cut('stone_slab', 2), cut('stone_stairs'), cut('stone_wall'),
+    cut('stone_bricks'), cut('chiseled_stone_bricks')],
+  cobblestone: [cut('cobblestone_slab', 2), cut('cobblestone_stairs'),
+    cut('cobblestone_wall')],
+  mossy_cobblestone: [cut('mossy_cobblestone_slab', 2),
+    cut('mossy_cobblestone_stairs'), cut('mossy_cobblestone_wall')],
+  stone_bricks: [cut('stone_brick_slab', 2), cut('stone_brick_stairs'),
+    cut('stone_brick_wall'), cut('chiseled_stone_bricks')],
+  mossy_stone_bricks: [cut('mossy_stone_brick_slab', 2),
+    cut('mossy_stone_brick_stairs'), cut('mossy_stone_brick_wall')],
+  granite: [cut('granite_slab', 2), cut('granite_stairs'),
+    cut('granite_wall'), cut('polished_granite')],
+  polished_granite: [cut('polished_granite_slab', 2),
+    cut('polished_granite_stairs')],
+  diorite: [cut('diorite_slab', 2), cut('diorite_stairs'),
+    cut('diorite_wall'), cut('polished_diorite')],
+  polished_diorite: [cut('polished_diorite_slab', 2),
+    cut('polished_diorite_stairs')],
+  andesite: [cut('andesite_slab', 2), cut('andesite_stairs'),
+    cut('andesite_wall'), cut('polished_andesite')],
+  polished_andesite: [cut('polished_andesite_slab', 2),
+    cut('polished_andesite_stairs')],
+  sandstone: [cut('sandstone_slab', 2), cut('sandstone_stairs'),
+    cut('sandstone_wall'), cut('cut_sandstone'),
+    cut('chiseled_sandstone')],
+  cut_sandstone: [cut('cut_sandstone_slab', 2)],
+  red_sandstone: [cut('red_sandstone_slab', 2),
+    cut('red_sandstone_stairs'), cut('red_sandstone_wall'),
+    cut('cut_red_sandstone'), cut('chiseled_red_sandstone')],
+  cut_red_sandstone: [cut('cut_red_sandstone_slab', 2)],
+  quartz_block: [cut('quartz_slab', 2), cut('quartz_stairs'),
+    cut('quartz_bricks'), cut('chiseled_quartz_block'),
+    cut('quartz_pillar')],
+  smooth_quartz: [cut('smooth_quartz_slab', 2),
+    cut('smooth_quartz_stairs')],
+  nether_bricks: [cut('nether_brick_slab', 2),
+    cut('nether_brick_stairs'), cut('nether_brick_wall'),
+    cut('chiseled_nether_bricks')],
+  red_nether_bricks: [cut('red_nether_brick_slab', 2),
+    cut('red_nether_brick_stairs'), cut('red_nether_brick_wall')],
+  blackstone: [cut('blackstone_slab', 2), cut('blackstone_stairs'),
+    cut('blackstone_wall'), cut('polished_blackstone')],
+  polished_blackstone: [cut('polished_blackstone_slab', 2),
+    cut('polished_blackstone_stairs'), cut('polished_blackstone_wall'),
+    cut('polished_blackstone_bricks'),
+    cut('chiseled_polished_blackstone')],
+  polished_blackstone_bricks: [cut('polished_blackstone_brick_slab', 2),
+    cut('polished_blackstone_brick_stairs'),
+    cut('polished_blackstone_brick_wall')],
+  deepslate: [cut('cobbled_deepslate_slab', 2),
+    cut('cobbled_deepslate_stairs'), cut('cobbled_deepslate_wall'),
+    cut('polished_deepslate'), cut('deepslate_bricks'),
+    cut('deepslate_tiles')],
+  cobbled_deepslate: [cut('cobbled_deepslate_slab', 2),
+    cut('cobbled_deepslate_stairs'), cut('cobbled_deepslate_wall'),
+    cut('polished_deepslate'), cut('deepslate_bricks'),
+    cut('deepslate_tiles')],
+  polished_deepslate: [cut('polished_deepslate_slab', 2),
+    cut('polished_deepslate_stairs'), cut('polished_deepslate_wall'),
+    cut('deepslate_bricks'), cut('deepslate_tiles')],
+  deepslate_bricks: [cut('deepslate_brick_slab', 2),
+    cut('deepslate_brick_stairs'), cut('deepslate_brick_wall'),
+    cut('cracked_deepslate_bricks'), cut('deepslate_tiles')],
+  deepslate_tiles: [cut('deepslate_tile_slab', 2),
+    cut('deepslate_tile_stairs'), cut('deepslate_tile_wall'),
+    cut('cracked_deepslate_tiles')],
+  end_stone_bricks: [cut('end_stone_brick_slab', 2),
+    cut('end_stone_brick_stairs'), cut('end_stone_brick_wall')],
+  prismarine: [cut('prismarine_slab', 2), cut('prismarine_stairs'),
+    cut('prismarine_wall')],
+  prismarine_bricks: [cut('prismarine_brick_slab', 2),
+    cut('prismarine_brick_stairs')],
+  dark_prismarine: [cut('dark_prismarine_slab', 2),
+    cut('dark_prismarine_stairs')],
+  purpur_block: [cut('purpur_slab', 2), cut('purpur_stairs'),
+    cut('purpur_pillar')],
+  brick: [cut('brick_slab', 2), cut('brick_stairs'), cut('brick_wall')],
+  mud_bricks: [cut('mud_brick_slab', 2), cut('mud_brick_stairs'),
+    cut('mud_brick_wall')],
+  tuff: [cut('tuff_slab', 2), cut('tuff_stairs'), cut('tuff_wall'),
+    cut('polished_tuff'), cut('tuff_bricks'), cut('chiseled_tuff')],
+  polished_tuff: [cut('polished_tuff_slab', 2),
+    cut('polished_tuff_stairs'), cut('polished_tuff_wall'),
+    cut('tuff_bricks')],
+  tuff_bricks: [cut('tuff_brick_slab', 2), cut('tuff_brick_stairs'),
+    cut('tuff_brick_wall'), cut('chiseled_tuff_bricks')],
+};
+export function stonecutterOutputs(input) {
+  const id = String(input?.id ?? input ?? '').toLowerCase();
+  if ((input?.count ?? 1) < 1) return [];
+  return (STONECUTTER_RECIPES[id] ?? []).map((o) => ({ ...o }));
+}
+export function stonecutterUse(input, outputId) {
+  const fail = (reason, extra = {}) => ({ ok: false, reason,
+    output: null, costLevels: 0, consumed: { input: 0 }, ...extra });
+  if (!input?.id) return fail('no-input');
+  if ((input.count ?? 1) < 1) return fail('empty-slot');
+  const outputs = stonecutterOutputs(input);
+  if (!outputs.length) return fail('not-cuttable',
+    { allowed: Object.keys(STONECUTTER_RECIPES) });
+  const want = String(outputId?.id ?? outputId ?? '').toLowerCase();
+  if (!want) return fail('no-output-chosen', { outputs });
+  const found = outputs.find((o) => o.id === want);
+  if (!found) return fail('wrong-output', { outputs });
+  return { ok: true, output: { ...found }, outputs, costLevels: 0,
+    consumed: { input: 1 } };
+}
+// Loom use (wiki Loom and Banner Pattern pages, Java model): a banner
+// plus one dye plus a chosen pattern adds one layer in the dye colour
+// on top of the layers before it, no experience cost, the banner and
+// one dye are consumed when the output is taken. The base colour is
+// the banner item itself and never changes in the loom. 32 of the 42
+// patterns need only a dye; 10 need their banner pattern item in the
+// third slot (field masoned and bordure indented joined them in
+// 1.21.2) and that item is never consumed. A loom applies at most 6
+// layers, the seventh is refused. Inputs are never mutated.
+export const BANNER_COLORS = ['white', 'orange', 'magenta',
+  'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray',
+  'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black'];
+export const LOOM_MAX_LAYERS = 6;
+export const LOOM_PATTERNS = {
+  stripe_bottom: null, stripe_top: null, stripe_left: null,
+  stripe_right: null, stripe_center: null, stripe_middle: null,
+  stripe_downright: null, stripe_downleft: null, small_stripes: null,
+  cross: null, straight_cross: null, diagonal_left: null,
+  diagonal_right: null, diagonal_up_left: null,
+  diagonal_up_right: null, half_vertical: null,
+  half_vertical_right: null, half_horizontal: null,
+  half_horizontal_bottom: null, square_bottom_left: null,
+  square_bottom_right: null, square_top_left: null,
+  square_top_right: null, triangle_bottom: null, triangle_top: null,
+  triangles_bottom: null, triangles_top: null, circle: null,
+  rhombus: null, border: null, gradient: null, gradient_up: null,
+  bricks: 'field_masoned_banner_pattern',
+  curly_border: 'bordure_indented_banner_pattern',
+  creeper: 'creeper_banner_pattern', skull: 'skull_banner_pattern',
+  flower: 'flower_banner_pattern', mojang: 'mojang_banner_pattern',
+  globe: 'globe_banner_pattern', piglin: 'piglin_banner_pattern',
+  flow: 'flow_banner_pattern', guster: 'guster_banner_pattern',
+};
+const loomLayers = (banner) => Array.isArray(banner?.patterns)
+  ? banner.patterns : [];
+export function loomPatterns(banner, patternItem = null) {
+  const id = String(banner?.id ?? '');
+  if (!BANNER_COLORS.some((c) => id === c + '_banner')) return [];
+  if ((banner.count ?? 1) < 1) return [];
+  if (loomLayers(banner).length >= LOOM_MAX_LAYERS) return [];
+  const item = String(patternItem?.id ?? patternItem ?? '');
+  return Object.entries(LOOM_PATTERNS)
+    .filter(([, need]) => !need || need === item)
+    .map(([pattern, need]) => ({ pattern, patternItem: need }));
+}
+export function loomUse(banner, dye, pattern, patternItem = null) {
+  const fail = (reason, extra = {}) => ({ ok: false, reason,
+    output: null, costLevels: 0,
+    consumed: { banner: 0, dye: 0, patternItem: 0 }, ...extra });
+  if (!banner?.id) return fail('no-banner');
+  if (!BANNER_COLORS.some((c) => banner.id === c + '_banner'))
+    return fail('not-banner');
+  if ((banner.count ?? 1) < 1) return fail('empty-slot');
+  const layers = loomLayers(banner);
+  if (layers.length >= LOOM_MAX_LAYERS)
+    return fail('max-layers', { layers: layers.length });
+  if (!dye?.id) return fail('no-dye');
+  const color = BANNER_COLORS.find((c) => dye.id === c + '_dye');
+  if (!color) return fail('not-dye');
+  if ((dye.count ?? 1) < 1) return fail('empty-slot');
+  const want = String(pattern?.pattern ?? pattern?.id ?? pattern ?? '')
+    .toLowerCase();
+  if (!want) return fail('no-pattern-chosen',
+    { patterns: loomPatterns(banner, patternItem) });
+  if (!(want in LOOM_PATTERNS)) return fail('unknown-pattern',
+    { patterns: loomPatterns(banner, patternItem) });
+  const need = LOOM_PATTERNS[want];
+  const item = String(patternItem?.id ?? patternItem ?? '');
+  if (need && !item) return fail('pattern-item-required',
+    { patternItem: need });
+  if (need && item !== need) return fail('wrong-pattern-item',
+    { patternItem: need });
+  const output = { ...banner, count: 1,
+    patterns: [...layers.map((l) => ({ ...l })),
+      { pattern: want, color }] };
+  return { ok: true, output, layer: { pattern: want, color },
+    layers: output.patterns.length, costLevels: 0,
+    consumed: { banner: 1, dye: 1, patternItem: 0 } };
+}
+// Composter use (wiki Composter page, Java model): feeding one
+// compostable item always consumes it, and adds one compost level
+// with the item chance in five tiers (30, 50, 65, 85, 100 percent).
+// The first item into an empty composter always adds level 1. At
+// level 7 no more items go in; after 20 ticks it becomes level 8,
+// ready, and using it collects exactly one bone meal and empties
+// it back to 0 (the held item is not consumed then). A comparator
+// reads the level itself, 0 empty to 8 ready. Meat, fish, bamboo,
+// dead bush, poisonous potato and chorus are not compostable.
+export const COMPOST_MAX_LEVEL = 7;
+export const COMPOST_READY_LEVEL = 8;
+export const COMPOST_READY_TICKS = 20;
+const compostTier = (chance, ids) =>
+  Object.fromEntries(ids.map((id) => [id, chance]));
+const WOODS = ['oak', 'spruce', 'birch', 'jungle', 'acacia',
+  'dark_oak', 'mangrove', 'cherry', 'pale_oak'];
+export const COMPOST_CHANCES = {
+  ...compostTier(0.3, ['beetroot_seeds', 'dried_kelp', 'glow_berries',
+    'short_grass', 'hanging_roots', 'mangrove_roots', 'kelp',
+    'moss_carpet', 'pink_petals', 'pitcher_pod', 'pumpkin_seeds',
+    'seagrass', 'small_dripleaf', 'sweet_berries', 'torchflower_seeds',
+    'wheat_seeds', 'azalea_leaves', 'flowering_azalea_leaves',
+    ...WOODS.flatMap((w) => [w + '_leaves', w + '_sapling'])]),
+  ...compostTier(0.5, ['cactus', 'dried_kelp_block', 'glow_lichen',
+    'melon_slice', 'nether_sprouts', 'sugar_cane', 'tall_grass',
+    'twisting_vines', 'vine', 'weeping_vines']),
+  ...compostTier(0.65, ['apple', 'azalea', 'beetroot', 'big_dripleaf',
+    'carrot', 'carved_pumpkin', 'cocoa_beans', 'crimson_fungus',
+    'crimson_roots', 'dandelion', 'poppy', 'blue_orchid', 'allium',
+    'azure_bluet', 'red_tulip', 'orange_tulip', 'white_tulip',
+    'pink_tulip', 'oxeye_daisy', 'cornflower', 'lily_of_the_valley',
+    'wither_rose', 'sunflower', 'lilac', 'rose_bush', 'peony',
+    'torchflower', 'pitcher_plant', 'fern', 'large_fern', 'lily_pad',
+    'melon', 'moss_block', 'brown_mushroom', 'red_mushroom',
+    'brown_mushroom_block', 'red_mushroom_block', 'mushroom_stem',
+    'nether_wart', 'potato', 'pumpkin', 'sea_pickle', 'shroomlight',
+    'spore_blossom', 'warped_fungus', 'warped_roots', 'wheat']),
+  ...compostTier(0.85, ['baked_potato', 'bread', 'cookie',
+    'flowering_azalea', 'hay_block', 'nether_wart_block',
+    'warped_wart_block']),
+  ...compostTier(1, ['cake', 'pumpkin_pie']),
+};
+// flowering azalea leaves sit in the 50 percent tier, not 30.
+COMPOST_CHANCES.flowering_azalea_leaves = 0.5;
+export function compostChance(item) {
+  const id = String(item?.id ?? item ?? '').toLowerCase();
+  if ((item?.count ?? 1) < 1) return 0;
+  return COMPOST_CHANCES[id] ?? 0;
+}
+export function compostItemsPerBoneMeal(item) {
+  const p = typeof item === 'number' ? item : compostChance(item);
+  return p > 0 ? 1 + 6 / p : Infinity;
+}
+export function createComposter(opts = {}) {
+  const level = Math.max(0, Math.min(COMPOST_READY_LEVEL,
+    Math.floor(opts.level ?? 0)));
+  return { level,
+    readyIn: level === COMPOST_MAX_LEVEL
+      ? (opts.readyIn ?? COMPOST_READY_TICKS) : 0 };
+}
+export function composterSignal(state) {
+  return Math.max(0, Math.min(COMPOST_READY_LEVEL,
+    Math.floor(state?.level ?? 0)));
+}
+export function tickComposter(state, ticks = 1) {
+  if (!state || state.level !== COMPOST_MAX_LEVEL)
+    return { state, ready: state?.level === COMPOST_READY_LEVEL };
+  state.readyIn = Math.max(0,
+    (state.readyIn ?? COMPOST_READY_TICKS) - ticks);
+  if (state.readyIn <= 0) state.level = COMPOST_READY_LEVEL;
+  return { state, ready: state.level === COMPOST_READY_LEVEL };
+}
+export function composterUse(state, item = null, rng = Math.random) {
+  const fail = (reason) => ({ ok: false, reason, output: null,
+    level: state?.level ?? 0, signal: composterSignal(state),
+    consumed: { item: 0 }, added: false });
+  if (!state) return fail('no-composter');
+  if (state.level >= COMPOST_READY_LEVEL) {
+    state.level = 0; state.readyIn = 0;
+    return { ok: true, output: { id: 'bone_meal', count: 1 },
+      level: 0, signal: 0, consumed: { item: 0 }, added: false,
+      collected: true };
+  }
+  if (state.level >= COMPOST_MAX_LEVEL) return fail('full-not-ready');
+  if (!item?.id) return fail('no-item');
+  if ((item.count ?? 1) < 1) return fail('empty-slot');
+  const chance = compostChance(item);
+  if (!chance) return fail('not-compostable');
+  const added = state.level === 0 || rng() < chance;
+  if (added) {
+    state.level += 1;
+    if (state.level === COMPOST_MAX_LEVEL)
+      state.readyIn = COMPOST_READY_TICKS;
+  }
+  return { ok: true, output: null, level: state.level,
+    signal: composterSignal(state), consumed: { item: 1 }, added,
+    chance, collected: false };
+}
+// Campfire cooking (wiki Campfire page, Java model): up to 4 food
+// items sit on the fire and cook at the same time, 600 ticks (30 s)
+// each, no fuel of any kind (furnace 10 s, smoker 5 s, one item).
+// Only the 9 campfire foods cook: raw beef, chicken, rabbit,
+// porkchop, mutton, cod and salmon, potato and kelp. Finished
+// items pop off with their cooking XP (0.35, kelp 0.1). Food can
+// be placed on an unlit campfire too; while unlit the cooking
+// progress counts back down at 2 ticks per tick, never below 0.
+// Lit by default when placed, light 15 (soul campfire 10), smoke
+// rises 10 blocks, 24 with a hay bale below (signal fire). Flint
+// and steel or a fire charge lights it, a shovel or water puts it
+// out. Breaking it drops the food still on it plus 2 charcoal,
+// or the campfire itself with Silk Touch. No hopper loading.
+export const CAMPFIRE_SLOTS = 4;
+export const CAMPFIRE_COOK_TICKS = 600;
+export const CAMPFIRE_LIGHT = 15;
+export const SOUL_CAMPFIRE_LIGHT = 10;
+export const CAMPFIRE_SMOKE_HEIGHT = 10;
+export const CAMPFIRE_SIGNAL_SMOKE_HEIGHT = 24;
+export const CAMPFIRE_RECIPES = {
+  beef: { output: 'cooked_beef', xp: 0.35 },
+  chicken: { output: 'cooked_chicken', xp: 0.35 },
+  rabbit: { output: 'cooked_rabbit', xp: 0.35 },
+  porkchop: { output: 'cooked_porkchop', xp: 0.35 },
+  mutton: { output: 'cooked_mutton', xp: 0.35 },
+  cod: { output: 'cooked_cod', xp: 0.35 },
+  salmon: { output: 'cooked_salmon', xp: 0.35 },
+  potato: { output: 'baked_potato', xp: 0.35 },
+  kelp: { output: 'dried_kelp', xp: 0.1 },
+};
+const campfireId = (item) =>
+  String(item?.id ?? item ?? '').toLowerCase().replace(/^raw_/, '');
+export function campfireRecipeFor(item) {
+  if ((item?.count ?? 1) < 1) return null;
+  return CAMPFIRE_RECIPES[campfireId(item)] ?? null;
+}
+export function createCampfire(opts = {}) {
+  return { lit: opts.lit ?? true, soul: !!opts.soul,
+    signal: !!(opts.signal ?? opts.hayBelow),
+    slots: Array.from({ length: CAMPFIRE_SLOTS }, () => null) };
+}
+export function campfireUse(state, item = null) {
+  const fail = (reason) => ({ ok: false, reason, slot: -1,
+    consumed: { item: 0 }, lit: !!state?.lit,
+    cooking: state?.slots?.filter(Boolean).length ?? 0 });
+  if (!state) return fail('no-campfire');
+  if (!item?.id) return fail('no-item');
+  if ((item.count ?? 1) < 1) return fail('empty-slot');
+  const recipe = campfireRecipeFor(item);
+  if (!recipe) return fail('not-campfire-food');
+  const slot = state.slots.findIndex((s) => !s);
+  if (slot < 0) return fail('full');
+  state.slots[slot] = { id: campfireId(item), progress: 0,
+    total: CAMPFIRE_COOK_TICKS, output: recipe.output, xp: recipe.xp };
+  return { ok: true, slot, consumed: { item: 1 }, lit: state.lit,
+    cooking: state.slots.filter(Boolean).length,
+    output: recipe.output, ticks: CAMPFIRE_COOK_TICKS };
+}
+export function tickCampfire(state, ticks = 1) {
+  const done = [];
+  if (!state) return { state, done, xp: 0 };
+  const n = Math.max(0, Math.floor(ticks));
+  state.slots.forEach((s, slot) => {
+    if (!s) return;
+    if (state.lit) {
+      s.progress += n;
+      if (s.progress >= s.total) {
+        done.push({ id: s.output, count: 1, xp: s.xp, slot });
+        state.slots[slot] = null;
+      }
+    } else {
+      s.progress = Math.max(0, s.progress - 2 * n);
+    }
+  });
+  return { state, done,
+    xp: done.reduce((a, d) => a + d.xp, 0),
+    cooking: state.slots.filter(Boolean).length };
+}
+export function campfireLight(state, item = null) {
+  const id = String(item?.id ?? item ?? '').toLowerCase();
+  if (!state) return { ok: false, reason: 'no-campfire', consumed: { item: 0 } };
+  if (state.lit) return { ok: false, reason: 'already-lit', consumed: { item: 0 } };
+  if (id !== 'flint_and_steel' && id !== 'fire_charge')
+    return { ok: false, reason: 'cannot-light', consumed: { item: 0 } };
+  state.lit = true;
+  return { ok: true, lit: true,
+    consumed: { item: id === 'fire_charge' ? 1 : 0 } };
+}
+export function campfireExtinguish(state, item = null) {
+  const id = String(item?.id ?? item ?? '').toLowerCase();
+  if (!state) return { ok: false, reason: 'no-campfire', consumed: { item: 0 } };
+  if (!state.lit) return { ok: false, reason: 'not-lit', consumed: { item: 0 } };
+  const shovel = id.endsWith('_shovel') || id === 'shovel';
+  if (!shovel && id !== 'water' && id !== 'splash_water_bottle' &&
+      id !== 'water_bucket')
+    return { ok: false, reason: 'cannot-extinguish', consumed: { item: 0 } };
+  state.lit = false;
+  return { ok: true, lit: false,
+    consumed: { item: id === 'splash_water_bottle' ? 1 : 0 } };
+}
+export function campfireLightLevel(state) {
+  if (!state?.lit) return 0;
+  return state.soul ? SOUL_CAMPFIRE_LIGHT : CAMPFIRE_LIGHT;
+}
+export function campfireSmokeHeight(state) {
+  if (!state?.lit) return 0;
+  return state.signal ? CAMPFIRE_SIGNAL_SMOKE_HEIGHT
+    : CAMPFIRE_SMOKE_HEIGHT;
+}
+export function campfirePacifiesBees(state, distance, obstructed = false) {
+  return !!state?.lit && !obstructed && distance <= 5;
+}
+export function campfireBreak(state, opts = {}) {
+  const drops = (state?.slots ?? []).filter(Boolean)
+    .map((s) => ({ id: s.id, count: 1 }));
+  drops.push(opts.silkTouch
+    ? { id: state?.soul ? 'soul_campfire' : 'campfire', count: 1 }
+    : { id: 'charcoal', count: 2 });
+  if (state) state.slots = Array.from(
+    { length: CAMPFIRE_SLOTS }, () => null);
+  return { drops };
+}
+
+// Cauldron use (wiki Cauldron page, Java model; leatherworker job
+// site): holds water, lava or powder snow. Water and powder snow
+// have 3 levels, lava is always full and gives light 15. A filled
+// bucket fills it in one go (water also tops a part-full water
+// cauldron up to full) and hands back an empty bucket; an empty
+// bucket only scoops a completely full cauldron, never a part-full
+// one. A glass bottle takes 1 water level out as a water bottle, a
+// water bottle puts 1 level back in. Washing dyed leather armor,
+// wolf armor or a dyed shulker box removes the dye, washing a
+// banner removes only its top pattern layer; each wash costs
+// 1 water level and an undyed item is refused. Rain and pointed
+// dripstone water add 1 water level, snowfall 1 powder snow level,
+// dripstone lava fills an empty cauldron with lava; the caller
+// decides when a collect event happens. A burning entity doused in
+// water or powder snow costs 1 level, and powder snow left over
+// turns into water. Comparator signal is the level, 0 to 3, lava 3.
+// Bedrock dyed water and potion storage are not modelled.
+export const CAULDRON_MAX_LEVEL = 3;
+export const CAULDRON_CONTENTS = ['water', 'lava', 'powder_snow'];
+export const CAULDRON_LAVA_LIGHT = 15;
+const cauldronClamp = (state) => {
+  if (!CAULDRON_CONTENTS.includes(state.contents)) {
+    state.contents = null; state.level = 0;
+  } else if (state.contents === 'lava') state.level = 3;
+  else state.level = Math.max(0, Math.min(3,
+    Math.floor(state.level ?? 3)));
+  if (state.contents && state.level < 1) state.contents = null;
+  return state;
+};
+export function createCauldron(opts = {}) {
+  return cauldronClamp({ contents: opts.contents ?? null,
+    level: opts.level ?? (opts.contents ? 3 : 0) });
+}
+export function cauldronSignal(state) {
+  return state?.contents ? cauldronClamp(state).level : 0;
+}
+export function cauldronLightLevel(state) {
+  return state?.contents === 'lava' ? CAULDRON_LAVA_LIGHT : 0;
+}
+const CAULDRON_BUCKETS = { water_bucket: 'water',
+  lava_bucket: 'lava', powder_snow_bucket: 'powder_snow' };
+const CAULDRON_LEATHER = ['leather_helmet', 'leather_chestplate',
+  'leather_leggings', 'leather_boots', 'leather_horse_armor',
+  'wolf_armor'];
+export function cauldronWashable(item) {
+  const id = String(item?.id ?? item ?? '').toLowerCase();
+  if (CAULDRON_LEATHER.includes(id))
+    return (item?.dyed || item?.color != null) ? 'dye' : null;
+  if (id.endsWith('_shulker_box')) return 'dye';
+  if (id.endsWith('_banner') && (item?.patterns?.length ?? 0) > 0)
+    return 'banner-pattern';
+  return null;
+}
+export function cauldronUse(state, item = null) {
+  const view = () => ({ contents: state?.contents ?? null,
+    level: state?.contents ? state.level : 0,
+    signal: cauldronSignal(state) });
+  const fail = (reason) => ({ ok: false, reason,
+    consumed: { item: 0 }, output: null, ...view() });
+  const done = (output, consumed = 1, extra = {}) => ({ ok: true,
+    consumed: { item: consumed }, output, ...view(), ...extra });
+  if (!state) return fail('no-cauldron');
+  cauldronClamp(state);
+  const id = String(item?.id ?? item ?? '').toLowerCase();
+  if (!id) return fail('no-item');
+  if ((item?.count ?? 1) < 1) return fail('empty-slot');
+  const filled = CAULDRON_BUCKETS[id];
+  if (filled) {
+    const topUp = filled === 'water' && state.contents === 'water' &&
+      state.level < 3;
+    if (state.contents && !topUp) return fail('already-filled');
+    state.contents = filled; state.level = 3;
+    return done({ id: 'bucket', count: 1 });
+  }
+  if (id === 'bucket') {
+    if (!state.contents) return fail('empty');
+    if (state.level < 3) return fail('not-full');
+    const output = { id: state.contents + '_bucket', count: 1 };
+    state.contents = null; state.level = 0;
+    return done(output);
+  }
+  if (id === 'glass_bottle') {
+    if (state.contents !== 'water') return fail('no-water');
+    state.level -= 1; cauldronClamp(state);
+    return done({ id: 'water_bottle', count: 1 });
+  }
+  if (id === 'water_bottle') {
+    if (state.contents && state.contents !== 'water')
+      return fail('already-filled');
+    if (state.level >= 3) return fail('full');
+    state.contents = 'water'; state.level += 1;
+    return done({ id: 'glass_bottle', count: 1 });
+  }
+  const wash = cauldronWashable(item);
+  const washableShape = CAULDRON_LEATHER.includes(id) ||
+    id.endsWith('_shulker_box') || id === 'shulker_box' ||
+    id.endsWith('_banner');
+  if (washableShape) {
+    if (!wash) return fail(id.endsWith('_banner')
+      ? 'no-pattern' : 'not-dyed');
+    if (state.contents !== 'water') return fail('no-water');
+    state.level -= 1; cauldronClamp(state);
+    const output = { ...item, count: 1 };
+    if (wash === 'dye' && id.endsWith('_shulker_box'))
+      output.id = 'shulker_box';
+    delete output.dyed; delete output.color;
+    if (wash === 'banner-pattern')
+      output.patterns = item.patterns.slice(0, -1);
+    return done(output, 0, { washed: wash });
+  }
+  return fail('cannot-use');
+}
+export function cauldronCollect(state, source) {
+  const view = () => ({ contents: state?.contents ?? null,
+    level: state?.contents ? state.level : 0,
+    signal: cauldronSignal(state) });
+  if (!state) return { ok: false, reason: 'no-cauldron', ...view() };
+  cauldronClamp(state);
+  const kind = { rain: 'water', drip_water: 'water',
+    snow: 'powder_snow', drip_lava: 'lava' }[source];
+  if (!kind) return { ok: false, reason: 'bad-source', ...view() };
+  if (kind === 'lava') {
+    if (state.contents) return { ok: false,
+      reason: 'already-filled', ...view() };
+    state.contents = 'lava'; state.level = 3;
+  } else {
+    if (state.contents && state.contents !== kind)
+      return { ok: false, reason: 'already-filled', ...view() };
+    if (state.level >= 3) return { ok: false, reason: 'full',
+      ...view() };
+    state.contents = kind; state.level += 1;
+  }
+  return { ok: true, source, ...view() };
+}
+export function cauldronDouse(state) {
+  if (!state?.contents || state.contents === 'lava')
+    return { ok: false, extinguished: false,
+      contents: state?.contents ?? null, level: state?.level ?? 0 };
+  const was = state.contents;
+  state.level -= 1;
+  if (state.level < 1) { state.contents = null; state.level = 0; }
+  else if (was === 'powder_snow') state.contents = 'water';
+  return { ok: true, extinguished: true, contents: state.contents,
+    level: state.level, signal: cauldronSignal(state) };
+}
+export function cauldronBreak(state) {
+  if (state) { state.contents = null; state.level = 0; }
+  return { drops: [{ id: 'cauldron', count: 1 }] };
+}
+
+
+// Barrel use (wiki Barrel page, Java model; fisherman job site):
+// a 27 slot container like a single chest, but it never pairs into
+// a double container and it opens even with a solid block or a cat
+// sitting on top, where a chest lid is blocked. The lid side faces
+// any of the 6 directions on placement and the barrel can be
+// waterlogged. State is container shaped (slots plus size), so
+// containerAdd, containerRemove and the transfer helpers and
+// hoppers work on it directly. Opening tracks viewers and the open
+// lid state. A comparator reads container fullness: empty is 0,
+// otherwise 1 plus floor(14 times the average slot fullness),
+// fullness per slot being count over that item max stack. Breaking
+// spills every stack plus the barrel itself, keeping a custom name
+// on the dropped barrel, unlike a shulker box.
+export const BARREL_SIZE = 27;
+export const BARREL_FACINGS = ['down', 'up', 'north', 'south',
+  'east', 'west'];
+export function createBarrel(opts = {}) {
+  const facing = BARREL_FACINGS.includes(opts.facing)
+    ? opts.facing : 'up';
+  return { slots: new Array(BARREL_SIZE).fill(null),
+    size: BARREL_SIZE, facing, open: false, viewers: 0,
+    waterlogged: !!opts.waterlogged,
+    name: opts.name ? String(opts.name) : null };
+}
+export function barrelUse(state, opts = {}) {
+  if (!state) return { ok: false, reason: 'no-barrel', open: false,
+    viewers: 0, signal: 0 };
+  // Solid block above or a cat on top never blocks a barrel lid.
+  state.viewers = Math.max(0, state.viewers | 0) + 1;
+  state.open = true;
+  return { ok: true, open: true, viewers: state.viewers,
+    facing: state.facing, signal: barrelSignal(state),
+    blockedAbove: !!(opts.solidAbove || opts.catAbove) };
+}
+export function barrelClose(state) {
+  if (!state) return { ok: false, reason: 'no-barrel', open: false,
+    viewers: 0 };
+  state.viewers = Math.max(0, (state.viewers | 0) - 1);
+  state.open = state.viewers > 0;
+  return { ok: true, open: state.open, viewers: state.viewers,
+    signal: barrelSignal(state) };
+}
+export function barrelSignal(state, defs) {
+  const slots = state?.slots ?? [];
+  if (!slots.length) return 0;
+  let fullness = 0, any = false;
+  for (const s of slots) {
+    if (!s || !(s.count > 0)) continue;
+    any = true;
+    fullness += Math.min(1, s.count / maxStack(s.id, defs));
+  }
+  if (!any) return 0;
+  return 1 + Math.floor(14 * (fullness / slots.length));
+}
+export function barrelBreak(state) {
+  const drops = (state?.slots ?? []).filter(Boolean)
+    .map((s) => ({ ...s }));
+  const barrel = { id: 'barrel', count: 1 };
+  if (state?.name) barrel.name = state.name;
+  drops.push(barrel);
+  if (state) {
+    state.slots = new Array(BARREL_SIZE).fill(null);
+    state.open = false; state.viewers = 0;
+  }
+  return { drops };
+}
+
+// Lectern use (wiki Lectern page, Java model; librarian job site):
+// holds a single book and quill (writable_book) or written book
+// that many players can read at once; plain books and enchanted
+// books are refused. Placing consumes one book, using an occupied
+// lectern reads it, taking returns the book untouched. A book has
+// at most 100 pages in Java. Turning a page emits a full strength
+// redstone pulse for one game tick. A comparator reads the open
+// page: no book is 0, a one page book is 15, otherwise
+// floor(1 + 14 * (page - 1) / (pages - 1)), so page 1 is 1, the
+// last page is 15 and a 15 page book steps 1 per page. Facing is
+// one of the 4 horizontal directions. Breaking drops the book
+// first, then the lectern itself.
+export const LECTERN_BOOKS = ['writable_book', 'written_book'];
+export const LECTERN_MAX_PAGES = 100;
+export const LECTERN_FACINGS = ['north', 'south', 'east', 'west'];
+function lecternBook(item) {
+  const id = String(item?.id ?? item ?? '').toLowerCase();
+  if (!LECTERN_BOOKS.includes(id)) return null;
+  let pages;
+  if (Array.isArray(item.pages)) pages = item.pages.map(String);
+  else if (Number.isFinite(item.pageCount))
+    pages = Array.from({ length: item.pageCount },
+      (_, i) => 'page ' + (i + 1));
+  else pages = [String(item.text ?? '')];
+  pages = pages.slice(0, LECTERN_MAX_PAGES);
+  if (!pages.length) pages = [''];
+  const book = { ...item, id, count: 1, pages };
+  delete book.pageCount; delete book.text;
+  return book;
+}
+export function createLectern(opts = {}) {
+  const facing = LECTERN_FACINGS.includes(opts.facing)
+    ? opts.facing : 'north';
+  const book = opts.book ? lecternBook(opts.book) : null;
+  return { facing, book, page: book ? 1 : 0,
+    powered: false, pulseTicks: 0 };
+}
+export function lecternSignal(state) {
+  const pages = state?.book?.pages?.length ?? 0;
+  if (!pages) return 0;
+  if (pages === 1) return 15;
+  const page = Math.min(pages, Math.max(1, state.page | 0 || 1));
+  return Math.floor(1 + 14 * (page - 1) / (pages - 1));
+}
+const lecternView = (state) => ({ facing: state?.facing ?? null,
+  hasBook: !!state?.book, page: state?.book ? state.page : 0,
+  pages: state?.book?.pages?.length ?? 0,
+  signal: lecternSignal(state), powered: !!state?.powered });
+export function lecternUse(state, item = null) {
+  if (!state) return { ok: false, reason: 'no-lectern',
+    consumed: { item: 0 }, ...lecternView(state) };
+  if (state.book) return { ok: true, reading: true,
+    consumed: { item: 0 }, book: state.book,
+    text: state.book.pages[state.page - 1] ?? '',
+    ...lecternView(state) };
+  const id = String(item?.id ?? item ?? '').toLowerCase();
+  if (!id) return { ok: false, reason: 'no-book',
+    consumed: { item: 0 }, ...lecternView(state) };
+  if ((item?.count ?? 1) < 1) return { ok: false,
+    reason: 'empty-slot', consumed: { item: 0 },
+    ...lecternView(state) };
+  const book = lecternBook(item);
+  if (!book) return { ok: false, reason: 'cannot-hold',
+    consumed: { item: 0 }, ...lecternView(state) };
+  state.book = book; state.page = 1;
+  state.powered = false; state.pulseTicks = 0;
+  return { ok: true, placed: true, consumed: { item: 1 },
+    book, ...lecternView(state) };
+}
+export function lecternTurnPage(state, target) {
+  if (!state?.book) return { ok: false, reason: 'no-book',
+    turned: false, ...lecternView(state) };
+  const pages = state.book.pages.length;
+  const want = Number.isFinite(target?.page) ? target.page
+    : Number.isFinite(target?.delta) ? state.page + target.delta
+    : target;
+  const page = Math.min(pages, Math.max(1, Math.round(want) || 1));
+  const turned = page !== state.page;
+  state.page = page;
+  if (turned) { state.powered = true; state.pulseTicks = 1; }
+  return { ok: true, turned, pulse: turned ? 15 : 0,
+    text: state.book.pages[page - 1] ?? '', ...lecternView(state) };
+}
+export function tickLectern(state, ticks = 1) {
+  if (!state) return { ok: false, reason: 'no-lectern',
+    ...lecternView(state) };
+  state.pulseTicks = Math.max(0,
+    (state.pulseTicks | 0) - Math.max(0, ticks | 0));
+  state.powered = state.pulseTicks > 0;
+  return { ok: true, ...lecternView(state) };
+}
+export function lecternTake(state) {
+  if (!state?.book) return { ok: false, reason: 'no-book',
+    output: null, ...lecternView(state) };
+  const output = state.book;
+  state.book = null; state.page = 0;
+  state.powered = false; state.pulseTicks = 0;
+  return { ok: true, output, ...lecternView(state) };
+}
+export function lecternBreak(state) {
+  const drops = [];
+  if (state?.book) drops.push(state.book);
+  drops.push({ id: 'lectern', count: 1 });
+  if (state) {
+    state.book = null; state.page = 0;
+    state.powered = false; state.pulseTicks = 0;
+  }
+  return { drops };
+}
+
+// Note block use (wiki Note Block page, Java model): 25 notes from
+// F#3 (note 0) to F#5 (note 24), pitch 2^((note - 12) / 12).
+// Using it tunes one semitone up and plays the new note, wrapping
+// 24 back to 0. Attacking it or a redstone rising edge plays
+// without tuning; holding power does not retrigger. The instrument
+// comes from the block below, harp by default. A block directly
+// above silences it: tuning still happens, no sound is played.
+// Breaking drops the note block itself.
+export const NOTE_BLOCK_MAX = 24;
+export const NOTE_NAMES = ['F#3','G3','G#3','A3','A#3','B3','C4',
+  'C#4','D4','D#4','E4','F4','F#4','G4','G#4','A4','A#4','B4',
+  'C5','C#5','D5','D#5','E5','F5','F#5'];
+export const NOTE_INSTRUMENTS = {
+  sand: 'snare', red_sand: 'snare', gravel: 'snare',
+  glass: 'hat', stone: 'bass_drum', cobblestone: 'bass_drum',
+  bedrock: 'bass_drum', obsidian: 'bass_drum',
+  netherrack: 'bass_drum', gold_block: 'bell', clay: 'flute',
+  packed_ice: 'chime', blue_ice: 'chime', bone_block: 'xylophone',
+  iron_block: 'iron_xylophone', soul_sand: 'cow_bell',
+  soul_soil: 'cow_bell', pumpkin: 'didgeridoo',
+  carved_pumpkin: 'didgeridoo', emerald_block: 'bit',
+  hay_block: 'banjo', glowstone: 'pling',
+};
+export function noteBlockInstrument(below) {
+  const id = String(below?.id ?? below ?? '').toLowerCase();
+  if (NOTE_INSTRUMENTS[id]) return NOTE_INSTRUMENTS[id];
+  if (id.endsWith('_concrete_powder')) return 'snare';
+  if (id.endsWith('_stained_glass')) return 'hat';
+  if (id.endsWith('_wool')) return 'guitar';
+  if (/(^|_)(planks|log|wood|stem|hyphae)$/.test(id)) return 'bass';
+  if (id.endsWith('_stone') || id.endsWith('_bricks')
+    || id.endsWith('_deepslate')) return 'bass_drum';
+  return 'harp';
+}
+export function noteBlockPitch(note) {
+  const n = Math.min(NOTE_BLOCK_MAX, Math.max(0, note | 0));
+  return 2 ** ((n - 12) / 12);
+}
+export function createNoteBlock(opts = {}) {
+  const note = Number.isFinite(opts.note)
+    ? Math.min(NOTE_BLOCK_MAX, Math.max(0, Math.round(opts.note)))
+    : 0;
+  return { note, below: opts.below ?? null,
+    blockedAbove: !!opts.blockedAbove, powered: !!opts.powered,
+    plays: 0 };
+}
+const noteView = (state) => ({ note: state?.note ?? 0,
+  name: NOTE_NAMES[state?.note ?? 0],
+  pitch: noteBlockPitch(state?.note ?? 0),
+  instrument: noteBlockInstrument(state?.below),
+  blockedAbove: !!state?.blockedAbove,
+  powered: !!state?.powered, plays: state?.plays ?? 0 });
+function notePlay(state, opts) {
+  if (opts.below !== undefined) state.below = opts.below;
+  if (opts.blockedAbove !== undefined)
+    state.blockedAbove = !!opts.blockedAbove;
+  const played = !state.blockedAbove;
+  if (played) state.plays += 1;
+  return { ok: true, played,
+    reason: played ? null : 'blocked-above', ...noteView(state) };
+}
+export function noteBlockUse(state, opts = {}) {
+  if (!state) return { ok: false, reason: 'no-note-block',
+    played: false, ...noteView(state) };
+  state.note = (state.note + 1) % (NOTE_BLOCK_MAX + 1);
+  return { tuned: true, ...notePlay(state, opts) };
+}
+export function noteBlockPlay(state, opts = {}) {
+  if (!state) return { ok: false, reason: 'no-note-block',
+    played: false, ...noteView(state) };
+  return { tuned: false, ...notePlay(state, opts) };
+}
+export function noteBlockPower(state, powered, opts = {}) {
+  if (!state) return { ok: false, reason: 'no-note-block',
+    played: false, ...noteView(state) };
+  const rising = !!powered && !state.powered;
+  state.powered = !!powered;
+  if (!rising) return { ok: true, played: false, tuned: false,
+    reason: powered ? 'already-powered' : 'falling-edge',
+    ...noteView(state) };
+  return { tuned: false, ...notePlay(state, opts) };
+}
+export function noteBlockBreak(state) {
+  if (state) { state.powered = false; }
+  return { drops: [{ id: 'note_block', count: 1 }] };
+}
+
+// Jukebox use (wiki Jukebox page, Java model): holds one music
+// disc. Using it with a disc inserts and starts playing, using an
+// occupied jukebox ejects the disc and stops. Playback runs for
+// the disc length in ticks (20 per second), then stops with the
+// disc still inside. A comparator reads the disc: empty 0, each
+// disc its own strength 1 to 15 (13 is 1, cat 2, on to 5 at 15).
+// Breaking drops the disc first, then the jukebox.
+export const JUKEBOX_DISCS = {
+  music_disc_13: { signal: 1, seconds: 178 },
+  music_disc_cat: { signal: 2, seconds: 185 },
+  music_disc_blocks: { signal: 3, seconds: 345 },
+  music_disc_chirp: { signal: 4, seconds: 185 },
+  music_disc_far: { signal: 5, seconds: 174 },
+  music_disc_mall: { signal: 6, seconds: 197 },
+  music_disc_mellohi: { signal: 7, seconds: 96 },
+  music_disc_stal: { signal: 8, seconds: 150 },
+  music_disc_strad: { signal: 9, seconds: 188 },
+  music_disc_ward: { signal: 10, seconds: 251 },
+  music_disc_11: { signal: 11, seconds: 71 },
+  music_disc_wait: { signal: 12, seconds: 238 },
+  music_disc_pigstep: { signal: 13, seconds: 148 },
+  music_disc_otherside: { signal: 14, seconds: 195 },
+  music_disc_5: { signal: 15, seconds: 178 },
+  music_disc_relic: { signal: 15, seconds: 218 },
+  music_disc_creator: { signal: 15, seconds: 176 },
+  music_disc_creator_music_box: { signal: 15, seconds: 73 },
+  music_disc_precipice: { signal: 15, seconds: 298 },
+};
+export function jukeboxDiscInfo(id) {
+  return JUKEBOX_DISCS[String(id?.id ?? id ?? '').toLowerCase()]
+    ?? null;
+}
+export function createJukebox(opts = {}) {
+  const disc = jukeboxDiscInfo(opts.disc)
+    ? { id: String(opts.disc?.id ?? opts.disc).toLowerCase(),
+        count: 1 } : null;
+  return { disc, playing: false, ticksPlayed: 0, plays: 0 };
+}
+const jukeView = (state) => ({ disc: state?.disc ?? null,
+  playing: !!state?.playing, ticksPlayed: state?.ticksPlayed ?? 0,
+  plays: state?.plays ?? 0, signal: jukeboxSignal(state) });
+export function jukeboxSignal(state) {
+  return jukeboxDiscInfo(state?.disc)?.signal ?? 0;
+}
+export function jukeboxUse(state, item = null) {
+  if (!state) return { ok: false, reason: 'no-jukebox',
+    output: null, ...jukeView(state) };
+  if (state.disc) {
+    const output = state.disc;
+    state.disc = null; state.playing = false; state.ticksPlayed = 0;
+    return { ok: true, ejected: true, output, ...jukeView(state) };
+  }
+  if (!jukeboxDiscInfo(item)) return { ok: false,
+    reason: 'not-a-disc', output: null, ...jukeView(state) };
+  state.disc = { id: String(item?.id ?? item).toLowerCase(),
+    count: 1 };
+  state.playing = true; state.ticksPlayed = 0; state.plays += 1;
+  return { ok: true, ejected: false, output: null,
+    consumed: 1, ...jukeView(state) };
+}
+export function tickJukebox(state, ticks = 1) {
+  if (!state) return { ok: false, reason: 'no-jukebox',
+    ...jukeView(state) };
+  if (state.playing) {
+    state.ticksPlayed += Math.max(0, ticks | 0);
+    const total = jukeboxDiscInfo(state.disc).seconds * 20;
+    if (state.ticksPlayed >= total) {
+      state.ticksPlayed = total; state.playing = false;
+    }
+  }
+  return { ok: true, ...jukeView(state) };
+}
+export function jukeboxBreak(state) {
+  const drops = [];
+  if (state?.disc) drops.push(state.disc);
+  drops.push({ id: 'jukebox', count: 1 });
+  if (state) { state.disc = null; state.playing = false;
+    state.ticksPlayed = 0; }
+  return { drops };
+}
+
+// Respawn anchor use (wiki Respawn Anchor page, Java model):
+// crafted empty, a glowstone block (not dust) adds one charge up
+// to 4, in any dimension. Light and comparator signal both read
+// 0, 3, 7, 11, 15 for 0 to 4 charges. Using a charged anchor in
+// the Nether sets the respawn point (no charge spent then); each
+// actual respawn spends one charge. Using a charged anchor
+// outside the Nether destroys it in a power 5 explosion that
+// sets fire; an empty anchor does nothing anywhere. A full
+// anchor used with glowstone falls through to the plain use, so
+// it sets spawn (or explodes) instead of eating the glowstone.
+// Mining drops the anchor with charges reset to 0.
+export const RESPAWN_ANCHOR_MAX_CHARGES = 4;
+export const RESPAWN_ANCHOR_EXPLOSION_POWER = 5;
+const anchorCharges = (state) => Math.min(
+  RESPAWN_ANCHOR_MAX_CHARGES,
+  Math.max(0, state?.charges | 0));
+export function createRespawnAnchor(opts = {}) {
+  return { charges: anchorCharges(opts), destroyed: false,
+    sets: 0, respawns: 0 };
+}
+export function respawnAnchorLight(state) {
+  const c = state?.destroyed ? 0 : anchorCharges(state);
+  return c ? 4 * c - 1 : 0;
+}
+export function respawnAnchorSignal(state) {
+  return respawnAnchorLight(state);
+}
+const anchorView = (state) => ({
+  charges: state?.destroyed ? 0 : anchorCharges(state),
+  destroyed: !!state?.destroyed,
+  light: respawnAnchorLight(state),
+  signal: respawnAnchorSignal(state),
+  sets: state?.sets ?? 0, respawns: state?.respawns ?? 0 });
+export function respawnAnchorUse(state, item = null, opts = {}) {
+  if (!state || state.destroyed) return { ok: false,
+    reason: 'no-respawn-anchor', consumed: 0, explodes: false,
+    spawnSet: false, ...anchorView(state) };
+  state.charges = anchorCharges(state);
+  const id = String(item?.id ?? item ?? '').toLowerCase();
+  if (id === 'glowstone'
+      && state.charges < RESPAWN_ANCHOR_MAX_CHARGES) {
+    state.charges += 1;
+    return { ok: true, charged: true, consumed: 1,
+      explodes: false, spawnSet: false, ...anchorView(state) };
+  }
+  if (!state.charges) return { ok: false, reason: 'no-charge',
+    consumed: 0, explodes: false, spawnSet: false,
+    ...anchorView(state) };
+  const dim = String(opts.dimension ?? 'nether').toLowerCase();
+  if (dim !== 'nether' && dim !== 'the_nether') {
+    state.destroyed = true; state.charges = 0;
+    return { ok: false, reason: 'wrong-dimension', consumed: 0,
+      explodes: true, power: RESPAWN_ANCHOR_EXPLOSION_POWER,
+      setsFire: true, spawnSet: false, ...anchorView(state) };
+  }
+  state.sets = (state.sets ?? 0) + 1;
+  if (opts.player && opts.pos)
+    opts.player.spawn = { ...opts.pos, dimension: 'nether',
+      anchor: true };
+  return { ok: true, charged: false, consumed: 0,
+    explodes: false, spawnSet: true, ...anchorView(state) };
+}
+export function respawnAnchorRespawn(state, opts = {}) {
+  if (!state || state.destroyed) return { ok: false,
+    reason: 'no-respawn-anchor', ...anchorView(state) };
+  state.charges = anchorCharges(state);
+  if (!state.charges) return { ok: false, reason: 'no-charge',
+    ...anchorView(state) };
+  if (opts.obstructed) return { ok: false,
+    reason: 'obstructed', ...anchorView(state) };
+  state.charges -= 1;
+  state.respawns = (state.respawns ?? 0) + 1;
+  return { ok: true, ...anchorView(state) };
+}
+export function respawnAnchorBreak(state) {
+  if (!state || state.destroyed) return { drops: [] };
+  state.charges = 0;
+  return { drops: [{ id: 'respawn_anchor', count: 1 }] };
+}
+
+// Bell use (wiki Bell page, Java model): rung by hand on the
+// bell itself (the frame and wrong angles do not ring), by any
+// projectile, by a villager, or once on a redstone rising edge;
+// held power never retriggers, observers see powered flip both
+// ways, sculk sensors hear frequency 11. Villagers within 32
+// blocks wake and run to the nearest bed within 32 blocks. If a
+// raid mob is within a 32 block sphere, every raid mob within
+// 48 blocks glows for 3 seconds (60 ticks), raid or not. A
+// claimed bell is the village gathering site; a villager claims
+// it within 6 blocks taxicab distance with a valid path, babies
+// never claim. Losing the support block (broken, moved, trapdoor
+// opened, piston push) breaks it and drops the bell.
+export const BELL_ATTACHMENTS = ['floor', 'ceiling',
+  'single_wall', 'double_wall'];
+export const BELL_FACINGS = ['north', 'south', 'east', 'west'];
+export const BELL_VILLAGER_RADIUS = 32;
+export const BELL_BED_RADIUS = 32;
+export const BELL_RAID_TRIGGER_RADIUS = 32;
+export const BELL_GLOW_RADIUS = 48;
+export const BELL_GLOW_TICKS = 60;
+export const BELL_VIBRATION_FREQUENCY = 11;
+export const BELL_CLAIM_DISTANCE = 6;
+export const BELL_RAID_MOBS = ['pillager', 'vindicator',
+  'evoker', 'witch', 'ravager'];
+export function createBell(opts = {}) {
+  return {
+    attachment: BELL_ATTACHMENTS.includes(opts.attachment)
+      ? opts.attachment : 'floor',
+    facing: BELL_FACINGS.includes(opts.facing)
+      ? opts.facing : 'north',
+    powered: !!opts.powered, claimed: !!opts.claimed,
+    broken: false, rings: 0 };
+}
+const bellView = (state) => ({
+  attachment: state?.attachment ?? null,
+  facing: state?.facing ?? null,
+  powered: !!state?.powered, claimed: !!state?.claimed,
+  broken: !!state?.broken, rings: state?.rings ?? 0 });
+const bellDist = (e, opts) => {
+  if (Number.isFinite(e?.distance)) return e.distance;
+  const pos = e?.pos ?? e ?? {};
+  const at = opts.pos ?? { x: 0, y: 0, z: 0 };
+  return Math.hypot((pos.x ?? 0) - (at.x ?? 0),
+    (pos.y ?? 0) - (at.y ?? 0), (pos.z ?? 0) - (at.z ?? 0));
+};
+function bellRing(state, via, opts) {
+  state.rings = (state.rings ?? 0) + 1;
+  const entities = Array.isArray(opts.entities)
+    ? opts.entities : [];
+  const alerted = [], woken = [], glowing = [];
+  let raidNear = false;
+  for (const e of entities) {
+    const kind = String(e?.kind ?? e?.type ?? e?.id ?? '')
+      .toLowerCase();
+    const d = bellDist(e, opts);
+    if (kind === 'villager' && d <= BELL_VILLAGER_RADIUS) {
+      if (e.sleeping) { e.sleeping = false; woken.push(e); }
+      e.alerted = true; e.target = 'bed';
+      e.bedRadius = BELL_BED_RADIUS; alerted.push(e);
+    }
+    if (BELL_RAID_MOBS.includes(kind)
+        && d <= BELL_RAID_TRIGGER_RADIUS) raidNear = true;
+  }
+  if (raidNear) for (const e of entities) {
+    const kind = String(e?.kind ?? e?.type ?? e?.id ?? '')
+      .toLowerCase();
+    if (BELL_RAID_MOBS.includes(kind)
+        && bellDist(e, opts) <= BELL_GLOW_RADIUS) {
+      e.glowingTicks = BELL_GLOW_TICKS; glowing.push(e);
+    }
+  }
+  return { ok: true, rang: true, via,
+    vibration: BELL_VIBRATION_FREQUENCY,
+    alerted, woken, glowing,
+    glowTicks: glowing.length ? BELL_GLOW_TICKS : 0,
+    ...bellView(state) };
+}
+export function bellUse(state, opts = {}) {
+  if (!state || state.broken) return { ok: false, rang: false,
+    reason: 'no-bell', alerted: [], woken: [], glowing: [],
+    ...bellView(state) };
+  const via = String(opts.via ?? 'hand').toLowerCase();
+  if (via === 'hand' && opts.hit
+      && String(opts.hit).toLowerCase() !== 'bell')
+    return { ok: false, rang: false, reason: 'wrong-angle',
+      alerted: [], woken: [], glowing: [], ...bellView(state) };
+  if (via === 'villager') {
+    if (opts.baby) return { ok: false, rang: false,
+      reason: 'baby', alerted: [], woken: [], glowing: [],
+      ...bellView(state) };
+    if (!state.claimed) return { ok: false, rang: false,
+      reason: 'unclaimed', alerted: [], woken: [], glowing: [],
+      ...bellView(state) };
+    if (Number.isFinite(opts.distance) && opts.distance < 2)
+      return { ok: false, rang: false, reason: 'too-close',
+        alerted: [], woken: [], glowing: [], ...bellView(state) };
+  }
+  if (!['hand', 'projectile', 'villager'].includes(via))
+    return { ok: false, rang: false, reason: 'bad-via',
+      alerted: [], woken: [], glowing: [], ...bellView(state) };
+  return bellRing(state, via, opts);
+}
+export function bellPower(state, powered, opts = {}) {
+  if (!state || state.broken) return { ok: false, rang: false,
+    reason: 'no-bell', observerPulse: false, alerted: [],
+    woken: [], glowing: [], ...bellView(state) };
+  const next = !!powered;
+  const flipped = next !== !!state.powered;
+  state.powered = next;
+  if (next && flipped) return { ...bellRing(state, 'redstone',
+    opts), observerPulse: true };
+  return { ok: true, rang: false, observerPulse: flipped,
+    alerted: [], woken: [], glowing: [], ...bellView(state) };
+}
+export function bellClaim(state, opts = {}) {
+  if (!state || state.broken) return { ok: false,
+    reason: 'no-bell', ...bellView(state) };
+  if (opts.baby) return { ok: false, reason: 'baby',
+    ...bellView(state) };
+  const d = Number.isFinite(opts.distance)
+    ? opts.distance : Infinity;
+  if (d > BELL_CLAIM_DISTANCE) return { ok: false,
+    reason: 'too-far', ...bellView(state) };
+  if (!opts.path) return { ok: false, reason: 'no-path',
+    ...bellView(state) };
+  state.claimed = true;
+  return { ok: true, gatheringSite: true, ...bellView(state) };
+}
+export function bellBreak(state, cause = 'mined') {
+  if (!state || state.broken) return { drops: [],
+    cause, ...bellView(state) };
+  state.broken = true; state.claimed = false;
+  state.powered = false;
+  return { drops: [{ id: 'bell', count: 1 }], cause,
+    ...bellView(state) };
+}
+export function bellSupportLost(state, cause = 'support') {
+  return bellBreak(state, cause);
+}
+
+
+// Beehive and bee nest use (wiki Beehive and Bee Nest pages,
+// Java model): honey_level 0 to 5, a comparator reads the
+// level. A bee coming home with nectar adds 1, with a 1
+// percent chance of 2, capped at 5. Only a full hive at level
+// 5 can be harvested: a glass bottle gives 1 honey bottle,
+// shears drop 3 honeycomb and take 1 durability, either
+// resets the level to 0, so one fill never gives both.
+// Harvesting by hand angers the bees inside and nearby unless
+// a lit campfire (soul counts) sits within 5 blocks directly
+// below with the smoke unobstructed; a dispenser harvest never
+// angers, its honey bottle stays in the dispenser while
+// honeycomb drops on the ground. A sting poisons for 10
+// seconds on Normal, 18 on Hard. Breaking a bee nest without
+// Silk Touch drops nothing and swarms regardless of campfire;
+// a crafted beehive always drops itself but its bees anger
+// without smoke. Silk Touch keeps the bees inside the dropped
+// block and angers nobody. At most 3 bees live in one hive.
+export const BEEHIVE_KINDS = ['beehive', 'bee_nest'];
+export const BEEHIVE_MAX_HONEY = 5;
+export const BEEHIVE_MAX_BEES = 3;
+export const BEEHIVE_HONEYCOMB_DROP = 3;
+export const BEEHIVE_CAMPFIRE_RANGE = 5;
+export const BEE_STING_POISON_TICKS = { normal: 200, hard: 360 };
+export function createBeehive(opts = {}) {
+  const clamp = (v, max) => Math.max(0,
+    Math.min(max, Math.floor(v ?? 0)));
+  return {
+    kind: BEEHIVE_KINDS.includes(opts.kind)
+      ? opts.kind : 'beehive',
+    honey: clamp(opts.honey, BEEHIVE_MAX_HONEY),
+    bees: clamp(opts.bees, BEEHIVE_MAX_BEES),
+    broken: false, harvests: 0 };
+}
+const beehiveView = (state) => ({
+  kind: state?.kind ?? null, honey: state?.honey ?? 0,
+  bees: state?.bees ?? 0, broken: !!state?.broken,
+  harvests: state?.harvests ?? 0 });
+export function beehiveSignal(state) {
+  if (!state || state.broken) return 0;
+  return Math.max(0, Math.min(BEEHIVE_MAX_HONEY,
+    state.honey ?? 0));
+}
+const beehivePacified = (opts) => !!opts.campfireLit
+  && !opts.obstructed
+  && (opts.campfireDistance ?? Infinity)
+    <= BEEHIVE_CAMPFIRE_RANGE;
+export function beehiveAddHoney(state, opts = {}) {
+  if (!state || state.broken) return { ok: false,
+    reason: 'no-hive', gained: 0, ...beehiveView(state) };
+  const roll = Number.isFinite(opts.roll)
+    ? opts.roll : Math.random();
+  const want = roll < 0.01 ? 2 : 1;
+  const before = state.honey;
+  state.honey = Math.min(BEEHIVE_MAX_HONEY, before + want);
+  return { ok: true, gained: state.honey - before,
+    full: state.honey >= BEEHIVE_MAX_HONEY,
+    ...beehiveView(state) };
+}
+export function beehiveAddBee(state) {
+  if (!state || state.broken) return { ok: false,
+    reason: 'no-hive', ...beehiveView(state) };
+  if (state.bees >= BEEHIVE_MAX_BEES) return { ok: false,
+    reason: 'full', ...beehiveView(state) };
+  state.bees += 1;
+  return { ok: true, ...beehiveView(state) };
+}
+function beehiveAnger(state, opts, pacified) {
+  const nearby = Array.isArray(opts.nearby) ? opts.nearby : [];
+  const bees = nearby.filter((e) =>
+    String(e?.kind ?? e?.type ?? e?.id ?? '').toLowerCase()
+      === 'bee');
+  if (pacified) return { angered: false, angeredBees: 0,
+    angeredList: [] };
+  for (const b of bees) b.angry = true;
+  return { angered: true,
+    angeredBees: (state?.bees ?? 0) + bees.length,
+    angeredList: bees };
+}
+export function beehiveUse(state, item, opts = {}) {
+  const via = String(opts.via ?? 'hand').toLowerCase();
+  const base = { ok: false, harvested: false, output: null,
+    drops: [], shearsDamage: 0, intoDispenser: false,
+    angered: false, angeredBees: 0, angeredList: [], via,
+    ...beehiveView(state) };
+  if (!state || state.broken)
+    return { ...base, reason: 'no-hive' };
+  const id = String(item?.id ?? item ?? '').toLowerCase();
+  if (!['glass_bottle', 'shears'].includes(id))
+    return { ...base, reason: 'wrong-item' };
+  if (state.honey < BEEHIVE_MAX_HONEY)
+    return { ...base, reason: 'not-full' };
+  state.honey = 0;
+  state.harvests = (state.harvests ?? 0) + 1;
+  const pacified = via === 'dispenser'
+    || beehivePacified(opts);
+  const anger = beehiveAnger(state, opts, pacified);
+  const out = id === 'glass_bottle'
+    ? { output: { id: 'honey_bottle', count: 1 },
+        intoDispenser: via === 'dispenser' }
+    : { drops: [{ id: 'honeycomb',
+          count: BEEHIVE_HONEYCOMB_DROP }],
+        shearsDamage: 1 };
+  return { ...base, ok: true, harvested: true, pacified,
+    ...out, ...anger, ...beehiveView(state) };
+}
+export function beehiveBreak(state, opts = {}) {
+  if (!state || state.broken) return { drops: [],
+    angered: false, angeredBees: 0, angeredList: [],
+    beesInside: 0, ...beehiveView(state) };
+  const silk = !!opts.silkTouch;
+  const pacified = silk || beehivePacified(opts);
+  // A nest broken without Silk Touch swarms even over smoke.
+  const anger = beehiveAnger(state, opts,
+    silk || (state.kind === 'beehive' && pacified));
+  const drops = silk || state.kind === 'beehive'
+    ? [{ id: state.kind, count: 1 }] : [];
+  const beesInside = silk ? state.bees : 0;
+  state.broken = true;
+  if (!silk) { state.bees = 0; state.honey = 0; }
+  return { drops, silkTouch: silk, beesInside, ...anger,
+    ...beehiveView(state) };
+}
+
+// Fletching table use (wiki Fletching Table page, Java model):
+// the fletcher job site block. It honestly has no player GUI
+// and no right-click function yet, so using it with any item
+// consumes nothing and opens nothing; arrows still come from
+// a crafting table. Crafted from 2 flint over a 2x2 of any
+// planks, hardness and blast resistance 2.5, an axe is fastest
+// but it drops itself broken by hand or any tool. As furnace
+// fuel it burns 15 seconds, smelting 1.5 items (in
+// FUEL_SECONDS). An unclaimed table turns a nearby unemployed
+// adult villager with a valid path into a fletcher; babies,
+// nitwits and already employed or traded villagers never
+// claim it. Breaking it drops the table and unclaims: an
+// untraded fletcher loses the profession and offers, a traded
+// one keeps the locked profession and only loses the site.
+export const FLETCHING_TABLE_ID = 'fletching_table';
+export const FLETCHING_PROFESSION = 'fletcher';
+export const FLETCHING_HARDNESS = 2.5;
+export const FLETCHING_BLAST_RESISTANCE = 2.5;
+export const FLETCHING_FUEL_SECONDS = 15;
+export const FLETCHING_RECIPE = { flint: 2, planks: 4 };
+export function createFletchingTable(opts = {}) {
+  return { id: FLETCHING_TABLE_ID, claimedBy: null,
+    villager: null, broken: false, uses: 0,
+    facing: 'fixed' }; // target faces west/east regardless
+}
+const fletchingView = (state) => ({
+  claimedBy: state?.claimedBy ?? null,
+  claimed: !!(state && state.claimedBy != null),
+  broken: !!state?.broken, uses: state?.uses ?? 0 });
+export function fletchingTableUse(state, item = null) {
+  if (!state || state.broken) return { ok: false,
+    reason: 'no-table', gui: null, consumed: 0, output: null,
+    ...fletchingView(state) };
+  state.uses = (state.uses ?? 0) + 1;
+  return { ok: true, reason: 'no-function', gui: null,
+    consumed: 0, output: null,
+    item: String(item?.id ?? item ?? '') || null,
+    ...fletchingView(state) };
+}
+export function fletchingTableClaim(state, villager, opts = {}) {
+  const base = { ok: false, profession: null,
+    ...fletchingView(state) };
+  if (!state || state.broken) return { ...base,
+    reason: 'no-table' };
+  if (!villager) return { ...base, reason: 'no-villager' };
+  if (state.claimedBy != null
+      && state.claimedBy !== (villager.id ?? villager))
+    return { ...base, reason: 'claimed' };
+  if (villager.baby) return { ...base, reason: 'baby' };
+  if (villager.profession === 'nitwit')
+    return { ...base, reason: 'nitwit' };
+  if (villager.traded) return { ...base, reason: 'traded' };
+  if (villager.profession && villager.profession !== 'none'
+      && villager.profession !== FLETCHING_PROFESSION)
+    return { ...base, reason: 'employed' };
+  if (opts.path === false) return { ...base, reason: 'no-path' };
+  villager.profession = FLETCHING_PROFESSION;
+  villager.workstation = FLETCHING_TABLE_ID;
+  if (typeof VILLAGER_OFFERS !== 'undefined'
+      && Array.isArray(VILLAGER_OFFERS[FLETCHING_PROFESSION]))
+    villager.offers = VILLAGER_OFFERS[FLETCHING_PROFESSION]
+      .map((o) => ({ uses: 0, demand: 0, ...o }));
+  state.claimedBy = villager.id ?? villager;
+  state.villager = villager;
+  return { ok: true, reason: 'claimed',
+    profession: FLETCHING_PROFESSION, ...fletchingView(state) };
+}
+export function fletchingTableBreak(state, opts = {}) {
+  if (!state || state.broken) return { drops: [],
+    unclaimed: false, lostProfession: false,
+    ...fletchingView(state) };
+  const v = opts.villager ?? state.villager;
+  let lostProfession = false;
+  if (v && v.workstation === FLETCHING_TABLE_ID) {
+    v.workstation = null;
+    if (!v.traded && v.profession === FLETCHING_PROFESSION) {
+      v.profession = 'none'; v.offers = [];
+      lostProfession = true;
+    }
+  }
+  const wasClaimed = state.claimedBy != null;
+  state.claimedBy = null; state.villager = null;
+  state.broken = true;
+  return { drops: [{ id: FLETCHING_TABLE_ID, count: 1 }],
+    tool: opts.tool ?? 'hand', unclaimed: wasClaimed,
+    lostProfession, ...fletchingView(state) };
+}
+
+// Blast furnace use (wiki Blast Furnace page, Java model): the
+// armorer job site block. Crafted from 5 iron ingots around a
+// furnace over 3 smooth stone, hardness and blast resistance
+// 3.5, a pickaxe is required to drop it. It smelts only ores,
+// raw metals, ancient debris and metal tools or armor, twice
+// as fast as a furnace (100 ticks, 5 seconds per item), but
+// fuel burns twice as fast too, so one coal still smelts 8
+// items, just in 40 seconds instead of 80. Food, sand,
+// cobblestone, logs and clay are refused and never light it.
+// Lit it emits light level 13. Smelting stores recipe XP,
+// paid out floored when the output is taken, the fraction
+// stays stored. An unclaimed blast furnace turns a nearby
+// unemployed adult villager with a valid path into an armorer;
+// babies, nitwits and already employed or traded villagers
+// never claim it. Breaking spills input, fuel and output and
+// unclaims: an untraded armorer loses the profession and
+// offers, a traded one keeps the locked profession.
+export const BLAST_FURNACE_ID = 'blast_furnace';
+export const BLAST_PROFESSION = 'armorer';
+export const BLAST_HARDNESS = 3.5;
+export const BLAST_BLAST_RESISTANCE = 3.5;
+export const BLAST_COOK_SECONDS = 5;
+export const BLAST_COOK_TICKS = 100;
+export const BLAST_LIGHT_LIT = 13;
+export const BLAST_RECIPE = { iron_ingot: 5, furnace: 1,
+  smooth_stone: 3 };
+const blastRecipe = (input, output, xp) =>
+  ({ input, output: { id: output, count: 1 }, xp });
+export const BLAST_RECIPES = [
+  blastRecipe('raw_iron', 'iron_ingot', 0.7),
+  blastRecipe('raw_gold', 'gold_ingot', 1),
+  blastRecipe('raw_copper', 'copper_ingot', 0.7),
+  blastRecipe('iron_ore', 'iron_ingot', 0.7),
+  blastRecipe('deepslate_iron_ore', 'iron_ingot', 0.7),
+  blastRecipe('gold_ore', 'gold_ingot', 1),
+  blastRecipe('deepslate_gold_ore', 'gold_ingot', 1),
+  blastRecipe('copper_ore', 'copper_ingot', 0.7),
+  blastRecipe('deepslate_copper_ore', 'copper_ingot', 0.7),
+  blastRecipe('ancient_debris', 'netherite_scrap', 2),
+  blastRecipe('coal_ore', 'coal', 0.1),
+  blastRecipe('deepslate_coal_ore', 'coal', 0.1),
+  blastRecipe('diamond_ore', 'diamond', 1),
+  blastRecipe('deepslate_diamond_ore', 'diamond', 1),
+  blastRecipe('emerald_ore', 'emerald', 1),
+  blastRecipe('deepslate_emerald_ore', 'emerald', 1),
+  blastRecipe('lapis_ore', 'lapis_lazuli', 0.2),
+  blastRecipe('deepslate_lapis_ore', 'lapis_lazuli', 0.2),
+  blastRecipe('redstone_ore', 'redstone', 0.7),
+  blastRecipe('deepslate_redstone_ore', 'redstone', 0.7),
+  blastRecipe('nether_gold_ore', 'gold_nugget', 0.1),
+  blastRecipe('nether_quartz_ore', 'quartz', 0.2),
+  ...['iron', 'golden', 'copper', 'chainmail'].flatMap((m) =>
+    ['sword', 'pickaxe', 'axe', 'shovel', 'hoe', 'helmet',
+      'chestplate', 'leggings', 'boots']
+      .filter((t) => m !== 'chainmail'
+        || ['helmet', 'chestplate', 'leggings', 'boots']
+          .includes(t))
+      .map((t) => blastRecipe(m + '_' + t,
+        m === 'golden' ? 'gold_nugget'
+          : m === 'copper' ? 'copper_nugget' : 'iron_nugget', 0.1))),
+];
+export function blastFurnaceRecipeFor(id) {
+  return BLAST_RECIPES.find((r) => r.input === id) || null;
+}
+export function createBlastFurnace(opts = {}) {
+  return { ...createFurnace(), id: BLAST_FURNACE_ID,
+    cookTotal: BLAST_COOK_SECONDS, claimedBy: null,
+    villager: null, broken: false, uses: 0, storedXp: 0 };
+}
+const blastView = (state) => ({
+  claimedBy: state?.claimedBy ?? null,
+  claimed: !!(state && state.claimedBy != null),
+  broken: !!state?.broken, uses: state?.uses ?? 0,
+  lit: !!(state && state.burnLeft > 0),
+  light: state && state.burnLeft > 0 ? BLAST_LIGHT_LIT : 0,
+  input: state?.input ?? null, fuel: state?.fuel ?? null,
+  output: state?.output ?? null,
+  storedXp: state?.storedXp ?? 0 });
+export function blastFurnaceLight(state) {
+  return blastView(state).light;
+}
+// Use opens the GUI; with an item it slots it: blast-smeltable
+// items go to input, fuels to fuel, anything else is refused
+// and nothing is consumed. Returns how many were taken.
+export function blastFurnaceUse(state, item = null, opts = {}) {
+  if (!state || state.broken) return { ok: false,
+    reason: 'no-furnace', gui: null, consumed: 0,
+    ...blastView(state) };
+  state.uses = (state.uses ?? 0) + 1;
+  const id = String(item?.id ?? item ?? '') || null;
+  if (!id) return { ok: true, reason: 'opened',
+    gui: BLAST_FURNACE_ID, consumed: 0, ...blastView(state) };
+  const count = Math.max(1, Math.floor(item?.count ?? 1));
+  const slot = blastFurnaceRecipeFor(id) ? 'input'
+    : fuelSeconds(id, opts.fuels) > 0 ? 'fuel' : null;
+  if (!slot) return { ok: false, reason: 'not-smeltable',
+    gui: BLAST_FURNACE_ID, consumed: 0, item: id,
+    ...blastView(state) };
+  const cur = state[slot];
+  if (cur && cur.id !== id) return { ok: false,
+    reason: 'slot-occupied', gui: BLAST_FURNACE_ID,
+    consumed: 0, item: id, slot, ...blastView(state) };
+  const room = maxStack(id, opts.defs) - (cur?.count ?? 0);
+  const taken = Math.min(room, count);
+  if (taken <= 0) return { ok: false, reason: 'slot-full',
+    gui: BLAST_FURNACE_ID, consumed: 0, item: id, slot,
+    ...blastView(state) };
+  if (cur) cur.count += taken;
+  else state[slot] = makeStack(id, taken);
+  return { ok: true, reason: 'slotted', gui: BLAST_FURNACE_ID,
+    consumed: taken, item: id, slot, ...blastView(state) };
+}
+// Advance dt seconds: cookTotal 5 plus halved fuel burn times
+// give 2x speed at the same items per fuel as a furnace.
+export function tickBlastFurnace(state, dt, opts = {}) {
+  if (!state || state.broken) return { smelted: 0, lit: false,
+    burning: false, xp: 0, ...blastView(state) };
+  const recipe = state.input
+    ? blastFurnaceRecipeFor(state.input.id) : null;
+  const src = opts.fuels || FUEL_SECONDS;
+  const fuels = {};
+  for (const k of Object.keys(src)) fuels[k] = src[k] / 2;
+  const r = tickFurnace(state, dt,
+    { ...opts, recipes: BLAST_RECIPES, fuels });
+  const xp = recipe ? r.smelted * recipe.xp : 0;
+  state.storedXp = (state.storedXp ?? 0) + xp;
+  return { ...r, xp, ...blastView(state) };
+}
+export function blastFurnaceTakeOutput(state) {
+  if (!state || state.broken || !state.output)
+    return { output: null, xp: 0, ...blastView(state) };
+  const output = state.output; state.output = null;
+  const xp = Math.floor(state.storedXp ?? 0);
+  state.storedXp = (state.storedXp ?? 0) - xp;
+  return { ...blastView(state), output, xp };
+}
+export function blastFurnaceClaim(state, villager, opts = {}) {
+  const base = { ok: false, profession: null,
+    ...blastView(state) };
+  if (!state || state.broken) return { ...base,
+    reason: 'no-furnace' };
+  if (!villager) return { ...base, reason: 'no-villager' };
+  if (state.claimedBy != null
+      && state.claimedBy !== (villager.id ?? villager))
+    return { ...base, reason: 'claimed' };
+  if (villager.baby) return { ...base, reason: 'baby' };
+  if (villager.profession === 'nitwit')
+    return { ...base, reason: 'nitwit' };
+  if (villager.traded) return { ...base, reason: 'traded' };
+  if (villager.profession && villager.profession !== 'none'
+      && villager.profession !== BLAST_PROFESSION)
+    return { ...base, reason: 'employed' };
+  if (opts.path === false) return { ...base, reason: 'no-path' };
+  villager.profession = BLAST_PROFESSION;
+  villager.workstation = BLAST_FURNACE_ID;
+  if (typeof VILLAGER_OFFERS !== 'undefined'
+      && Array.isArray(VILLAGER_OFFERS[BLAST_PROFESSION]))
+    villager.offers = VILLAGER_OFFERS[BLAST_PROFESSION]
+      .map((o) => ({ uses: 0, demand: 0, ...o }));
+  state.claimedBy = villager.id ?? villager;
+  state.villager = villager;
+  return { ok: true, reason: 'claimed',
+    profession: BLAST_PROFESSION, ...blastView(state) };
+}
+export function blastFurnaceBreak(state, opts = {}) {
+  if (!state || state.broken) return { drops: [],
+    unclaimed: false, lostProfession: false,
+    ...blastView(state) };
+  const v = opts.villager ?? state.villager;
+  let lostProfession = false;
+  if (v && v.workstation === BLAST_FURNACE_ID) {
+    v.workstation = null;
+    if (!v.traded && v.profession === BLAST_PROFESSION) {
+      v.profession = 'none'; v.offers = [];
+      lostProfession = true;
+    }
+  }
+  const tool = String(opts.tool ?? 'hand');
+  const drops = [];
+  if (/(^|_)pickaxe$/.test(tool))
+    drops.push({ id: BLAST_FURNACE_ID, count: 1 });
+  for (const slot of ['input', 'fuel', 'output'])
+    if (state[slot]) drops.push({ ...state[slot] });
+  const wasClaimed = state.claimedBy != null;
+  state.claimedBy = null; state.villager = null;
+  state.input = null; state.fuel = null; state.output = null;
+  state.burnLeft = 0; state.broken = true;
+  return { drops, tool, unclaimed: wasClaimed,
+    lostProfession, ...blastView(state) };
+}
+
+
+// Smoker use (wiki Smoker page, Java model; butcher job site):
+// crafted from 4 logs of any kind around a furnace, hardness
+// and blast resistance 3.5, a pickaxe is required to drop it.
+// It cooks only food, twice as fast as a furnace (100 ticks,
+// 5 seconds per item), but fuel burns twice as fast too, so
+// one coal still cooks 8 items, just in 40 seconds instead of
+// 80. Ores, sand, cobblestone, logs and stone are refused and
+// never light it. Lit it emits light level 13. Cooking stores
+// recipe XP, paid out floored when the output is taken, the
+// fraction stays stored. An unclaimed smoker turns a nearby
+// unemployed adult villager with a valid path into a butcher;
+// babies, nitwits and already employed or traded villagers
+// never claim it. Breaking spills input, fuel and output and
+// unclaims: an untraded butcher loses the profession and
+// offers, a traded one keeps the locked profession.
+export const SMOKER_ID = 'smoker';
+export const SMOKER_PROFESSION = 'butcher';
+export const SMOKER_HARDNESS = 3.5;
+export const SMOKER_BLAST_RESISTANCE = 3.5;
+export const SMOKER_COOK_SECONDS = 5;
+export const SMOKER_COOK_TICKS = 100;
+export const SMOKER_LIGHT_LIT = 13;
+export const SMOKER_RECIPE = { log: 4, furnace: 1 };
+export const SMOKER_RECIPES = Object.entries(CAMPFIRE_RECIPES)
+  .map(([input, r]) => ({ input,
+    output: { id: r.output, count: 1 }, xp: r.xp }));
+export function smokerRecipeFor(id) {
+  return SMOKER_RECIPES.find((r) => r.input === id) || null;
+}
+export function createSmoker(opts = {}) {
+  return { ...createFurnace(), id: SMOKER_ID,
+    cookTotal: SMOKER_COOK_SECONDS, claimedBy: null,
+    villager: null, broken: false, uses: 0, storedXp: 0 };
+}
+const smokerView = (state) => ({
+  claimedBy: state?.claimedBy ?? null,
+  claimed: !!(state && state.claimedBy != null),
+  broken: !!state?.broken, uses: state?.uses ?? 0,
+  lit: !!(state && state.burnLeft > 0),
+  light: state && state.burnLeft > 0 ? SMOKER_LIGHT_LIT : 0,
+  input: state?.input ?? null, fuel: state?.fuel ?? null,
+  output: state?.output ?? null,
+  storedXp: state?.storedXp ?? 0 });
+export function smokerLight(state) {
+  return smokerView(state).light;
+}
+// Use opens the GUI; with an item it slots it: food goes to
+// input, fuels to fuel, anything else is refused and nothing
+// is consumed. Returns how many were taken.
+export function smokerUse(state, item = null, opts = {}) {
+  if (!state || state.broken) return { ok: false,
+    reason: 'no-smoker', gui: null, consumed: 0,
+    ...smokerView(state) };
+  state.uses = (state.uses ?? 0) + 1;
+  const id = String(item?.id ?? item ?? '') || null;
+  if (!id) return { ok: true, reason: 'opened',
+    gui: SMOKER_ID, consumed: 0, ...smokerView(state) };
+  const count = Math.max(1, Math.floor(item?.count ?? 1));
+  const slot = smokerRecipeFor(id) ? 'input'
+    : fuelSeconds(id, opts.fuels) > 0 ? 'fuel' : null;
+  if (!slot) return { ok: false, reason: 'not-food',
+    gui: SMOKER_ID, consumed: 0, item: id,
+    ...smokerView(state) };
+  const cur = state[slot];
+  if (cur && cur.id !== id) return { ok: false,
+    reason: 'slot-occupied', gui: SMOKER_ID,
+    consumed: 0, item: id, slot, ...smokerView(state) };
+  const room = maxStack(id, opts.defs) - (cur?.count ?? 0);
+  const taken = Math.min(room, count);
+  if (taken <= 0) return { ok: false, reason: 'slot-full',
+    gui: SMOKER_ID, consumed: 0, item: id, slot,
+    ...smokerView(state) };
+  if (cur) cur.count += taken;
+  else state[slot] = makeStack(id, taken);
+  return { ok: true, reason: 'slotted', gui: SMOKER_ID,
+    consumed: taken, item: id, slot, ...smokerView(state) };
+}
+// Advance dt seconds: cookTotal 5 plus halved fuel burn times
+// give 2x speed at the same items per fuel as a furnace.
+export function tickSmoker(state, dt, opts = {}) {
+  if (!state || state.broken) return { smelted: 0, lit: false,
+    burning: false, xp: 0, ...smokerView(state) };
+  const recipe = state.input
+    ? smokerRecipeFor(state.input.id) : null;
+  const src = opts.fuels || FUEL_SECONDS;
+  const fuels = {};
+  for (const k of Object.keys(src)) fuels[k] = src[k] / 2;
+  const r = tickFurnace(state, dt,
+    { ...opts, recipes: SMOKER_RECIPES, fuels });
+  const xp = recipe ? r.smelted * recipe.xp : 0;
+  state.storedXp = (state.storedXp ?? 0) + xp;
+  return { ...r, xp, ...smokerView(state) };
+}
+export function smokerTakeOutput(state) {
+  if (!state || state.broken || !state.output)
+    return { output: null, xp: 0, ...smokerView(state) };
+  const output = state.output; state.output = null;
+  const xp = Math.floor(state.storedXp ?? 0);
+  state.storedXp = (state.storedXp ?? 0) - xp;
+  return { ...smokerView(state), output, xp };
+}
+export function smokerClaim(state, villager, opts = {}) {
+  const base = { ok: false, profession: null,
+    ...smokerView(state) };
+  if (!state || state.broken) return { ...base,
+    reason: 'no-smoker' };
+  if (!villager) return { ...base, reason: 'no-villager' };
+  if (state.claimedBy != null
+      && state.claimedBy !== (villager.id ?? villager))
+    return { ...base, reason: 'claimed' };
+  if (villager.baby) return { ...base, reason: 'baby' };
+  if (villager.profession === 'nitwit')
+    return { ...base, reason: 'nitwit' };
+  if (villager.traded) return { ...base, reason: 'traded' };
+  if (villager.profession && villager.profession !== 'none'
+      && villager.profession !== SMOKER_PROFESSION)
+    return { ...base, reason: 'employed' };
+  if (opts.path === false) return { ...base, reason: 'no-path' };
+  villager.profession = SMOKER_PROFESSION;
+  villager.workstation = SMOKER_ID;
+  if (typeof VILLAGER_OFFERS !== 'undefined'
+      && Array.isArray(VILLAGER_OFFERS[SMOKER_PROFESSION]))
+    villager.offers = VILLAGER_OFFERS[SMOKER_PROFESSION]
+      .map((o) => ({ uses: 0, demand: 0, ...o }));
+  state.claimedBy = villager.id ?? villager;
+  state.villager = villager;
+  return { ok: true, reason: 'claimed',
+    profession: SMOKER_PROFESSION, ...smokerView(state) };
+}
+export function smokerBreak(state, opts = {}) {
+  if (!state || state.broken) return { drops: [],
+    unclaimed: false, lostProfession: false,
+    ...smokerView(state) };
+  const v = opts.villager ?? state.villager;
+  let lostProfession = false;
+  if (v && v.workstation === SMOKER_ID) {
+    v.workstation = null;
+    if (!v.traded && v.profession === SMOKER_PROFESSION) {
+      v.profession = 'none'; v.offers = [];
+      lostProfession = true;
+    }
+  }
+  const tool = String(opts.tool ?? 'hand');
+  const drops = [];
+  if (/(^|_)pickaxe$/.test(tool))
+    drops.push({ id: SMOKER_ID, count: 1 });
+  for (const slot of ['input', 'fuel', 'output'])
+    if (state[slot]) drops.push({ ...state[slot] });
+  const wasClaimed = state.claimedBy != null;
+  state.claimedBy = null; state.villager = null;
+  state.input = null; state.fuel = null; state.output = null;
+  state.burnLeft = 0; state.broken = true;
+  return { drops, tool, unclaimed: wasClaimed,
+    lostProfession, ...smokerView(state) };
+}
+
+
+// Target block use (wiki Target page, Java model): crafted
+// from 4 redstone dust in a plus around a hay bale, hardness
+// and blast resistance 0.5, flammable in Java, hoe fastest
+// but any tool or hand drops it. A projectile hit emits a
+// temporary redstone signal 1 to 15, stronger the closer to
+// the centre of the face; arrows and tridents hold it 20
+// game ticks (1 second), most other projectiles 8 ticks
+// (0.4 seconds). The power state change is a block update an
+// observer can detect. As a power source it redirects
+// adjacent redstone dust toward itself and is conductive.
+// Right-click use does nothing and consumes nothing.
+export const TARGET_ID = 'target';
+export const TARGET_HARDNESS = 0.5;
+export const TARGET_BLAST_RESISTANCE = 0.5;
+export const TARGET_FLAMMABLE = true;
+export const TARGET_RECIPE = { redstone: 4, hay_block: 1 };
+export const TARGET_TICKS_ARROW = 20;
+export const TARGET_TICKS_OTHER = 8;
+export const TARGET_PROJECTILES = ['arrow', 'spectral_arrow',
+  'tipped_arrow', 'trident', 'egg', 'snowball',
+  'splash_potion', 'lingering_potion', 'fire_charge',
+  'firework_rocket', 'experience_bottle', 'ender_pearl',
+  'shulker_bullet', 'llama_spit'];
+const TARGET_LONG = new Set(['arrow', 'spectral_arrow',
+  'tipped_arrow', 'trident']);
+export function createTarget(opts = {}) {
+  return { id: TARGET_ID, power: 0, ticksLeft: 0,
+    broken: false, hits: 0, uses: 0, lastProjectile: null,
+    redirectsDust: true, conductive: true };
+}
+const targetView = (state) => ({
+  power: state?.broken ? 0 : (state?.power ?? 0),
+  signal: state?.broken ? 0 : (state?.power ?? 0),
+  ticksLeft: state?.ticksLeft ?? 0,
+  broken: !!state?.broken, hits: state?.hits ?? 0,
+  uses: state?.uses ?? 0,
+  lastProjectile: state?.lastProjectile ?? null,
+  redirectsDust: true, conductive: true });
+// Offset is from the face centre, each axis -0.5 to 0.5
+// (a plain number is read as the larger axis offset).
+// Centre gives 15, the edge gives 1, square rings between.
+export function targetPowerForOffset(offset = 0) {
+  const x = Math.abs(Number(offset?.x ?? offset) || 0);
+  const y = Math.abs(Number(offset?.y ?? 0) || 0);
+  const d = Math.min(0.5, Math.max(x, y));
+  return Math.max(1, Math.ceil(15 * (1 - 2 * d)));
+}
+export function targetSignal(state) {
+  return targetView(state).power;
+}
+export function targetUse(state, item = null) {
+  if (!state || state.broken) return { ok: false,
+    reason: 'no-target', gui: null, consumed: 0,
+    ...targetView(state) };
+  state.uses = (state.uses ?? 0) + 1;
+  return { ok: true, reason: 'no-function', gui: null,
+    consumed: 0, ...targetView(state) };
+}
+// Hit with a projectile id (or { id }) at a face offset.
+// Non-projectiles are refused and change nothing. A fresh
+// hit while powered replaces power and restarts the timer.
+export function targetHit(state, projectile, offset = 0) {
+  const id = String(projectile?.id ?? projectile ?? '') || null;
+  if (!state || state.broken) return { ok: false,
+    reason: 'no-target', projectile: id, blockUpdate: false,
+    ...targetView(state) };
+  if (!TARGET_PROJECTILES.includes(id)) return { ok: false,
+    reason: 'not-projectile', projectile: id,
+    blockUpdate: false, ...targetView(state) };
+  const before = state.power ?? 0;
+  state.power = targetPowerForOffset(offset);
+  state.ticksLeft = TARGET_LONG.has(id)
+    ? TARGET_TICKS_ARROW : TARGET_TICKS_OTHER;
+  state.hits = (state.hits ?? 0) + 1;
+  state.lastProjectile = id;
+  return { ok: true, reason: 'hit', projectile: id,
+    durationTicks: state.ticksLeft,
+    blockUpdate: state.power !== before,
+    ...targetView(state) };
+}
+// Advance game ticks; expiry drops power to 0, which is
+// again a block update for an observer.
+export function tickTarget(state, ticks = 1) {
+  if (!state || state.broken || !(state.ticksLeft > 0))
+    return { expired: false, blockUpdate: false,
+      ...targetView(state) };
+  const n = Math.max(0, Math.floor(Number(ticks) || 0));
+  state.ticksLeft = Math.max(0, state.ticksLeft - n);
+  let expired = false;
+  if (state.ticksLeft === 0 && state.power !== 0) {
+    state.power = 0; expired = true;
+  }
+  return { expired, blockUpdate: expired,
+    ...targetView(state) };
+}
+export function targetBreak(state, opts = {}) {
+  if (!state || state.broken) return { drops: [],
+    ...targetView(state) };
+  const tool = String(opts.tool ?? 'hand');
+  state.power = 0; state.ticksLeft = 0; state.broken = true;
+  return { drops: [{ id: TARGET_ID, count: 1 }], tool,
+    fastestTool: 'hoe', ...targetView(state) };
+}
+
+// Sponge use (wiki Sponge page, Java model): not craftable,
+// wet sponges come from ocean monuments and elder guardians.
+// Hardness and blast resistance 0.6, hoe fastest but hand or
+// any tool drops it (wet drops wet_sponge). Placed next to or
+// touched by water, a dry sponge instantly absorbs connected
+// source and flowing water out to taxicab distance 7, at
+// most 65 blocks, nearest first, then turns wet and absorbs
+// no more. It does not absorb lava or waterlogged blocks,
+// and water behind other blocks is unreachable. Kelp and
+// lily pads in absorbed water drop as items, seagrass is
+// destroyed with no drop. A wet sponge drips. Drying: smelt
+// in a furnace (200 ticks, 0.15 XP; a bucket in the fuel
+// slot fills with water, else it evaporates) or place it in
+// the Nether, where it dries instantly. Right-click use does
+// nothing and consumes nothing.
+export const SPONGE_ID = 'sponge';
+export const WET_SPONGE_ID = 'wet_sponge';
+export const SPONGE_HARDNESS = 0.6;
+export const SPONGE_BLAST_RESISTANCE = 0.6;
+export const SPONGE_RANGE = 7;
+export const SPONGE_MAX_ABSORB = 65;
+export const SPONGE_DRY_TICKS = 200;
+export const SPONGE_DRY_XP = 0.15;
+export const SPONGE_CRAFTABLE = false;
+const SPONGE_WATER = new Set(['water', 'flowing_water']);
+const SPONGE_PLANT_DROPS = { kelp: 'kelp',
+  lily_pad: 'lily_pad', seagrass: null };
+export function createSponge(opts = {}) {
+  const wet = !!opts.wet;
+  return { id: wet ? WET_SPONGE_ID : SPONGE_ID, wet,
+    broken: false, absorbedTotal: 0, uses: 0, drips: wet };
+}
+const spongeView = (state) => ({
+  id: state?.broken ? null
+    : (state?.wet ? WET_SPONGE_ID : SPONGE_ID),
+  wet: !!state?.wet, drips: !!state?.wet && !state?.broken,
+  broken: !!state?.broken,
+  absorbedTotal: state?.absorbedTotal ?? 0,
+  uses: state?.uses ?? 0 });
+export function spongeUse(state, item = null) {
+  if (!state || state.broken) return { ok: false,
+    reason: 'no-sponge', gui: null, consumed: 0,
+    ...spongeView(state) };
+  state.uses = (state.uses ?? 0) + 1;
+  return { ok: true, reason: 'no-function', gui: null,
+    consumed: 0, ...spongeView(state) };
+}
+// Cells are { x, y, z, type, plant? } relative to the
+// sponge at 0,0,0. Breadth-first through connected water
+// only, so nearest water goes first and walls block it.
+export function spongeAbsorb(state, cells = []) {
+  if (!state || state.broken) return { ok: false,
+    reason: 'no-sponge', absorbed: [], drops: [],
+    ...spongeView(state) };
+  if (state.wet) return { ok: false, reason: 'already-wet',
+    absorbed: [], drops: [], ...spongeView(state) };
+  const byKey = new Map();
+  for (const c of cells ?? []) {
+    if (!c) continue;
+    const x = Math.trunc(Number(c.x) || 0);
+    const y = Math.trunc(Number(c.y) || 0);
+    const z = Math.trunc(Number(c.z) || 0);
+    if (x === 0 && y === 0 && z === 0) continue;
+    byKey.set(x + ',' + y + ',' + z,
+      { x, y, z, type: String(c.type ?? 'water'),
+        plant: c.plant ?? null });
+  }
+  const absorbed = [], drops = [], seen = new Set();
+  let frontier = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],
+    [0,0,1],[0,0,-1]];
+  while (frontier.length
+      && absorbed.length < SPONGE_MAX_ABSORB) {
+    const next = [];
+    for (const [x, y, z] of frontier) {
+      if (absorbed.length >= SPONGE_MAX_ABSORB) break;
+      const key = x + ',' + y + ',' + z;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const cell = byKey.get(key);
+      if (!cell || !SPONGE_WATER.has(cell.type)) continue;
+      if (Math.abs(x) + Math.abs(y) + Math.abs(z)
+          > SPONGE_RANGE) continue;
+      absorbed.push(cell);
+      if (cell.plant in SPONGE_PLANT_DROPS
+          && SPONGE_PLANT_DROPS[cell.plant])
+        drops.push({ id: SPONGE_PLANT_DROPS[cell.plant],
+          count: 1 });
+      next.push([x+1,y,z],[x-1,y,z],[x,y+1,z],[x,y-1,z],
+        [x,y,z+1],[x,y,z-1]);
+    }
+    frontier = next;
+  }
+  if (!absorbed.length) return { ok: false,
+    reason: 'no-water', absorbed: [], drops: [],
+    ...spongeView(state) };
+  state.wet = true; state.id = WET_SPONGE_ID;
+  state.drips = true;
+  state.absorbedTotal = (state.absorbedTotal ?? 0)
+    + absorbed.length;
+  return { ok: true, reason: 'absorbed', absorbed, drops,
+    absorbedCount: absorbed.length, ...spongeView(state) };
+}
+// Dry a wet sponge: place it in the Nether (instant) or
+// smelt it (furnace; bucket in the fuel slot catches the
+// water). Placing it in the Overworld keeps it wet in Java.
+export function spongeDry(state, opts = {}) {
+  if (!state || state.broken) return { ok: false,
+    reason: 'no-sponge', ...spongeView(state) };
+  if (!state.wet) return { ok: false, reason: 'already-dry',
+    ...spongeView(state) };
+  const via = String(opts.via ?? 'place');
+  if (via === 'furnace') {
+    state.wet = false; state.id = SPONGE_ID;
+    state.drips = false;
+    return { ok: true, reason: 'smelted',
+      output: { id: SPONGE_ID, count: 1 },
+      ticks: SPONGE_DRY_TICKS, xp: SPONGE_DRY_XP,
+      fuelSlotOutput: opts.fuelSlot === 'bucket'
+        ? { id: 'water_bucket', count: 1 } : null,
+      ...spongeView(state) };
+  }
+  if (String(opts.dimension ?? 'overworld') !== 'nether')
+    return { ok: false, reason: 'stays-wet',
+      ...spongeView(state) };
+  state.wet = false; state.id = SPONGE_ID; state.drips = false;
+  return { ok: true, reason: 'nether-dried', ticks: 0,
+    steam: true, ...spongeView(state) };
+}
+export function spongeBreak(state, opts = {}) {
+  if (!state || state.broken) return { drops: [],
+    ...spongeView(state) };
+  const tool = String(opts.tool ?? 'hand');
+  const dropId = state.wet ? WET_SPONGE_ID : SPONGE_ID;
+  state.broken = true; state.drips = false;
+  return { drops: [{ id: dropId, count: 1 }], tool,
+    fastestTool: 'hoe', ...spongeView(state) };
+}
+
+
+// Decorated pot use (wiki Decorated Pot page, Java model):
+// crafted from 4 bricks and/or pottery sherds in a diamond,
+// each item is one side face (brick is the blank face), the
+// faces keep their item data. Hardness and blast resistance
+// 0, mined instantly even with Mining Fatigue, waterloggable,
+// stacks to 64. It stores one slot of one item type up to a
+// full stack (an unstackable fills it at once), with no GUI:
+// right-click inserts and wobbles (vibration frequency 11),
+// hoppers, droppers and crafters insert, only breaking or a
+// hopper below retrieves. A comparator measures the fill.
+// Mined with a pickaxe, axe, shovel, hoe, sword, mace or
+// trident without Silk Touch it shatters back into the 4
+// face items; hand, anything else or Silk Touch drops the
+// pot itself, and no tool loses durability either way. The
+// listed projectiles and a firework-boosted elytra collision
+// shatter it too; a piston push or an explosion drops it
+// itself. Stored items always drop on break. A cracked pot
+// (Java block state) always shatters, whatever breaks it.
+export const DECORATED_POT_ID = 'decorated_pot';
+export const DECORATED_POT_HARDNESS = 0;
+export const DECORATED_POT_BLAST_RESISTANCE = 0;
+export const DECORATED_POT_VIBRATION = 11;
+export const POTTERY_SHERDS = ['angler', 'archer', 'arms_up',
+  'blade', 'brewer', 'burn', 'danger', 'explorer', 'flow',
+  'friend', 'guster', 'heart', 'heartbreak', 'howl', 'miner',
+  'mourner', 'plenty', 'prize', 'scrape', 'sheaf', 'shelter',
+  'skull', 'snort'].map((n) => n + '_pottery_sherd');
+export const DECORATED_POT_SHATTER_TOOLS = ['pickaxe', 'axe',
+  'shovel', 'hoe', 'sword', 'mace', 'trident'];
+export const DECORATED_POT_PROJECTILES = ['arrow',
+  'tipped_arrow', 'spectral_arrow', 'trident',
+  'firework_rocket', 'snowball', 'egg', 'fireball',
+  'small_fireball', 'dragon_fireball', 'wither_skull',
+  'wind_charge'];
+export function isPotterySherd(id) {
+  return POTTERY_SHERDS.includes(String(id ?? '').toLowerCase());
+}
+const potFace = (f) => {
+  const id = String(f?.id ?? f ?? 'brick').toLowerCase();
+  return id === 'brick' || isPotterySherd(id) ? id : 'brick';
+};
+export function createDecoratedPot(opts = {}) {
+  const faces = Array.from({ length: 4 },
+    (_, i) => potFace((opts.faces ?? [])[i]));
+  const stored = opts.stored?.id
+    ? { id: String(opts.stored.id),
+        count: Math.max(1, opts.stored.count | 0) } : null;
+  return { id: DECORATED_POT_ID, faces, stored,
+    cracked: !!opts.cracked,
+    waterlogged: !!opts.waterlogged,
+    broken: false, uses: 0, wobbles: 0 };
+}
+const potView = (state, defs) => ({
+  id: state?.broken ? null : DECORATED_POT_ID,
+  faces: [...(state?.faces ?? [])],
+  stored: state?.stored ? { ...state.stored } : null,
+  signal: decoratedPotSignal(state, defs),
+  cracked: !!state?.cracked,
+  waterlogged: !!state?.waterlogged,
+  broken: !!state?.broken, uses: state?.uses ?? 0,
+  wobbles: state?.wobbles ?? 0 });
+export function decoratedPotSignal(state, defs) {
+  if (!state || state.broken || !state.stored?.count) return 0;
+  const cap = maxStack(state.stored.id, defs);
+  const fill = Math.min(1, state.stored.count / cap);
+  return Math.min(15, 1 + Math.floor(14 * fill));
+}
+// Right-click: no item just wobbles; an item inserts as much
+// of the stack as fits, the rest stays in hand. A different
+// item type or a full pot refuses and consumes nothing.
+export function decoratedPotUse(state, item = null, opts = {}) {
+  if (!state || state.broken) return { ok: false,
+    reason: 'no-pot', gui: null, consumed: 0, wobble: false,
+    vibration: 0, ...potView(state, opts.defs) };
+  state.uses = (state.uses ?? 0) + 1;
+  state.wobbles = (state.wobbles ?? 0) + 1;
+  const base = { gui: null, wobble: true,
+    vibration: DECORATED_POT_VIBRATION };
+  const id = item?.id ?? item;
+  if (!id) return { ok: true, reason: 'wobble', consumed: 0,
+    ...base, ...potView(state, opts.defs) };
+  const count = Math.max(1, (item?.count ?? 1) | 0);
+  if (state.stored && state.stored.id !== String(id))
+    return { ok: false, reason: 'different-item', consumed: 0,
+      remaining: count, ...base, ...potView(state, opts.defs) };
+  const cap = maxStack(String(id), opts.defs);
+  const room = cap - (state.stored?.count ?? 0);
+  if (room <= 0) return { ok: false, reason: 'full',
+    consumed: 0, remaining: count, ...base,
+    ...potView(state, opts.defs) };
+  const consumed = Math.min(room, count);
+  state.stored = { id: String(id),
+    count: (state.stored?.count ?? 0) + consumed };
+  return { ok: true, reason: 'inserted', consumed,
+    remaining: count - consumed, ...base,
+    ...potView(state, opts.defs) };
+}
+// Hopper below (or minecart with hopper): pull items out.
+export function decoratedPotExtract(state, count = 1) {
+  if (!state || state.broken || !state.stored?.count)
+    return { ok: false, reason: 'empty', taken: null,
+      ...potView(state) };
+  const n = Math.min(state.stored.count,
+    Math.max(1, count | 0));
+  const taken = { id: state.stored.id, count: n };
+  state.stored.count -= n;
+  if (state.stored.count <= 0) state.stored = null;
+  return { ok: true, reason: 'extracted', taken,
+    ...potView(state) };
+}
+export function decoratedPotBreak(state, opts = {}) {
+  if (!state || state.broken) return { drops: [],
+    shattered: false, ...potView(state) };
+  const tool = String(opts.tool ?? 'hand').toLowerCase();
+  const toolKind = DECORATED_POT_SHATTER_TOOLS
+    .find((t) => tool === t || tool.endsWith('_' + t));
+  const projectile = String(opts.projectile ?? '')
+    .toLowerCase();
+  const shattered = !!state.cracked
+    || DECORATED_POT_PROJECTILES.includes(projectile)
+    || !!opts.elytraFirework
+    || (!!toolKind && !opts.silkTouch
+      && !opts.piston && !opts.explosion);
+  const drops = [];
+  if (state.stored?.count) drops.push({ ...state.stored });
+  if (shattered) {
+    const parts = [];
+    for (const face of state.faces) {
+      const hit = parts.find((d) => d.id === face);
+      if (hit) hit.count += 1;
+      else parts.push({ id: face, count: 1 });
+    }
+    drops.push(...parts);
+  } else drops.push({ id: DECORATED_POT_ID, count: 1,
+    faces: [...state.faces] });
+  state.broken = true; state.stored = null;
+  return { drops, shattered, instant: true,
+    toolDurabilityLoss: 0, ...potView(state) };
+}
+
+// Chiseled bookshelf use (wiki Chiseled Bookshelf page,
+// Java model): crafted from any planks in the top and
+// bottom rows around any wooden slabs in the middle row
+// (6 planks, 3 slabs). Hardness and blast resistance 1.5,
+// an axe mines it fastest, any tool or hand breaks it,
+// stacks to 64, fuel for 1.5 items (300 ticks), catches
+// fire from lava in Java, pistons cannot move it, and it
+// gives no enchanting table power. It holds 6 books, one
+// per slot, top row slots 1 to 3 and bottom row 4 to 6,
+// left to right facing the front: book, book and quill
+// (writable_book), written, enchanted and knowledge books
+// only. There is no GUI: using an empty slot with a book
+// inserts one, using an occupied slot takes that book
+// out. A comparator reads the last slot interacted with,
+// 1 to 6, or 0 before any interaction, never the fill
+// count; an observer detects each add and remove.
+// Hoppers and droppers insert into the first empty slot,
+// hoppers take from the first slot whose book fits; a
+// hopper that is not full but cannot fit any book still
+// counts as interacting with the last non-empty slot.
+// Broken, every book drops; the shelf itself drops only
+// with Silk Touch.
+export const CHISELED_BOOKSHELF_ID = 'chiseled_bookshelf';
+export const CHISELED_BOOKSHELF_HARDNESS = 1.5;
+export const CHISELED_BOOKSHELF_BLAST_RESISTANCE = 1.5;
+export const CHISELED_BOOKSHELF_SLOTS = 6;
+export const CHISELED_BOOKSHELF_FUEL_ITEMS = 1.5;
+export const CHISELED_BOOKSHELF_FUEL_TICKS = 300;
+export const CHISELED_BOOKSHELF_ENCHANTING_POWER = 0;
+export const CHISELED_BOOKSHELF_PISTON_MOVABLE = false;
+export const BOOKSHELF_BOOKS = ['book', 'writable_book',
+  'written_book', 'enchanted_book', 'knowledge_book'];
+export function isBookshelfBook(id) {
+  return BOOKSHELF_BOOKS
+    .includes(String(id ?? '').toLowerCase());
+}
+const shelfBook = (b) => {
+  const id = String(b?.id ?? b ?? '').toLowerCase();
+  if (!isBookshelfBook(id)) return null;
+  return { ...(typeof b === 'object' ? b : {}),
+    id, count: 1 };
+};
+export function createChiseledBookshelf(opts = {}) {
+  const books = Array.from(
+    { length: CHISELED_BOOKSHELF_SLOTS },
+    (_, i) => shelfBook((opts.books ?? [])[i]));
+  const last = opts.lastInteractedSlot | 0;
+  return { id: CHISELED_BOOKSHELF_ID, books,
+    lastInteractedSlot: last >= 1 && last <= 6 ? last : 0,
+    broken: false, uses: 0 };
+}
+const shelfView = (state) => ({
+  id: state?.broken ? null : CHISELED_BOOKSHELF_ID,
+  books: (state?.books ?? []).map(
+    (b) => b ? { ...b } : null),
+  lastInteractedSlot: state?.lastInteractedSlot ?? 0,
+  signal: chiseledBookshelfSignal(state),
+  broken: !!state?.broken, uses: state?.uses ?? 0 });
+export function chiseledBookshelfSignal(state) {
+  if (!state || state.broken) return 0;
+  const last = state.lastInteractedSlot | 0;
+  return last >= 1 && last <= 6 ? last : 0;
+}
+// Right-click one slot (1 to 6): occupied takes the book
+// out whatever is in hand, empty takes one held book in.
+// Anything else refuses and leaves the signal untouched.
+export function chiseledBookshelfUse(state, slot,
+    item = null) {
+  const base = { gui: null, consumed: 0, taken: null,
+    observerUpdate: false };
+  if (!state || state.broken) return { ok: false,
+    reason: 'no-bookshelf', ...base, ...shelfView(state) };
+  const n = slot | 0;
+  if (n < 1 || n > CHISELED_BOOKSHELF_SLOTS)
+    return { ok: false, reason: 'bad-slot', slot: n,
+      ...base, ...shelfView(state) };
+  const held = shelfBook(item);
+  if (!state.books[n - 1] && !held) return { ok: false,
+    reason: item ? 'not-a-book' : 'empty-slot', slot: n,
+    ...base, ...shelfView(state) };
+  state.uses = (state.uses ?? 0) + 1;
+  state.lastInteractedSlot = n;
+  if (state.books[n - 1]) {
+    const taken = state.books[n - 1];
+    state.books[n - 1] = null;
+    return { ok: true, reason: 'removed', slot: n,
+      ...base, taken: { ...taken }, observerUpdate: true,
+      ...shelfView(state) };
+  }
+  state.books[n - 1] = held;
+  return { ok: true, reason: 'inserted', slot: n,
+    ...base, consumed: 1, observerUpdate: true,
+    ...shelfView(state) };
+}
+// Hopper or dropper insert: first empty slot wins.
+export function chiseledBookshelfInsert(state, item) {
+  const base = { gui: null, consumed: 0, taken: null,
+    observerUpdate: false };
+  if (!state || state.broken) return { ok: false,
+    reason: 'no-bookshelf', ...base, ...shelfView(state) };
+  const held = shelfBook(item);
+  if (!held) return { ok: false, reason: 'not-a-book',
+    ...base, ...shelfView(state) };
+  const i = state.books.findIndex((b) => !b);
+  if (i < 0) return { ok: false, reason: 'full',
+    ...base, ...shelfView(state) };
+  return chiseledBookshelfUse(state, i + 1, held);
+}
+// Hopper extract: first book that fits (opts.fits(book,
+// slot), default everything fits). A hopper that is not
+// full (opts.hopperFull false) but fits no book still
+// interacts with the last non-empty slot, moving the
+// comparator signal there without taking anything.
+export function chiseledBookshelfExtract(state, opts = {}) {
+  const base = { gui: null, consumed: 0, taken: null,
+    observerUpdate: false };
+  if (!state || state.broken) return { ok: false,
+    reason: 'no-bookshelf', ...base, ...shelfView(state) };
+  const fits = opts.fits ?? (() => true);
+  const i = state.books.findIndex(
+    (b, j) => b && fits({ ...b }, j + 1));
+  if (i >= 0) return chiseledBookshelfUse(state, i + 1);
+  const last = state.books
+    .map((b, j) => b ? j + 1 : 0)
+    .filter(Boolean).pop() ?? 0;
+  if (!last) return { ok: false, reason: 'empty',
+    ...base, ...shelfView(state) };
+  if (opts.hopperFull) return { ok: false,
+    reason: 'hopper-full', interaction: false,
+    ...base, ...shelfView(state) };
+  state.lastInteractedSlot = last;
+  return { ok: false, reason: 'no-room', slot: last,
+    interaction: true, ...base, ...shelfView(state) };
+}
+export function chiseledBookshelfBreak(state, opts = {}) {
+  if (!state || state.broken) return { drops: [],
+    fastestTool: 'axe', ...shelfView(state) };
+  const drops = state.books.filter(Boolean)
+    .map((b) => ({ ...b }));
+  if (opts.silkTouch)
+    drops.push({ id: CHISELED_BOOKSHELF_ID, count: 1 });
+  state.broken = true;
+  state.books = state.books.map(() => null);
+  return { drops, fastestTool: 'axe',
+    silkTouch: !!opts.silkTouch, ...shelfView(state) };
+}
+
+
+// Flower pot use (wiki Flower Pot page, Java model):
+// crafted from 3 bricks in a V, hardness and blast
+// resistance 0, mined instantly with any tool or hand,
+// stacks to 64, transparent, not waterloggable in Java,
+// not flammable, 3/8 of a block high and steppable, and
+// in Java it can be placed on any block or over air. It
+// holds one small plant: one-block flowers, saplings,
+// ferns, dead bush, cactus, bamboo, azaleas, mangrove
+// propagule, crimson and warped roots and fungi,
+// mushrooms, eyeblossoms and golden dandelion (39 ids in
+// POTTABLE_PLANTS); tall flowers and other items refuse.
+// Using an empty pot with a plant inserts one. Using a
+// filled pot takes the plant back into the inventory,
+// unless the held item is itself pottable, in which case
+// nothing happens. A potted plant never grows, a potted
+// cactus or wither rose deals no damage, potted warped
+// fungus repels hoglins, and potted eyeblossoms close by
+// day and open by night only on a random tick and never
+// communicate with other eyeblossoms. Broken by hand or
+// tool, pushed by a piston or washed by flowing water it
+// drops itself and the plant separately; lava flowing
+// into its space destroys it with no drops. It breaks
+// falling blocks like a torch.
+export const FLOWER_POT_ID = 'flower_pot';
+export const FLOWER_POT_HARDNESS = 0;
+export const FLOWER_POT_BLAST_RESISTANCE = 0;
+export const FLOWER_POT_HEIGHT = 3 / 8;
+export const FLOWER_POT_WATERLOGGABLE = false;
+export const POTTABLE_PLANTS = [
+  'dandelion', 'poppy', 'blue_orchid', 'allium',
+  'azure_bluet', 'red_tulip', 'orange_tulip',
+  'white_tulip', 'pink_tulip', 'oxeye_daisy',
+  'cornflower', 'lily_of_the_valley', 'wither_rose',
+  'torchflower', 'golden_dandelion',
+  'oak_sapling', 'spruce_sapling', 'birch_sapling',
+  'jungle_sapling', 'acacia_sapling', 'dark_oak_sapling',
+  'cherry_sapling', 'pale_oak_sapling', 'poplar_sapling',
+  'red_mushroom', 'brown_mushroom', 'fern', 'dead_bush',
+  'cactus', 'bamboo', 'azalea', 'flowering_azalea',
+  'crimson_fungus', 'warped_fungus', 'crimson_roots',
+  'warped_roots', 'mangrove_propagule',
+  'open_eyeblossom', 'closed_eyeblossom'];
+export function isPottablePlant(id) {
+  return POTTABLE_PLANTS
+    .includes(String(id ?? '').toLowerCase());
+}
+const potPlant = (b) => {
+  const id = String(b?.id ?? b ?? '').toLowerCase();
+  return isPottablePlant(id) ? id : null;
+};
+export function createFlowerPot(opts = {}) {
+  return { id: FLOWER_POT_ID,
+    plant: potPlant(opts.plant), broken: false, uses: 0 };
+}
+export function flowerPotBlockId(state) {
+  if (!state || state.broken) return null;
+  if (!state.plant) return FLOWER_POT_ID;
+  const suffix = state.plant === 'azalea' ? 'azalea_bush'
+    : state.plant === 'flowering_azalea'
+      ? 'flowering_azalea_bush' : state.plant;
+  return 'potted_' + suffix;
+}
+const flowerPotView = (state) => ({
+  id: state?.broken ? null : FLOWER_POT_ID,
+  blockId: flowerPotBlockId(state),
+  plant: state?.plant ?? null,
+  grows: false,
+  damage: 0,
+  repelsHoglins: !state?.broken
+    && state?.plant === 'warped_fungus',
+  broken: !!state?.broken, uses: state?.uses ?? 0 });
+// Right-click: empty plus plant inserts one, filled
+// takes the plant back unless a pottable plant is held.
+export function flowerPotUse(state, item = null) {
+  const base = { gui: null, consumed: 0, taken: null };
+  if (!state || state.broken) return { ok: false,
+    reason: 'no-pot', ...base, ...flowerPotView(state) };
+  const held = potPlant(item);
+  if (!state.plant) {
+    if (!held) return { ok: false,
+      reason: item ? 'not-pottable' : 'empty-pot',
+      ...base, ...flowerPotView(state) };
+    state.plant = held;
+    state.uses = (state.uses ?? 0) + 1;
+    return { ok: true, reason: 'planted', ...base,
+      consumed: 1, ...flowerPotView(state) };
+  }
+  if (held) return { ok: false, reason: 'occupied',
+    ...base, ...flowerPotView(state) };
+  const taken = { id: state.plant, count: 1 };
+  state.plant = null;
+  state.uses = (state.uses ?? 0) + 1;
+  return { ok: true, reason: 'removed', ...base, taken,
+    toInventory: true, ...flowerPotView(state) };
+}
+// Random tick: only potted eyeblossoms react, closing by
+// day and opening by night; nothing grows in a pot.
+export function flowerPotTick(state, opts = {}) {
+  if (!state || state.broken || !opts.randomTick)
+    return { changed: false, ...flowerPotView(state) };
+  const want = opts.daytime ? 'closed_eyeblossom'
+    : 'open_eyeblossom';
+  const isEye = state.plant === 'open_eyeblossom'
+    || state.plant === 'closed_eyeblossom';
+  if (!isEye || state.plant === want)
+    return { changed: false, ...flowerPotView(state) };
+  state.plant = want;
+  return { changed: true, communicates: false,
+    ...flowerPotView(state) };
+}
+// Break, piston push and flowing water drop pot and
+// plant separately; flowing lava destroys both. A
+// falling block landing on it breaks into a drop and
+// the pot stays.
+export function flowerPotBreak(state, opts = {}) {
+  if (!state || state.broken) return { drops: [],
+    ...flowerPotView(state) };
+  if (opts.fallingBlock) return { drops:
+    [{ id: String(opts.fallingBlock).toLowerCase(),
+      count: 1 }], fallingBlockBroke: true,
+    ...flowerPotView(state) };
+  const destroyed = !!opts.lava;
+  const drops = destroyed ? []
+    : [{ id: FLOWER_POT_ID, count: 1 },
+      ...(state.plant
+        ? [{ id: state.plant, count: 1 }] : [])];
+  state.broken = true;
+  state.plant = null;
+  return { drops, destroyed,
+    cause: opts.lava ? 'lava' : opts.piston ? 'piston'
+      : opts.water ? 'water' : 'break',
+    instantMine: true, ...flowerPotView(state) };
+}
+
+
+// Cake use (wiki Cake page, Java model): crafted from
+// 3 milk buckets, 2 sugar, 1 egg and 3 wheat, hardness
+// and blast resistance 0.5, any tool or hand, Java stack
+// 1, 7/8 wide and 1/2 high, placed on a solid block.
+// Seven slices, each use eats one from the west with no
+// animation (one per tick), restoring 2 hunger and 0.4
+// saturation, 14 and 2.8 for the whole cake; a full
+// hunger bar refuses unless creative. A comparator reads
+// 14 whole, minus 2 per slice. Once placed it cannot be
+// recollected, even with Silk Touch: breaking, a piston
+// or losing support drops nothing. A candle of any of
+// the 17 kinds on an uneaten cake makes a candle cake;
+// flint and steel, a fire charge or a flaming projectile
+// lights it (light 3), using the lit candle itself, not
+// the cake, puts it out. Eating a slice drops the candle
+// and candle cakes always drop their candle when broken.
+// It destroys falling blocks like a torch.
+export const CAKE_ID = 'cake';
+export const CAKE_HARDNESS = 0.5;
+export const CAKE_BLAST_RESISTANCE = 0.5;
+export const CAKE_SLICES = 7;
+export const CAKE_HUNGER_PER_SLICE = 2;
+export const CAKE_SATURATION_PER_SLICE = 0.4;
+export const CAKE_STACK = 1;
+export const CAKE_HEIGHT = 1 / 2;
+export const CAKE_LIT_LIGHT = 3;
+export const CANDLES = ['candle', 'white_candle',
+  'orange_candle', 'magenta_candle', 'light_blue_candle',
+  'yellow_candle', 'lime_candle', 'pink_candle',
+  'gray_candle', 'light_gray_candle', 'cyan_candle',
+  'purple_candle', 'blue_candle', 'brown_candle',
+  'green_candle', 'red_candle', 'black_candle'];
+export function isCandle(id) {
+  return CANDLES.includes(String(id?.id ?? id ?? '')
+    .toLowerCase());
+}
+const cakeCandle = (b) => {
+  const id = String(b?.id ?? b ?? '').toLowerCase();
+  return isCandle(id) ? id : null;
+};
+export function createCake(opts = {}) {
+  const bites = Math.max(0, Math.min(CAKE_SLICES - 1,
+    Math.floor(opts.bites ?? 0) || 0));
+  const candle = bites === 0 ? cakeCandle(opts.candle)
+    : null;
+  return { id: CAKE_ID, bites, candle,
+    lit: !!candle && !!opts.lit, broken: false, uses: 0 };
+}
+export function cakeBlockId(state) {
+  if (!state || state.broken) return null;
+  if (!state.candle) return CAKE_ID;
+  return state.candle === 'candle' ? 'candle_cake'
+    : state.candle.replace(/_candle$/, '_candle_cake');
+}
+export function cakeSignal(state) {
+  if (!state || state.broken) return 0;
+  return (CAKE_SLICES - state.bites) * 2;
+}
+const cakeView = (state) => ({
+  id: state?.broken ? null : CAKE_ID,
+  blockId: cakeBlockId(state),
+  bites: state?.bites ?? 0,
+  slicesLeft: state?.broken ? 0
+    : CAKE_SLICES - (state?.bites ?? 0),
+  width: state?.broken ? 0
+    : (CAKE_SLICES - (state?.bites ?? 0)) / 8,
+  candle: state?.candle ?? null, lit: !!state?.lit,
+  light: state?.lit ? CAKE_LIT_LIGHT : 0,
+  signal: cakeSignal(state),
+  broken: !!state?.broken, uses: state?.uses ?? 0 });
+// Right-click: candle on uneaten adds it, flint and
+// steel or fire charge lights it, use on the lit candle
+// extinguishes, otherwise eat one slice if hungry.
+export function cakeUse(state, item = null, opts = {}) {
+  const base = { gui: null, consumed: 0, drops: [] };
+  if (!state || state.broken) return { ok: false,
+    reason: 'no-cake', ...base, ...cakeView(state) };
+  const held = String(item?.id ?? item ?? '').toLowerCase();
+  if (isCandle(held)) {
+    if (state.candle) return { ok: false,
+      reason: 'already-candle', ...base,
+      ...cakeView(state) };
+    if (state.bites > 0) return { ok: false,
+      reason: 'candle-needs-uneaten', ...base,
+      ...cakeView(state) };
+    state.candle = held; state.lit = false;
+    state.uses = (state.uses ?? 0) + 1;
+    return { ok: true, reason: 'candle-added', ...base,
+      consumed: 1, ...cakeView(state) };
+  }
+  if (held === 'flint_and_steel' || held === 'fire_charge'
+      || opts.flamingProjectile) {
+    if (!state.candle) return { ok: false,
+      reason: 'no-candle', ...base, ...cakeView(state) };
+    if (state.lit) return { ok: false,
+      reason: 'already-lit', ...base, ...cakeView(state) };
+    state.lit = true;
+    state.uses = (state.uses ?? 0) + 1;
+    return { ok: true, reason: 'lit', ...base,
+      ...cakeView(state) };
+  }
+  if (opts.target === 'candle') {
+    if (!state.candle || !state.lit) return { ok: false,
+      reason: 'not-lit', ...base, ...cakeView(state) };
+    state.lit = false;
+    state.uses = (state.uses ?? 0) + 1;
+    return { ok: true, reason: 'extinguished', ...base,
+      ...cakeView(state) };
+  }
+  const hunger = opts.hunger ?? 19;
+  if (hunger >= 20 && !opts.creative) return { ok: false,
+    reason: 'full-hunger', hungerRestored: 0,
+    saturationRestored: 0, ...base, ...cakeView(state) };
+  const drops = state.candle
+    ? [{ id: state.candle, count: 1 }] : [];
+  state.candle = null; state.lit = false;
+  state.bites += 1;
+  state.uses = (state.uses ?? 0) + 1;
+  const newHunger = Math.min(20,
+    hunger + CAKE_HUNGER_PER_SLICE);
+  const saturation = Math.min(newHunger,
+    (opts.saturation ?? 0) + CAKE_SATURATION_PER_SLICE);
+  if (state.bites >= CAKE_SLICES) state.broken = true;
+  return { ok: true, reason: 'slice-eaten',
+    hunger: newHunger, saturation,
+    hungerRestored: CAKE_HUNGER_PER_SLICE,
+    saturationRestored: CAKE_SATURATION_PER_SLICE,
+    animationTicks: 0, ...base, drops,
+    ...cakeView(state) };
+}
+// Break, piston and support loss drop only the candle,
+// never the cake, Silk Touch included. A falling block
+// landing on it breaks into a drop and the cake stays.
+export function cakeBreak(state, opts = {}) {
+  if (!state || state.broken) return { drops: [],
+    ...cakeView(state) };
+  if (opts.fallingBlock) return { drops:
+    [{ id: String(opts.fallingBlock).toLowerCase(),
+      count: 1 }], fallingBlockBroke: true,
+    ...cakeView(state) };
+  const drops = state.candle
+    ? [{ id: state.candle, count: 1 }] : [];
+  state.broken = true; state.candle = null;
+  state.lit = false;
+  return { drops, recollected: false,
+    cause: opts.piston ? 'piston'
+      : opts.supportLost ? 'support-lost' : 'break',
+    ...cakeView(state) };
+}
+
+// Daylight detector use (wiki Daylight Detector page, Java
+// model): crafted from 3 glass over 3 nether quartz over 3
+// any wooden slabs, hardness and blast resistance 0.2,
+// mined by hand or any tool, axe quickest, stacks to 64,
+// transparent, not waterloggable or flammable in Java,
+// catches fire from lava, 3/8 block high, pistons cannot
+// move it, water and lava flow around it, furnace fuel
+// for 1.5 items. Using it toggles inverted mode and
+// manually updates the output; otherwise output updates
+// every 20 game ticks (1 second). Active it emits weak
+// power in all six directions. Non-inverted power follows
+// the wiki table at sky light 15 for clear, rain or snow
+// and thunder (clear peaks 15 at noon, rain 12, thunder
+// 10, all 0 from 13670 to 22330); shade subtracts the
+// missing sky light. Block light never activates it.
+// Non-inverted never signals in the Nether or the End.
+// Inverted is not a plain inversion: power is 15 minus
+// the internal sky light level, so clear midnight exposed
+// (internal 4) gives 11, fully covered gives 15 always,
+// shade raises it; in Java inverted always gives 15 in
+// the Nether. Breaking either mode drops a regular
+// daylight detector, never the inverted form.
+export const DAYLIGHT_DETECTOR_ID = 'daylight_detector';
+export const DAYLIGHT_DETECTOR_INVERTED_ID =
+  'daylight_detector_inverted';
+export const DAYLIGHT_DETECTOR_HARDNESS = 0.2;
+export const DAYLIGHT_DETECTOR_BLAST_RESISTANCE = 0.2;
+export const DAYLIGHT_DETECTOR_HEIGHT = 3 / 8;
+export const DAYLIGHT_DETECTOR_STACK = 64;
+export const DAYLIGHT_DETECTOR_FUEL_ITEMS = 1.5;
+export const DAYLIGHT_DETECTOR_UPDATE_TICKS = 20;
+// [start tick, power] breakpoints, sky light 15, wiki table.
+export const DAYLIGHT_POWER_TABLE = {
+  clear: [[0,7],[167,8],[536,9],[934,10],[1372,11],
+    [1866,12],[2445,13],[3176,14],[4295,15],[7706,14],
+    [8826,13],[9557,12],[10136,11],[10629,10],[11067,9],
+    [11465,8],[11835,7],[12041,6],[12233,5],[12471,4],
+    [12705,3],[12931,2],[13219,1],[13670,0],[22331,1],
+    [22782,2],[23070,3],[23297,4],[23530,5],[23768,6],
+    [23961,7]],
+  rain: [[0,6],[395,7],[883,8],[1430,9],[2070,10],
+    [2876,11],[4109,12],[7892,11],[9125,10],[9931,9],
+    [10571,8],[11119,7],[11607,6],[12010,5],[12256,4],
+    [12497,3],[12769,2],[13203,1],[13670,0],[22331,1],
+    [22799,2],[23232,3],[23505,4],[23746,5],[23992,6]],
+  thunder: [[0,4],[60,5],[442,6],[1040,7],[1736,8],
+    [2609,9],[3943,10],[8059,9],[9392,8],[10266,7],
+    [10962,6],[11560,5],[11941,4],[12300,3],[12648,2],
+    [13058,1],[13670,0],[22331,1],[22944,2],[23353,3],
+    [23701,4]],
+};
+const ddClamp15 = (n, dflt) => Math.max(0, Math.min(15,
+  Math.floor(n ?? dflt) || 0));
+export function daylightDetectorPowerFor(timeOfDay = 6000,
+    opts = {}) {
+  const dim = String(opts.dimension ?? 'overworld')
+    .toLowerCase();
+  const sky = ddClamp15(opts.internalSkyLight ??
+    opts.skyLight, 15);
+  if (opts.inverted) {
+    if (dim === 'nether' || dim === 'the_nether') return 15;
+    return 15 - sky;
+  }
+  if (dim !== 'overworld') return 0;
+  const w = String(opts.weather ?? 'clear').toLowerCase();
+  const table = DAYLIGHT_POWER_TABLE[
+    w === 'thunder' ? 'thunder'
+    : (w === 'rain' || w === 'snow') ? 'rain' : 'clear'];
+  const t = ((Math.floor(timeOfDay) || 0) % 24000 + 24000)
+    % 24000;
+  let power = table[0][1];
+  for (const [start, p] of table) if (t >= start) power = p;
+  return Math.max(0, power - (15 - sky));
+}
+export function createDaylightDetector(opts = {}) {
+  return { id: DAYLIGHT_DETECTOR_ID,
+    inverted: !!opts.inverted,
+    power: ddClamp15(opts.power, 0),
+    broken: false, uses: 0, updates: 0 };
+}
+export function daylightDetectorBlockId(state) {
+  if (!state || state.broken) return null;
+  return state.inverted ? DAYLIGHT_DETECTOR_INVERTED_ID
+    : DAYLIGHT_DETECTOR_ID;
+}
+export function daylightDetectorSignal(state) {
+  return !state || state.broken ? 0 : state.power;
+}
+const daylightDetectorView = (state) => ({
+  id: state?.broken ? null : DAYLIGHT_DETECTOR_ID,
+  blockId: daylightDetectorBlockId(state),
+  inverted: !!state?.inverted,
+  power: daylightDetectorSignal(state),
+  signal: daylightDetectorSignal(state),
+  weakPowerDirections: state && !state.broken
+    && state.power > 0 ? 6 : 0,
+  broken: !!state?.broken, uses: state?.uses ?? 0,
+  updates: state?.updates ?? 0 });
+function daylightDetectorRefresh(state, env = {}) {
+  const before = state.power;
+  state.power = daylightDetectorPowerFor(
+    env.timeOfDay ?? 6000,
+    { ...env, inverted: state.inverted });
+  state.updates = (state.updates ?? 0) + 1;
+  return { updated: true, changed: state.power !== before,
+    ...daylightDetectorView(state) };
+}
+// Scheduled update: only when gametime is divisible by 20.
+export function tickDaylightDetector(state, env = {}) {
+  if (!state || state.broken) return { ok: false,
+    reason: 'no-detector', updated: false, changed: false,
+    ...daylightDetectorView(state) };
+  const gt = env.gametime ?? env.gameTime;
+  if (gt != null && ((Math.floor(gt) % 20) + 20) % 20 !== 0)
+    return { ok: true, updated: false, changed: false,
+      ...daylightDetectorView(state) };
+  return { ok: true, ...daylightDetectorRefresh(state, env) };
+}
+// Right-click toggles inverted and manually updates at once.
+export function daylightDetectorUse(state, env = {}) {
+  if (!state || state.broken) return { ok: false,
+    reason: 'no-detector', consumed: 0, updated: false,
+    changed: false, ...daylightDetectorView(state) };
+  state.inverted = !state.inverted;
+  state.uses = (state.uses ?? 0) + 1;
+  return { ok: true, reason: state.inverted
+      ? 'inverted' : 'regular', consumed: 0,
+    ...daylightDetectorRefresh(state, env) };
+}
+// Break drops a regular detector even when inverted.
+// Pistons cannot move it; fluids flow around, no effect.
+export function daylightDetectorBreak(state, opts = {}) {
+  if (!state || state.broken) return { drops: [],
+    ...daylightDetectorView(state) };
+  if (opts.piston) return { drops: [], moved: false,
+    cause: 'piston-immovable',
+    ...daylightDetectorView(state) };
+  if (opts.water || opts.lava) return { drops: [],
+    moved: false, cause: 'fluid-flows-around',
+    ...daylightDetectorView(state) };
+  state.broken = true; state.power = 0;
+  return { drops: [{ id: DAYLIGHT_DETECTOR_ID, count: 1 }],
+    cause: 'break', ...daylightDetectorView(state) };
+}
+
+// Lodestone use (wiki Lodestone page, Java 1.21 model):
+// crafted from 8 chiseled stone bricks around 1 netherite
+// ingot (iron ingot only from 1.21.5, not this model),
+// hardness and blast resistance 3.5, a pickaxe is required
+// to mine it and then it drops itself, mined without a
+// pickaxe it is slower and drops nothing, stacks to 64,
+// pistons cannot push it or pull it with sticky pistons.
+// Using a regular compass on it turns that one compass
+// into a lodestone compass with an enchantment glint,
+// pointing at this lodestone instead of world spawn, in
+// the Overworld, the Nether and the End alike; using an
+// already linked lodestone compass on another lodestone
+// relinks it. A recovery compass and every other item
+// refuse and nothing is consumed. Any number of compasses
+// can link to one lodestone. The needle is horizontal
+// only. If the lodestone is broken, or the compass is in
+// a different dimension than its lodestone, the needle
+// spins randomly instead of pointing. No comparator
+// output: a comparator reads 0.
+export const LODESTONE_ID = 'lodestone';
+export const LODESTONE_HARDNESS = 3.5;
+export const LODESTONE_BLAST_RESISTANCE = 3.5;
+export const LODESTONE_STACK = 64;
+export const LODESTONE_DIMENSIONS = ['overworld', 'nether',
+  'the_end'];
+const lodestoneDim = (d) => {
+  const s = String(d ?? 'overworld').toLowerCase();
+  if (s === 'the_nether') return 'nether';
+  if (s === 'end') return 'the_end';
+  return LODESTONE_DIMENSIONS.includes(s) ? s : 'overworld';
+};
+const lodestonePos = (o = {}) => ({
+  x: Math.floor(o.x ?? 0) || 0,
+  y: Math.floor(o.y ?? 64) || 0,
+  z: Math.floor(o.z ?? 0) || 0,
+  dimension: lodestoneDim(o.dimension) });
+export function createLodestone(opts = {}) {
+  return { id: LODESTONE_ID, ...lodestonePos(opts),
+    broken: false, uses: 0, linked: 0 };
+}
+export function lodestoneSignal(state) { return 0; }
+const lodestoneView = (state) => ({
+  id: state?.broken ? null : LODESTONE_ID,
+  x: state?.x ?? null, y: state?.y ?? null,
+  z: state?.z ?? null,
+  dimension: state?.dimension ?? null,
+  signal: lodestoneSignal(state),
+  broken: !!state?.broken, uses: state?.uses ?? 0,
+  linked: state?.linked ?? 0 });
+// Right-click with a compass: one compass links, rest stays.
+export function lodestoneUse(state, item = null) {
+  const fail = (reason) => ({ ok: false, reason,
+    consumed: { item: 0 }, output: null,
+    ...lodestoneView(state) });
+  if (!state || state.broken) return fail('no-lodestone');
+  const id = String(item?.id ?? item ?? '').toLowerCase();
+  if (!id) return fail('no-compass');
+  if ((item?.count ?? 1) < 1) return fail('empty-slot');
+  if (id === 'recovery_compass')
+    return fail('recovery-compass');
+  if (id !== 'compass' && id !== 'lodestone_compass')
+    return fail('not-compass');
+  state.uses = (state.uses ?? 0) + 1;
+  state.linked = (state.linked ?? 0) + 1;
+  const output = { id: 'lodestone_compass', count: 1,
+    glint: true, lodestone: lodestonePos(state) };
+  return { ok: true,
+    reason: id === 'compass' ? 'linked' : 'relinked',
+    consumed: { item: 1 },
+    remaining: Math.max(0, (item?.count ?? 1) - 1),
+    output, ...lodestoneView(state) };
+}
+// Where a lodestone compass needle goes for a holder.
+// opts: holder pos plus dimension, and lodestone state or
+// exists flag; a broken or absent lodestone spins.
+export function lodestoneCompassPoint(compass, opts = {}) {
+  const target = compass?.lodestone
+    ?? compass?.output?.lodestone ?? null;
+  if (!target) return { pointing: false, spinning: false,
+    reason: 'not-linked', target: null, angle: null };
+  const dim = lodestoneDim(opts.dimension);
+  if (dim !== lodestoneDim(target.dimension))
+    return { pointing: false, spinning: true,
+      reason: 'different-dimension',
+      target: lodestonePos(target), angle: null };
+  const exists = opts.state ? !opts.state.broken
+    : opts.exists !== false;
+  if (!exists) return { pointing: false, spinning: true,
+    reason: 'lodestone-broken',
+    target: lodestonePos(target), angle: null };
+  const dx = target.x - (opts.x ?? 0);
+  const dz = target.z - (opts.z ?? 0);
+  return { pointing: true, spinning: false,
+    reason: 'pointing', target: lodestonePos(target),
+    distance: Math.hypot(dx, dz),
+    angle: Math.atan2(dz, dx) };
+}
+// Break: pickaxe drops it, anything else drops nothing,
+// piston cannot move it at all.
+export function lodestoneBreak(state, opts = {}) {
+  if (!state || state.broken) return { drops: [],
+    ...lodestoneView(state) };
+  if (opts.piston) return { drops: [], moved: false,
+    cause: 'piston-immovable', ...lodestoneView(state) };
+  const tool = String(opts.tool ?? '').toLowerCase();
+  const pickaxe = tool === 'pickaxe'
+    || tool.endsWith('_pickaxe');
+  state.broken = true;
+  return { drops: pickaxe
+      ? [{ id: LODESTONE_ID, count: 1 }] : [],
+    cause: pickaxe ? 'break' : 'no-pickaxe',
+    ...lodestoneView(state) };
+}
+
+// Beacon use (wiki Beacon page, Java model): crafted
+// from 5 glass (top row and middle sides), 1 nether star
+// in the centre and 3 obsidian along the bottom,
+// hardness and blast resistance 3, mined successfully by
+// hand or any tool and then drops itself, an explosion
+// always drops it too, stacks to 64, transparent, light
+// 15, not waterloggable in Java, pistons cannot move it.
+// It activates only with an unobstructed view of the sky
+// (transparent blocks and bedrock above are allowed, so
+// it works under the Nether ceiling) on a pyramid of
+// iron, gold, diamond, emerald or netherite blocks, any
+// mix: level 1 is one 3x3 layer (9 blocks), then 5x5
+// (34), 7x7 (83) and 9x9 (164) underneath. Primary
+// powers unlock by level: speed and haste at 1,
+// resistance and jump boost at 2, strength at 3. Only a
+// full level 4 pyramid adds a secondary power:
+// regeneration I, or the primary again, raising it to
+// II; regeneration is never a primary and there is no
+// regeneration II. Confirming a choice costs exactly 1
+// iron ingot, gold ingot, emerald, diamond or netherite
+// ingot, any of them buys the same thing, and a refused
+// choice consumes nothing. Range is 10 per level plus
+// 10 (20, 30, 40, 50) to each side and downward, and up
+// to the top of the world. Every 4 seconds (80 ticks)
+// players in range get the effects again, lasting 9
+// seconds plus 2 per level (11 to 17 seconds), so they
+// linger a few seconds after leaving. Only players get
+// them. The beam rises to height 2048; stained glass or
+// panes above tint it, the first sets the dye colour and
+// each next averages its dye colour into the beam. No
+// comparator output, a comparator reads 0.
+export const BEACON_ID = 'beacon';
+export const BEACON_HARDNESS = 3;
+export const BEACON_BLAST_RESISTANCE = 3;
+export const BEACON_STACK = 64;
+export const BEACON_LIGHT = 15;
+export const BEACON_BEAM_HEIGHT = 2048;
+export const BEACON_REFRESH_TICKS = 80;
+export const BEACON_BASE_BLOCKS = ['iron_block',
+  'gold_block', 'diamond_block', 'emerald_block',
+  'netherite_block'];
+export const BEACON_PAYMENTS = ['iron_ingot',
+  'gold_ingot', 'emerald', 'diamond', 'netherite_ingot'];
+export const BEACON_PRIMARY = { speed: 1, haste: 1,
+  resistance: 2, jump_boost: 2, strength: 3 };
+export const BEACON_PYRAMID_BLOCKS = [0, 9, 34, 83, 164];
+const BEACON_DYE_RGB = { white: [249,255,254],
+  orange: [249,128,29], magenta: [199,78,189],
+  light_blue: [58,179,218], yellow: [254,216,61],
+  lime: [128,199,31], pink: [243,139,170],
+  gray: [71,79,82], light_gray: [157,157,151],
+  cyan: [22,156,156], purple: [137,50,184],
+  blue: [60,68,170], brown: [131,84,50],
+  green: [94,124,22], red: [176,46,38],
+  black: [29,29,33] };
+const beaconLevel = (v) => Math.max(0,
+  Math.min(4, Math.floor(v ?? 0) || 0));
+// Layers top down, each an array of block ids: a layer
+// counts only when complete and every layer above it is.
+export function beaconLevelFromLayers(layers = []) {
+  let level = 0;
+  for (let i = 0; i < 4; i++) {
+    const layer = layers[i] ?? [];
+    const need = (2 * i + 3) ** 2;
+    if (layer.length < need) break;
+    if (!layer.slice(0, need).every((id) =>
+      BEACON_BASE_BLOCKS.includes(
+        String(id).toLowerCase()))) break;
+    level = i + 1;
+  }
+  return level;
+}
+export function createBeacon(opts = {}) {
+  const level = opts.layers
+    ? beaconLevelFromLayers(opts.layers)
+    : beaconLevel(opts.level);
+  return { id: BEACON_ID, level,
+    skyClear: opts.skyClear !== false,
+    glass: [...(opts.glass ?? [])],
+    primary: null, secondary: null,
+    broken: false, uses: 0 };
+}
+export function beaconRange(state) {
+  const l = beaconLevel(state?.level ?? state);
+  return l ? 10 * l + 10 : 0;
+}
+export function beaconDurationTicks(state) {
+  const l = beaconLevel(state?.level ?? state);
+  return l ? (9 + 2 * l) * 20 : 0;
+}
+export function beaconActive(state) {
+  return !!state && !state.broken
+    && beaconLevel(state.level) >= 1 && !!state.skyClear;
+}
+export function beaconSignal(state) { return 0; }
+// Stained glass above, lowest first: first sets the dye
+// colour, each next averages its colour into the beam.
+export function beaconBeamColor(glass = []) {
+  let rgb = null;
+  for (const g of glass) {
+    const name = String(g).toLowerCase()
+      .replace(/_stained_glass(_pane)?$/, '');
+    const dye = BEACON_DYE_RGB[name];
+    if (!dye) continue;
+    rgb = rgb ? rgb.map((c, i) =>
+      Math.floor((c + dye[i]) / 2)) : [...dye];
+  }
+  return rgb;
+}
+const beaconView = (state) => ({
+  id: state?.broken ? null : BEACON_ID,
+  level: beaconLevel(state?.level),
+  active: beaconActive(state),
+  range: beaconRange(state),
+  durationTicks: beaconDurationTicks(state),
+  primary: state?.primary ?? null,
+  secondary: state?.secondary ?? null,
+  beamColor: state && !state.broken
+    ? beaconBeamColor(state.glass ?? []) : null,
+  signal: beaconSignal(state),
+  broken: !!state?.broken, uses: state?.uses ?? 0 });
+// Confirm powers in the GUI: payment of 1, refusals free.
+export function beaconUse(state, payment = null,
+    opts = {}) {
+  const fail = (reason) => ({ ok: false, reason,
+    consumed: { payment: 0 }, ...beaconView(state) });
+  if (!state || state.broken) return fail('no-beacon');
+  if (beaconLevel(state.level) < 1)
+    return fail('no-pyramid');
+  if (!state.skyClear) return fail('sky-blocked');
+  const primary = String(opts.primary ?? '')
+    .toLowerCase();
+  if (primary === 'regeneration')
+    return fail('regeneration-not-primary');
+  if (!(primary in BEACON_PRIMARY))
+    return fail('unknown-primary');
+  if (BEACON_PRIMARY[primary] > state.level)
+    return fail('primary-locked');
+  const secondary = opts.secondary
+    ? String(opts.secondary).toLowerCase() : null;
+  if (secondary) {
+    if (state.level < 4)
+      return fail('secondary-needs-level-4');
+    if (secondary !== 'regeneration'
+        && secondary !== primary)
+      return fail('unknown-secondary');
+  }
+  const payId = String(payment?.id ?? payment ?? '')
+    .toLowerCase();
+  if (!payId) return fail('no-payment');
+  if ((payment?.count ?? 1) < 1)
+    return fail('empty-slot');
+  if (!BEACON_PAYMENTS.includes(payId))
+    return fail('bad-payment');
+  state.primary = primary;
+  state.secondary = secondary;
+  state.uses = (state.uses ?? 0) + 1;
+  return { ok: true, reason: 'powers-set',
+    consumed: { payment: 1 },
+    remaining: Math.max(0, (payment?.count ?? 1) - 1),
+    ...beaconView(state) };
+}
+// Effects for a player at an offset from the beacon:
+// range to each side and down, up to the world top.
+export function beaconEffects(state, opts = {}) {
+  if (!beaconActive(state) || !state.primary)
+    return { inRange: false, effects: [],
+      range: beaconRange(state),
+      durationTicks: beaconDurationTicks(state),
+      refreshTicks: BEACON_REFRESH_TICKS };
+  const range = beaconRange(state);
+  const inRange = Math.abs(opts.dx ?? 0) <= range
+    && Math.abs(opts.dz ?? 0) <= range
+    && (opts.dy ?? 0) >= -range;
+  const effects = inRange ? [{
+    id: state.primary,
+    amplifier: state.secondary === state.primary
+      ? 1 : 0 }] : [];
+  if (inRange && state.secondary === 'regeneration')
+    effects.push({ id: 'regeneration', amplifier: 0 });
+  return { inRange, effects, range,
+    durationTicks: beaconDurationTicks(state),
+    refreshTicks: BEACON_REFRESH_TICKS };
+}
+// Break: hand or any tool drops it, explosion always
+// drops it, piston cannot move it at all.
+export function beaconBreak(state, opts = {}) {
+  if (!state || state.broken) return { drops: [],
+    ...beaconView(state) };
+  if (opts.piston) return { drops: [], moved: false,
+    cause: 'piston-immovable', ...beaconView(state) };
+  state.broken = true;
+  return { drops: [{ id: BEACON_ID, count: 1 }],
+    cause: opts.explosion ? 'explosion' : 'break',
+    ...beaconView(state) };
+}
+
+// Ender chest use (wiki Ender Chest page, Java model):
+// crafted from 8 obsidian around 1 eye of ender, hardness
+// 22.5, blast resistance 600, a pickaxe is required to
+// mine it, stacks to 64, emits light level 7, and pistons
+// cannot push or pull it because it is a block entity.
+// Mined with a pickaxe it drops 8 obsidian, mined with a
+// Silk Touch pickaxe it drops itself, mined without a
+// pickaxe it drops nothing. Its 27 slots (3 rows of 9)
+// are not stored in the block: every ender chest opens
+// the same per-player inventory, shared across all ender
+// chests and all dimensions, a different player sees a
+// different inventory, and the contents survive the block
+// being broken and never spill. Unlike a regular chest
+// it opens even with a solid opaque block above it or a
+// cat sitting on top. No comparator output: a comparator
+// reads 0, and hoppers cannot insert into it or take
+// from it. The shared store is caller owned when passed
+// in, otherwise one module level store is shared.
+export const ENDER_CHEST_ID = 'ender_chest';
+export const ENDER_CHEST_HARDNESS = 22.5;
+export const ENDER_CHEST_BLAST_RESISTANCE = 600;
+export const ENDER_CHEST_STACK = 64;
+export const ENDER_CHEST_LIGHT = 7;
+export const ENDER_CHEST_SLOTS = 27;
+export function createEnderChestStore() {
+  return { players: {} };
+}
+const enderChestDefaultStore = createEnderChestStore();
+const enderChestSlots = (store, playerId) => {
+  const st = store && store.players
+    ? store : enderChestDefaultStore;
+  const key = String(playerId ?? 'player');
+  if (!Array.isArray(st.players[key]))
+    st.players[key] = Array(ENDER_CHEST_SLOTS).fill(null);
+  return st.players[key];
+};
+export function createEnderChest(opts = {}) {
+  return { id: ENDER_CHEST_ID,
+    dimension: String(opts.dimension ?? 'overworld')
+      .toLowerCase(),
+    store: opts.store && opts.store.players
+      ? opts.store : enderChestDefaultStore,
+    broken: false, uses: 0 };
+}
+export function enderChestSignal(state) { return 0; }
+const enderChestView = (state, playerId) => ({
+  id: state?.broken ? null : ENDER_CHEST_ID,
+  dimension: state?.dimension ?? null,
+  playerId: String(playerId ?? 'player'),
+  slotCount: ENDER_CHEST_SLOTS,
+  slots: state
+    ? enderChestSlots(state.store, playerId)
+        .map((s) => s ? { ...s } : null)
+    : Array(ENDER_CHEST_SLOTS).fill(null),
+  light: state?.broken ? 0 : ENDER_CHEST_LIGHT,
+  signal: enderChestSignal(state),
+  broken: !!state?.broken, uses: state?.uses ?? 0 });
+// Right-click: open this player inventory. A solid block
+// above or a cat on top never blocks an ender chest.
+export function enderChestUse(state, opts = {}) {
+  const playerId = typeof opts === 'string'
+    ? opts : (opts.playerId ?? 'player');
+  if (!state || state.broken) return { ok: false,
+    reason: 'no-ender-chest',
+    ...enderChestView(state, playerId) };
+  state.uses = (state.uses ?? 0) + 1;
+  return { ok: true, reason: 'opened',
+    opensWithBlockAbove: true,
+    opensWithCatOnTop: true,
+    ...enderChestView(state, playerId) };
+}
+// Put a stack into the shared inventory: top up matching
+// stacks first, then empty slots, honouring stack limits.
+export function enderChestInsert(state, item, opts = {}) {
+  const playerId = opts.playerId ?? 'player';
+  const fail = (reason) => ({ ok: false, reason,
+    inserted: 0,
+    remaining: Math.max(0, item?.count ?? 0),
+    ...enderChestView(state, playerId) });
+  if (!state || state.broken) return fail('no-ender-chest');
+  const id = String(item?.id ?? item ?? '').toLowerCase();
+  if (!id) return fail('no-item');
+  let left = Math.floor(item?.count ?? 1);
+  if (!(left > 0)) return fail('empty-slot');
+  const cap = maxStack(id, opts.defs);
+  const slots = enderChestSlots(state.store, playerId);
+  for (const pass of [0, 1]) {
+    for (let i = 0; i < slots.length && left > 0; i++) {
+      const cur = slots[i];
+      if (pass === 0 && (!cur || cur.id !== id)) continue;
+      if (pass === 1 && cur) continue;
+      const room = cap - (cur?.count ?? 0);
+      if (room <= 0) continue;
+      const put = Math.min(room, left);
+      slots[i] = { id, count: (cur?.count ?? 0) + put };
+      left -= put;
+    }
+  }
+  const inserted = Math.floor(item?.count ?? 1) - left;
+  return { ok: inserted > 0,
+    reason: left === 0 ? 'inserted'
+      : inserted > 0 ? 'partial' : 'full',
+    inserted, remaining: left,
+    ...enderChestView(state, playerId) };
+}
+// Take from one slot of the shared inventory, whole stack
+// by default, or opts.count items.
+export function enderChestTake(state, slot, opts = {}) {
+  const playerId = opts.playerId ?? 'player';
+  const fail = (reason) => ({ ok: false, reason,
+    output: null, ...enderChestView(state, playerId) });
+  if (!state || state.broken) return fail('no-ender-chest');
+  const i = Math.floor(slot);
+  if (!(i >= 0 && i < ENDER_CHEST_SLOTS))
+    return fail('bad-slot');
+  const slots = enderChestSlots(state.store, playerId);
+  const cur = slots[i];
+  if (!cur) return fail('empty-slot');
+  const take = Math.min(cur.count,
+    Math.max(1, Math.floor(opts.count ?? cur.count)));
+  slots[i] = take >= cur.count ? null
+    : { id: cur.id, count: cur.count - take };
+  return { ok: true, reason: 'taken',
+    output: { id: cur.id, count: take },
+    ...enderChestView(state, playerId) };
+}
+// Break: pickaxe drops 8 obsidian, Silk Touch pickaxe
+// drops the chest itself, no pickaxe drops nothing,
+// piston cannot move it. Contents stay in the store.
+export function enderChestBreak(state, opts = {}) {
+  const playerId = opts.playerId ?? 'player';
+  if (!state || state.broken) return { drops: [],
+    ...enderChestView(state, playerId) };
+  if (opts.piston) return { drops: [], moved: false,
+    cause: 'piston-immovable',
+    ...enderChestView(state, playerId) };
+  const tool = String(opts.tool?.id ?? opts.tool ?? '')
+    .toLowerCase();
+  const pickaxe = tool === 'pickaxe'
+    || tool.endsWith('_pickaxe');
+  const ench = opts.enchantments
+    ?? opts.tool?.enchantments ?? [];
+  const silk = pickaxe && (opts.silkTouch === true
+    || ench.includes('silk_touch')
+    || ench.includes('silkTouch'));
+  state.broken = true;
+  return { drops: silk
+      ? [{ id: ENDER_CHEST_ID, count: 1 }]
+      : pickaxe ? [{ id: 'obsidian', count: 8 }] : [],
+    cause: silk ? 'silk-touch'
+      : pickaxe ? 'break' : 'no-pickaxe',
+    contentsKept: true,
+    ...enderChestView(state, playerId) };
+}
+
+// Shulker box use (wiki Shulker Box page, Java model):
+// crafted from 2 shulker shells around 1 chest, hardness
+// 2, blast resistance 6, stacks to 1, no light, pistons
+// cannot push or pull it because it is a block entity.
+// Its 27 slots (3 rows of 9) are stored in the block:
+// broken, it drops itself as one item keeping every
+// slot, and placing that item restores the contents, so
+// nothing spills. A shulker box cannot be put inside
+// another shulker box. It opens only with space above:
+// a solid block directly above blocks the lid. Dyeing
+// with any of the 16 dyes recolours it and keeps the
+// contents; washing in a cauldron removes the colour.
+// A comparator reads container fullness like a chest,
+// and hoppers can insert into it and take from it.
+export const SHULKER_BOX_ID = 'shulker_box';
+export const SHULKER_BOX_HARDNESS = 2;
+export const SHULKER_BOX_BLAST_RESISTANCE = 6;
+export const SHULKER_BOX_STACK = 1;
+export const SHULKER_BOX_SLOTS = 27;
+export const SHULKER_BOX_COLORS = ['white', 'light_gray',
+  'gray', 'black', 'brown', 'red', 'orange', 'yellow',
+  'lime', 'green', 'cyan', 'light_blue', 'blue',
+  'purple', 'magenta', 'pink'];
+const shulkerColor = (c) => {
+  const s = String(c ?? '').toLowerCase()
+    .replace(/_shulker_box$/, '');
+  return SHULKER_BOX_COLORS.includes(s) ? s : null;
+};
+export const shulkerBoxId = (color) => {
+  const c = shulkerColor(color);
+  return c ? c + '_shulker_box' : SHULKER_BOX_ID;
+};
+const shulkerSlots = (slots) => Array.from(
+  { length: SHULKER_BOX_SLOTS }, (_, i) => {
+    const s = Array.isArray(slots) ? slots[i] : null;
+    return s && s.id && s.count > 0
+      ? { id: String(s.id).toLowerCase(),
+          count: Math.floor(s.count) } : null;
+  });
+export function createShulkerBox(opts = {}) {
+  return { id: SHULKER_BOX_ID,
+    color: shulkerColor(opts.color ?? opts.id),
+    slots: shulkerSlots(opts.slots),
+    broken: false, uses: 0 };
+}
+export function shulkerBoxSignal(state, defs) {
+  const slots = state?.broken ? [] : (state?.slots ?? []);
+  if (!slots.length) return 0;
+  let fullness = 0, any = false;
+  for (const s of slots) {
+    if (!s || !(s.count > 0)) continue;
+    any = true;
+    fullness += Math.min(1, s.count / maxStack(s.id, defs));
+  }
+  if (!any) return 0;
+  return 1 + Math.floor(14 * (fullness / slots.length));
+}
+const shulkerBoxView = (state, defs) => ({
+  id: state?.broken ? null : shulkerBoxId(state?.color),
+  color: state?.color ?? null,
+  slotCount: SHULKER_BOX_SLOTS,
+  slots: shulkerSlots(state?.slots),
+  itemCount: shulkerSlots(state?.slots)
+    .reduce((a, s) => a + (s?.count ?? 0), 0),
+  signal: shulkerBoxSignal(state, defs),
+  broken: !!state?.broken, uses: state?.uses ?? 0 });
+// Right-click: open, unless the lid is blocked above.
+export function shulkerBoxUse(state, opts = {}) {
+  if (!state || state.broken) return { ok: false,
+    reason: 'no-shulker-box', ...shulkerBoxView(state) };
+  if (opts.blockedAbove || opts.solidAbove)
+    return { ok: false, reason: 'blocked-above',
+      ...shulkerBoxView(state, opts.defs) };
+  state.uses = (state.uses ?? 0) + 1;
+  return { ok: true, reason: 'opened',
+    ...shulkerBoxView(state, opts.defs) };
+}
+// Put a stack in: top up matching stacks, then empties.
+// A shulker box never goes inside a shulker box.
+export function shulkerBoxInsert(state, item, opts = {}) {
+  const fail = (reason) => ({ ok: false, reason,
+    inserted: 0,
+    remaining: Math.max(0, item?.count ?? 0),
+    ...shulkerBoxView(state, opts.defs) });
+  if (!state || state.broken) return fail('no-shulker-box');
+  const id = String(item?.id ?? item ?? '').toLowerCase();
+  if (!id) return fail('no-item');
+  if (id === SHULKER_BOX_ID || id.endsWith('_shulker_box'))
+    return fail('shulker-in-shulker');
+  let left = Math.floor(item?.count ?? 1);
+  if (!(left > 0)) return fail('empty-slot');
+  const cap = maxStack(id, opts.defs);
+  for (const pass of [0, 1]) {
+    for (let i = 0; i < SHULKER_BOX_SLOTS && left > 0; i++) {
+      const cur = state.slots[i];
+      if (pass === 0 && (!cur || cur.id !== id)) continue;
+      if (pass === 1 && cur) continue;
+      const room = cap - (cur?.count ?? 0);
+      if (room <= 0) continue;
+      const put = Math.min(room, left);
+      state.slots[i] = { id, count: (cur?.count ?? 0) + put };
+      left -= put;
+    }
+  }
+  const inserted = Math.floor(item?.count ?? 1) - left;
+  return { ok: inserted > 0,
+    reason: left === 0 ? 'inserted'
+      : inserted > 0 ? 'partial' : 'full',
+    inserted, remaining: left,
+    ...shulkerBoxView(state, opts.defs) };
+}
+// Take from one slot, whole stack or opts.count items.
+export function shulkerBoxTake(state, slot, opts = {}) {
+  const fail = (reason) => ({ ok: false, reason,
+    output: null, ...shulkerBoxView(state, opts.defs) });
+  if (!state || state.broken) return fail('no-shulker-box');
+  const i = Math.floor(slot);
+  if (!(i >= 0 && i < SHULKER_BOX_SLOTS))
+    return fail('bad-slot');
+  const cur = state.slots[i];
+  if (!cur) return fail('empty-slot');
+  const take = Math.min(cur.count,
+    Math.max(1, Math.floor(opts.count ?? cur.count)));
+  state.slots[i] = take >= cur.count ? null
+    : { id: cur.id, count: cur.count - take };
+  return { ok: true, reason: 'taken',
+    output: { id: cur.id, count: take },
+    ...shulkerBoxView(state, opts.defs) };
+}
+// Dye in crafting / wash in a cauldron: contents stay.
+export function shulkerBoxDye(state, color) {
+  if (!state || state.broken) return { ok: false,
+    reason: 'no-shulker-box', ...shulkerBoxView(state) };
+  const c = shulkerColor(color);
+  if (!c) return { ok: false, reason: 'bad-color',
+    ...shulkerBoxView(state) };
+  state.color = c;
+  return { ok: true, reason: 'dyed',
+    ...shulkerBoxView(state) };
+}
+export function shulkerBoxWash(state) {
+  if (!state || state.broken) return { ok: false,
+    reason: 'no-shulker-box', ...shulkerBoxView(state) };
+  if (!state.color) return { ok: false,
+    reason: 'not-dyed', ...shulkerBoxView(state) };
+  state.color = null;
+  return { ok: true, reason: 'washed',
+    ...shulkerBoxView(state) };
+}
+// Break: drops itself as one item with all 27 slots
+// inside; piston cannot move it. Placing the dropped
+// item via createShulkerBox({id, slots}) restores it.
+export function shulkerBoxBreak(state, opts = {}) {
+  if (!state || state.broken) return { drops: [],
+    ...shulkerBoxView(state, opts.defs) };
+  if (opts.piston) return { drops: [], moved: false,
+    cause: 'piston-immovable',
+    ...shulkerBoxView(state, opts.defs) };
+  const drop = { id: shulkerBoxId(state.color), count: 1,
+    slots: shulkerSlots(state.slots) };
+  state.broken = true;
+  return { drops: [drop], cause: 'break',
+    contentsKept: true,
+    ...shulkerBoxView(state, opts.defs) };
+}
+
+// Crafter use (wiki Crafter page, Java model): crafted
+// from 5 iron ingots, 1 crafting table, 2 redstone dust
+// and 1 dropper, hardness 1.5, blast resistance 3.5,
+// pickaxe fastest, stack 64, pistons cannot push or pull
+// it. Nine slots in a 3x3 grid like a crafting table. An
+// empty slot can be toggled disabled: disabled slots hold
+// nothing, hoppers and droppers cannot insert into them,
+// and they count as blank for shaped recipes, which is
+// how a shaped layout is forced under automation. A
+// redstone rising edge crafts once: a held signal never
+// repeats, the signal must fall and rise again. One item
+// is consumed from every occupied slot, the result is
+// ejected from the front, or into a container facing the
+// front, and crafting remainders (recipe.remainder, for
+// example milk bucket to bucket) are ejected too. No
+// matching recipe consumes nothing. After a craft there
+// is a 4 game tick cooldown, at most 5 crafts a second.
+// Inserted items fill empty enabled slots first in slot
+// order, then top up the smallest matching stack, so a
+// feed spreads over the grid instead of piling up. A
+// comparator reads the number of occupied or disabled
+// slots, 0 to 9, stack size does not matter. Breaking
+// drops the crafter and spills its contents.
+export const CRAFTER_ID = 'crafter';
+export const CRAFTER_HARDNESS = 1.5;
+export const CRAFTER_BLAST_RESISTANCE = 3.5;
+export const CRAFTER_STACK = 64;
+export const CRAFTER_SLOTS = 9;
+export const CRAFTER_COOLDOWN_TICKS = 4;
+const crafterSlots = (slots) => Array.from(
+  { length: CRAFTER_SLOTS }, (_, i) => {
+    const s = Array.isArray(slots) ? slots[i] : null;
+    return s && s.id && s.count > 0
+      ? { id: String(s.id).toLowerCase(),
+          count: Math.floor(s.count) } : null;
+  });
+export function createCrafter(opts = {}) {
+  const disabled = Array.from(
+    { length: CRAFTER_SLOTS },
+    (_, i) => !!(opts.disabled ?? [])[i]);
+  const slots = crafterSlots(opts.slots);
+  for (let i = 0; i < CRAFTER_SLOTS; i++)
+    if (disabled[i]) slots[i] = null;
+  return { id: CRAFTER_ID, slots, disabled,
+    powered: false, cooldown: 0, crafts: 0,
+    broken: false };
+}
+export function crafterSignal(state) {
+  if (!state || state.broken) return 0;
+  let n = 0;
+  for (let i = 0; i < CRAFTER_SLOTS; i++)
+    if (state.disabled[i] || state.slots[i]) n++;
+  return n;
+}
+const crafterView = (state) => ({
+  id: state?.broken ? null : CRAFTER_ID,
+  slotCount: CRAFTER_SLOTS,
+  slots: crafterSlots(state?.slots),
+  disabled: Array.from({ length: CRAFTER_SLOTS },
+    (_, i) => !!(state?.disabled ?? [])[i]),
+  signal: crafterSignal(state),
+  powered: !!state?.powered,
+  cooldown: state?.cooldown ?? 0,
+  crafts: state?.crafts ?? 0,
+  broken: !!state?.broken });
+// Click an empty slot to toggle it disabled or enabled.
+// An occupied slot cannot be toggled.
+export function crafterToggleSlot(state, slot) {
+  const fail = (reason) => ({ ok: false, reason,
+    ...crafterView(state) });
+  if (!state || state.broken) return fail('no-crafter');
+  const i = Math.floor(slot);
+  if (!(i >= 0 && i < CRAFTER_SLOTS))
+    return fail('bad-slot');
+  if (state.slots[i]) return fail('slot-occupied');
+  state.disabled[i] = !state.disabled[i];
+  return { ok: true,
+    reason: state.disabled[i] ? 'disabled' : 'enabled',
+    ...crafterView(state) };
+}
+// Hopper / dropper / upstream crafter insert: empty
+// enabled slots first in order, then the smallest
+// matching stack. Disabled slots are skipped entirely.
+export function crafterInsert(state, item, opts = {}) {
+  const fail = (reason) => ({ ok: false, reason,
+    inserted: 0,
+    remaining: Math.max(0, item?.count ?? 0),
+    ...crafterView(state) });
+  if (!state || state.broken) return fail('no-crafter');
+  const id = String(item?.id ?? item ?? '').toLowerCase();
+  if (!id) return fail('no-item');
+  let left = Math.floor(item?.count ?? 1);
+  if (!(left > 0)) return fail('empty-slot');
+  const cap = maxStack(id, opts.defs);
+  while (left > 0) {
+    let target = -1;
+    for (let i = 0; i < CRAFTER_SLOTS; i++)
+      if (!state.disabled[i] && !state.slots[i]) {
+        target = i; break; }
+    if (target < 0) {
+      let smallest = Infinity;
+      for (let i = 0; i < CRAFTER_SLOTS; i++) {
+        const cur = state.slots[i];
+        if (state.disabled[i] || !cur || cur.id !== id)
+          continue;
+        if (cur.count < cap && cur.count < smallest) {
+          smallest = cur.count; target = i; }
+      }
+    }
+    if (target < 0) break;
+    const cur = state.slots[target];
+    // One item at a time, like a hopper feeding it, so
+    // the empty-slot rule spreads a stack over the grid.
+    state.slots[target] = { id,
+      count: (cur?.count ?? 0) + 1 };
+    left -= 1;
+  }
+  const inserted = Math.floor(item?.count ?? 1) - left;
+  return { ok: inserted > 0,
+    reason: left === 0 ? 'inserted'
+      : inserted > 0 ? 'partial' : 'full',
+    inserted, remaining: left, ...crafterView(state) };
+}
+export function tickCrafter(state, ticks = 1) {
+  if (state && !state.broken)
+    state.cooldown = Math.max(0,
+      (state.cooldown ?? 0) - Math.max(0, ticks));
+  return crafterView(state);
+}
+// Redstone input: call on every signal change with
+// opts.powered. Only the rising edge crafts, once.
+export function crafterPulse(state, recipes, opts = {}) {
+  const fail = (reason) => ({ ok: false, reason,
+    output: null, remainders: [], ...crafterView(state) });
+  if (!state || state.broken) return fail('no-crafter');
+  if (!opts.powered) {
+    state.powered = false;
+    return fail('no-signal');
+  }
+  if (state.powered) return fail('held-signal');
+  state.powered = true;
+  if ((state.cooldown ?? 0) > 0) return fail('cooldown');
+  const recipe = matchRecipe(state.slots, 3, recipes);
+  if (!recipe) return fail('no-recipe');
+  const remainders = [];
+  for (let i = 0; i < CRAFTER_SLOTS; i++) {
+    const cur = state.slots[i];
+    if (!cur) continue;
+    const rem = recipe.remainder?.[cur.id];
+    if (rem) remainders.push({ id: rem, count: 1 });
+    state.slots[i] = cur.count > 1
+      ? { id: cur.id, count: cur.count - 1 } : null;
+  }
+  state.cooldown = CRAFTER_COOLDOWN_TICKS;
+  state.crafts = (state.crafts ?? 0) + 1;
+  return { ok: true, reason: 'crafted',
+    output: recipeOutput(recipe), remainders,
+    destination: opts.frontContainer
+      ? 'container' : 'eject',
+    ...crafterView(state) };
+}
+// Break: drops itself and spills every occupied slot;
+// piston cannot move it.
+export function crafterBreak(state, opts = {}) {
+  if (!state || state.broken) return { drops: [],
+    ...crafterView(state) };
+  if (opts.piston) return { drops: [], moved: false,
+    cause: 'piston-immovable', ...crafterView(state) };
+  const drops = [{ id: CRAFTER_ID, count: 1 },
+    ...crafterSlots(state.slots).filter(Boolean)];
+  state.broken = true;
+  state.slots = crafterSlots(null);
+  return { drops, cause: 'break', ...crafterView(state) };
+}
+
+// Dispenser use (wiki Dispenser page, Java model):
+// crafted from 7 cobblestone, 1 bow and 1 redstone dust,
+// hardness 3.5, blast resistance 3.5, pickaxe fastest,
+// stack 64, pistons cannot push or pull it. Nine slots.
+// A redstone rising edge schedules one activation after
+// a 4 game tick delay (2 redstone ticks); a held signal
+// never repeats. On activation one random non-empty slot
+// is chosen and one item is used from it, with a special
+// behaviour per item: arrows, fire charges and wind
+// charges are shot, snowballs, eggs, splash and lingering
+// potions and experience bottles are thrown, TNT is
+// primed, water, lava and powder snow buckets place their
+// contents and leave an empty bucket behind, an empty
+// bucket collects a fluid in front, bone meal fertilizes,
+// flint and steel ignites and shears shear while staying
+// inside (durability, not the item, is spent), armor,
+// carved pumpkins and heads equip an entity in front,
+// boats and minecarts are placed as entities, shulker
+// boxes are placed as blocks, spawn eggs spawn. Anything
+// else drops as an item entity in front, or goes into a
+// container facing the front. An empty dispenser only
+// clicks. Hoppers insert and take like a chest. A
+// comparator reads fullness like a chest: 0 when empty,
+// else 1 plus floor(14 times filled fraction). Breaking
+// drops the dispenser and spills its contents.
+export const DISPENSER_ID = 'dispenser';
+export const DISPENSER_HARDNESS = 3.5;
+export const DISPENSER_BLAST_RESISTANCE = 3.5;
+export const DISPENSER_STACK = 64;
+export const DISPENSER_SLOTS = 9;
+export const DISPENSER_DELAY_TICKS = 4;
+const dispenserSlots = (slots) => Array.from(
+  { length: DISPENSER_SLOTS }, (_, i) => {
+    const s = Array.isArray(slots) ? slots[i] : null;
+    return s && s.id && s.count > 0
+      ? { id: String(s.id).toLowerCase(),
+          count: Math.floor(s.count) } : null;
+  });
+export function createDispenser(opts = {}) {
+  return { id: DISPENSER_ID,
+    slots: dispenserSlots(opts.slots),
+    facing: opts.facing || 'north',
+    powered: false, pending: 0, activations: 0,
+    broken: false };
+}
+export function dispenserSignal(state, defs) {
+  if (!state || state.broken) return 0;
+  let filled = 0, any = false;
+  for (const s of dispenserSlots(state.slots)) {
+    if (!s) continue;
+    any = true;
+    filled += s.count / maxStack(s.id, defs);
+  }
+  if (!any) return 0;
+  return Math.min(15,
+    1 + Math.floor(14 * filled / DISPENSER_SLOTS));
+}
+const dispenserView = (state) => ({
+  id: state?.broken ? null : DISPENSER_ID,
+  slotCount: DISPENSER_SLOTS,
+  slots: dispenserSlots(state?.slots),
+  facing: state?.facing || 'north',
+  signal: dispenserSignal(state),
+  powered: !!state?.powered,
+  pending: state?.pending ?? 0,
+  activations: state?.activations ?? 0,
+  broken: !!state?.broken });
+export function dispenserBehavior(id) {
+  const i = String(id ?? '').toLowerCase();
+  if (['arrow', 'spectral_arrow', 'tipped_arrow']
+    .includes(i)) return 'shoot-arrow';
+  if (i === 'fire_charge') return 'shoot-fireball';
+  if (i === 'wind_charge') return 'shoot-wind';
+  if (['snowball', 'egg', 'blue_egg', 'brown_egg']
+    .includes(i)) return 'throw';
+  if (['splash_potion', 'lingering_potion']
+    .includes(i)) return 'throw-potion';
+  if (i === 'experience_bottle') return 'throw-xp';
+  if (i === 'tnt') return 'prime-tnt';
+  if (['water_bucket', 'lava_bucket',
+    'powder_snow_bucket'].includes(i))
+    return 'place-fluid';
+  if (i === 'bucket') return 'collect-fluid';
+  if (i === 'bone_meal') return 'fertilize';
+  if (i === 'flint_and_steel') return 'ignite';
+  if (i === 'shears') return 'shear';
+  if (i.endsWith('_helmet') || i.endsWith('_chestplate')
+    || i.endsWith('_leggings') || i.endsWith('_boots')
+    || i === 'carved_pumpkin' || i.endsWith('_head')
+    || i.endsWith('_skull')) return 'equip';
+  if (i.endsWith('_boat') || i.endsWith('_raft')
+    || i === 'minecart' || i.endsWith('_minecart'))
+    return 'place-entity';
+  if (i === 'shulker_box' || i.endsWith('_shulker_box'))
+    return 'place-block';
+  if (i.endsWith('_spawn_egg')) return 'spawn';
+  return 'drop';
+}
+// Hopper insert: merge into matching stacks first, then
+// empty slots, like a chest.
+export function dispenserInsert(state, item, opts = {}) {
+  const fail = (reason) => ({ ok: false, reason,
+    inserted: 0,
+    remaining: Math.max(0, item?.count ?? 0),
+    ...dispenserView(state) });
+  if (!state || state.broken) return fail('no-dispenser');
+  const id = String(item?.id ?? item ?? '').toLowerCase();
+  if (!id) return fail('no-item');
+  let left = Math.floor(item?.count ?? 1);
+  if (!(left > 0)) return fail('empty-slot');
+  const cap = maxStack(id, opts.defs);
+  for (let pass = 0; pass < 2 && left > 0; pass++)
+    for (let i = 0; i < DISPENSER_SLOTS && left > 0; i++) {
+      const cur = state.slots[i];
+      if (pass === 0 && (!cur || cur.id !== id
+        || cur.count >= cap)) continue;
+      if (pass === 1 && cur) continue;
+      const put = Math.min(left, cap - (cur?.count ?? 0));
+      state.slots[i] = { id,
+        count: (cur?.count ?? 0) + put };
+      left -= put;
+    }
+  const inserted = Math.floor(item?.count ?? 1) - left;
+  return { ok: inserted > 0,
+    reason: left === 0 ? 'inserted'
+      : inserted > 0 ? 'partial' : 'full',
+    inserted, remaining: left, ...dispenserView(state) };
+}
+// Fire one activation now: random non-empty slot, one
+// item used. opts: rng, frontContainer, frontFluid.
+export function dispenserFire(state, opts = {}) {
+  const fail = (reason) => ({ ok: false, reason,
+    item: null, behavior: null, ...dispenserView(state) });
+  if (!state || state.broken) return fail('no-dispenser');
+  const occupied = [];
+  for (let i = 0; i < DISPENSER_SLOTS; i++)
+    if (state.slots[i]) occupied.push(i);
+  if (!occupied.length) return fail('empty-click');
+  const rng = opts.rng || Math.random;
+  const slot = occupied[Math.min(occupied.length - 1,
+    Math.floor(rng() * occupied.length))];
+  const cur = state.slots[slot];
+  const behavior = dispenserBehavior(cur.id);
+  let returned = null, destination = 'front';
+  if (behavior === 'ignite' || behavior === 'shear') {
+    destination = 'stays'; // durability spent, item kept
+  } else if (behavior === 'place-fluid') {
+    state.slots[slot] = { id: 'bucket', count: 1 };
+    returned = { id: 'bucket', count: 1 };
+  } else if (behavior === 'collect-fluid'
+    && opts.frontFluid) {
+    const filledId = opts.frontFluid + '_bucket';
+    state.slots[slot] = { id: filledId, count: 1 };
+    returned = { id: filledId, count: 1 };
+  } else {
+    state.slots[slot] = cur.count > 1
+      ? { id: cur.id, count: cur.count - 1 } : null;
+    if (behavior === 'drop' && opts.frontContainer)
+      destination = 'container';
+  }
+  state.activations = (state.activations ?? 0) + 1;
+  return { ok: true, reason: 'activated', slot,
+    item: { id: cur.id, count: 1 }, behavior,
+    destination, returned, ...dispenserView(state) };
+}
+// Redstone input: rising edge schedules activation after
+// the 4 tick delay; tickDispenser counts it down and
+// fires, returning the fire result on that tick.
+export function dispenserPulse(state, opts = {}) {
+  const fail = (reason) => ({ ok: false, reason,
+    ...dispenserView(state) });
+  if (!state || state.broken) return fail('no-dispenser');
+  if (!opts.powered) {
+    state.powered = false;
+    return fail('no-signal');
+  }
+  if (state.powered) return fail('held-signal');
+  state.powered = true;
+  state.pending = DISPENSER_DELAY_TICKS;
+  return { ok: true, reason: 'scheduled',
+    ...dispenserView(state) };
+}
+export function tickDispenser(state, ticks = 1,
+  opts = {}) {
+  if (!state || state.broken || !(state.pending > 0))
+    return { fired: false, ...dispenserView(state) };
+  state.pending -= Math.max(0, ticks);
+  if (state.pending > 0)
+    return { fired: false, ...dispenserView(state) };
+  state.pending = 0;
+  return { fired: true, ...dispenserFire(state, opts) };
+}
+export function dispenserBreak(state, opts = {}) {
+  if (!state || state.broken) return { drops: [],
+    ...dispenserView(state) };
+  if (opts.piston) return { drops: [], moved: false,
+    cause: 'piston-immovable', ...dispenserView(state) };
+  const drops = [{ id: DISPENSER_ID, count: 1 },
+    ...dispenserSlots(state.slots).filter(Boolean)];
+  state.broken = true;
+  state.slots = dispenserSlots(null);
+  state.pending = 0;
+  return { drops, cause: 'break',
+    ...dispenserView(state) };
+}
+
+// Dropper use (wiki Dropper page, Java model): crafted
+// from 7 cobblestone and 1 redstone dust (no bow, unlike
+// the dispenser), hardness 3.5, blast resistance 3.5,
+// pickaxe fastest, stack 64, pistons cannot push or pull
+// it. Nine slots. A redstone rising edge schedules one
+// activation after a 4 game tick delay; a held signal
+// never repeats. On activation one random non-empty slot
+// is chosen and exactly one item leaves it, with no
+// special behaviours at all: arrows, TNT, buckets, armor
+// and spawn eggs are simply dropped as an item entity in
+// front, or inserted into a container facing the front
+// (chest, hopper, another dropper or dispenser, crafter
+// and the like). Facing up it drops upward for item
+// elevators. An empty dropper only clicks. Hoppers
+// insert and take like a chest. A comparator reads
+// fullness like a chest: 0 when empty, else 1 plus
+// floor(14 times filled fraction). Breaking drops the
+// dropper and spills its contents.
+export const DROPPER_ID = 'dropper';
+export const DROPPER_HARDNESS = 3.5;
+export const DROPPER_BLAST_RESISTANCE = 3.5;
+export const DROPPER_STACK = 64;
+export const DROPPER_SLOTS = 9;
+export const DROPPER_DELAY_TICKS = 4;
+const dropperSlots = (slots) => Array.from(
+  { length: DROPPER_SLOTS }, (_, i) => {
+    const t = Array.isArray(slots) ? slots[i] : null;
+    return t && t.id && t.count > 0
+      ? { id: String(t.id).toLowerCase(),
+          count: Math.floor(t.count) } : null;
+  });
+export function createDropper(opts = {}) {
+  return { id: DROPPER_ID,
+    slots: dropperSlots(opts.slots),
+    facing: opts.facing || 'north',
+    powered: false, pending: 0, activations: 0,
+    broken: false };
+}
+export function dropperSignal(state, defs) {
+  if (!state || state.broken) return 0;
+  let filled = 0, any = false;
+  for (const t of dropperSlots(state.slots)) {
+    if (!t) continue;
+    any = true;
+    filled += t.count / maxStack(t.id, defs);
+  }
+  if (!any) return 0;
+  return Math.min(15,
+    1 + Math.floor(14 * filled / DROPPER_SLOTS));
+}
+const dropperView = (state) => ({
+  id: state?.broken ? null : DROPPER_ID,
+  slotCount: DROPPER_SLOTS,
+  slots: dropperSlots(state?.slots),
+  facing: state?.facing || 'north',
+  signal: dropperSignal(state),
+  powered: !!state?.powered,
+  pending: state?.pending ?? 0,
+  activations: state?.activations ?? 0,
+  broken: !!state?.broken });
+// Hopper insert: merge into matching stacks first, then
+// empty slots, like a chest.
+export function dropperInsert(state, item, opts = {}) {
+  const fail = (reason) => ({ ok: false, reason,
+    inserted: 0,
+    remaining: Math.max(0, item?.count ?? 0),
+    ...dropperView(state) });
+  if (!state || state.broken) return fail('no-dropper');
+  const id = String(item?.id ?? item ?? '').toLowerCase();
+  if (!id) return fail('no-item');
+  let left = Math.floor(item?.count ?? 1);
+  if (!(left > 0)) return fail('empty-slot');
+  const cap = maxStack(id, opts.defs);
+  for (let pass = 0; pass < 2 && left > 0; pass++)
+    for (let i = 0; i < DROPPER_SLOTS && left > 0; i++) {
+      const cur = state.slots[i];
+      if (pass === 0 && (!cur || cur.id !== id
+        || cur.count >= cap)) continue;
+      if (pass === 1 && cur) continue;
+      const put = Math.min(left, cap - (cur?.count ?? 0));
+      state.slots[i] = { id,
+        count: (cur?.count ?? 0) + put };
+      left -= put;
+    }
+  const inserted = Math.floor(item?.count ?? 1) - left;
+  return { ok: inserted > 0,
+    reason: left === 0 ? 'inserted'
+      : inserted > 0 ? 'partial' : 'full',
+    inserted, remaining: left, ...dropperView(state) };
+}
+// Fire one activation now: random non-empty slot, one
+// item dropped front or into a facing container. No
+// item gets dispenser behaviour here, ever.
+export function dropperFire(state, opts = {}) {
+  const fail = (reason) => ({ ok: false, reason,
+    item: null, behavior: null, ...dropperView(state) });
+  if (!state || state.broken) return fail('no-dropper');
+  const occupied = [];
+  for (let i = 0; i < DROPPER_SLOTS; i++)
+    if (state.slots[i]) occupied.push(i);
+  if (!occupied.length) return fail('empty-click');
+  const rng = opts.rng || Math.random;
+  const slot = occupied[Math.min(occupied.length - 1,
+    Math.floor(rng() * occupied.length))];
+  const cur = state.slots[slot];
+  state.slots[slot] = cur.count > 1
+    ? { id: cur.id, count: cur.count - 1 } : null;
+  state.activations = (state.activations ?? 0) + 1;
+  return { ok: true, reason: 'activated', slot,
+    item: { id: cur.id, count: 1 }, behavior: 'drop',
+    destination: opts.frontContainer
+      ? 'container' : 'front',
+    ...dropperView(state) };
+}
+// Redstone input: rising edge schedules activation after
+// the 4 tick delay; tickDropper counts it down and
+// fires, returning the fire result on that tick.
+export function dropperPulse(state, opts = {}) {
+  const fail = (reason) => ({ ok: false, reason,
+    ...dropperView(state) });
+  if (!state || state.broken) return fail('no-dropper');
+  if (!opts.powered) {
+    state.powered = false;
+    return fail('no-signal');
+  }
+  if (state.powered) return fail('held-signal');
+  state.powered = true;
+  state.pending = DROPPER_DELAY_TICKS;
+  return { ok: true, reason: 'scheduled',
+    ...dropperView(state) };
+}
+export function tickDropper(state, ticks = 1,
+  opts = {}) {
+  if (!state || state.broken || !(state.pending > 0))
+    return { fired: false, ...dropperView(state) };
+  state.pending -= Math.max(0, ticks);
+  if (state.pending > 0)
+    return { fired: false, ...dropperView(state) };
+  state.pending = 0;
+  return { fired: true, ...dropperFire(state, opts) };
+}
+export function dropperBreak(state, opts = {}) {
+  if (!state || state.broken) return { drops: [],
+    ...dropperView(state) };
+  if (opts.piston) return { drops: [], moved: false,
+    cause: 'piston-immovable', ...dropperView(state) };
+  const drops = [{ id: DROPPER_ID, count: 1 },
+    ...dropperSlots(state.slots).filter(Boolean)];
+  state.broken = true;
+  state.slots = dropperSlots(null);
+  state.pending = 0;
+  return { drops, cause: 'break',
+    ...dropperView(state) };
+}
+
+// Hopper use (wiki Hopper page, Java model): crafted
+// from 5 iron ingots around 1 chest, hardness 3, blast
+// resistance 4.8, pickaxe fastest, stack 64, pistons
+// cannot push or pull it. Five slots. The output faces
+// down or sideways, never up. Every 8 game ticks
+// (0.4 s, 2.5 items a second) an unlocked hopper moves
+// one item out of its first non-empty slot into the
+// container it faces and pulls one item from the first
+// non-empty slot of the container above that fits, so
+// a chain moves one item per hopper per cycle. It also
+// picks up item entities resting on top of it, as much
+// of the stack as fits. A redstone signal locks it: a
+// locked hopper neither pushes, pulls nor picks up,
+// though other hoppers and droppers can still insert
+// into it and take from it. A comparator reads fullness
+// like a chest over its 5 slots. Breaking drops the
+// hopper and spills its contents.
+export const HOPPER_ID = 'hopper';
+export const HOPPER_HARDNESS = 3;
+export const HOPPER_BLAST_RESISTANCE = 4.8;
+export const HOPPER_STACK = 64;
+export const HOPPER_SLOTS = 5;
+export const HOPPER_COOLDOWN_TICKS = 8;
+export const HOPPER_FACINGS = ['down', 'north', 'south',
+  'east', 'west'];
+const hopperSlots = (slots) => Array.from(
+  { length: HOPPER_SLOTS }, (_, i) => {
+    const t = Array.isArray(slots) ? slots[i] : null;
+    return t && t.id && t.count > 0
+      ? { id: String(t.id).toLowerCase(),
+          count: Math.floor(t.count) } : null;
+  });
+export function createHopper(opts = {}) {
+  const facing = HOPPER_FACINGS.includes(opts.facing)
+    ? opts.facing : 'down';
+  return { id: HOPPER_ID, slots: hopperSlots(opts.slots),
+    facing, powered: !!opts.powered, cooldown: 0,
+    transfers: 0, broken: false };
+}
+export function hopperSignal(state, defs) {
+  if (!state || state.broken) return 0;
+  let filled = 0, any = false;
+  for (const t of hopperSlots(state.slots)) {
+    if (!t) continue;
+    any = true;
+    filled += t.count / maxStack(t.id, defs);
+  }
+  if (!any) return 0;
+  return Math.min(15,
+    1 + Math.floor(14 * filled / HOPPER_SLOTS));
+}
+const hopperView = (state) => ({
+  id: state?.broken ? null : HOPPER_ID,
+  slotCount: HOPPER_SLOTS,
+  slots: hopperSlots(state?.slots),
+  facing: state?.facing || 'down',
+  signal: hopperSignal(state),
+  powered: !!state?.powered,
+  locked: !!state?.powered,
+  cooldown: state?.cooldown ?? 0,
+  transfers: state?.transfers ?? 0,
+  broken: !!state?.broken });
+// Insert from another hopper, a dropper or by hand:
+// merge into matching stacks first, then empty slots,
+// like a chest. Works even while locked.
+export function hopperInsert(state, item, opts = {}) {
+  const fail = (reason) => ({ ok: false, reason,
+    inserted: 0,
+    remaining: Math.max(0, item?.count ?? 0),
+    ...hopperView(state) });
+  if (!state || state.broken) return fail('no-hopper');
+  const id = String(item?.id ?? item ?? '').toLowerCase();
+  if (!id) return fail('no-item');
+  let left = Math.floor(item?.count ?? 1);
+  if (!(left > 0)) return fail('empty-slot');
+  const cap = maxStack(id, opts.defs);
+  for (let pass = 0; pass < 2 && left > 0; pass++)
+    for (let i = 0; i < HOPPER_SLOTS && left > 0; i++) {
+      const cur = state.slots[i];
+      if (pass === 0 && (!cur || cur.id !== id
+        || cur.count >= cap)) continue;
+      if (pass === 1 && cur) continue;
+      const put = Math.min(left, cap - (cur?.count ?? 0));
+      state.slots[i] = { id,
+        count: (cur?.count ?? 0) + put };
+      left -= put;
+    }
+  const inserted = Math.floor(item?.count ?? 1) - left;
+  return { ok: inserted > 0,
+    reason: left === 0 ? 'inserted'
+      : inserted > 0 ? 'partial' : 'full',
+    inserted, remaining: left, ...hopperView(state) };
+}
+const hopperCanFitOne = (state, id, defs) => {
+  const cap = maxStack(id, defs);
+  return state.slots.some((t) => !t
+    || (t.id === id && t.count < cap));
+};
+// Push one item from the first non-empty slot into the
+// faced container. opts.insert(item) must return the
+// count it could not take (0 when the item went in);
+// without it there is nowhere to push to.
+export function hopperPush(state, opts = {}) {
+  const fail = (reason) => ({ ok: false, reason,
+    item: null, ...hopperView(state) });
+  if (!state || state.broken) return fail('no-hopper');
+  if (state.powered) return fail('locked');
+  const slot = state.slots.findIndex(Boolean);
+  if (slot < 0) return fail('empty');
+  if (typeof opts.insert !== 'function')
+    return fail('no-destination');
+  const cur = state.slots[slot];
+  const left = opts.insert({ id: cur.id, count: 1 });
+  if (left > 0) return fail('destination-full');
+  state.slots[slot] = cur.count > 1
+    ? { id: cur.id, count: cur.count - 1 } : null;
+  state.transfers = (state.transfers ?? 0) + 1;
+  return { ok: true, reason: 'pushed', slot,
+    item: { id: cur.id, count: 1 }, ...hopperView(state) };
+}
+// Pull one item from the container above: the first
+// non-empty source slot whose item fits here. The
+// source slot array is mutated in place, like the
+// container above losing the item.
+export function hopperPull(state, sourceSlots,
+  opts = {}) {
+  const fail = (reason) => ({ ok: false, reason,
+    item: null, ...hopperView(state) });
+  if (!state || state.broken) return fail('no-hopper');
+  if (state.powered) return fail('locked');
+  if (!Array.isArray(sourceSlots))
+    return fail('no-source');
+  for (let i = 0; i < sourceSlots.length; i++) {
+    const cur = sourceSlots[i];
+    if (!cur || !cur.id || !(cur.count > 0)) continue;
+    const id = String(cur.id).toLowerCase();
+    if (!hopperCanFitOne(state, id, opts.defs)) continue;
+    const r = hopperInsert(state, { id, count: 1 },
+      opts);
+    if (!r.ok) continue;
+    sourceSlots[i] = cur.count > 1
+      ? { id, count: Math.floor(cur.count) - 1 } : null;
+    state.transfers = (state.transfers ?? 0) + 1;
+    return { ok: true, reason: 'pulled', sourceSlot: i,
+      item: { id, count: 1 }, ...hopperView(state) };
+  }
+  return fail(sourceSlots.some(Boolean)
+    ? 'no-room' : 'source-empty');
+}
+// Pick up an item entity resting on top: as much of
+// the stack as fits, the rest stays in the world.
+export function hopperPickup(state, item, opts = {}) {
+  if (state && !state.broken && state.powered)
+    return { ok: false, reason: 'locked', inserted: 0,
+      remaining: Math.max(0, item?.count ?? 0),
+      ...hopperView(state) };
+  const r = hopperInsert(state, item, opts);
+  if (r.ok) state.transfers =
+    (state.transfers ?? 0) + r.inserted;
+  return { ...r,
+    reason: r.ok ? 'picked-up' : r.reason };
+}
+// One transfer cycle every 8 ticks: push first, then
+// pull, then the cooldown starts again. A locked
+// hopper waits; its cooldown does not run down into a
+// transfer while powered.
+export function tickHopper(state, ticks = 1,
+  opts = {}) {
+  const idle = (reason) => ({ ok: false, reason,
+    pushed: null, pulled: null, ...hopperView(state) });
+  if (!state || state.broken) return idle('no-hopper');
+  if (opts.powered != null)
+    state.powered = !!opts.powered;
+  if (state.powered) return idle('locked');
+  state.cooldown = Math.max(0,
+    (state.cooldown ?? 0) - Math.max(0, ticks));
+  if (state.cooldown > 0) return idle('cooldown');
+  const pushed = hopperPush(state, opts);
+  const pulled = hopperPull(state, opts.sourceSlots,
+    opts);
+  const moved = pushed.ok || pulled.ok;
+  if (moved) state.cooldown = HOPPER_COOLDOWN_TICKS;
+  return { ok: moved,
+    reason: moved ? 'transferred' : 'nothing-to-move',
+    pushed: pushed.ok ? pushed.item : null,
+    pulled: pulled.ok ? pulled.item : null,
+    ...hopperView(state) };
+}
+export function hopperBreak(state, opts = {}) {
+  if (!state || state.broken) return { drops: [],
+    ...hopperView(state) };
+  if (opts.piston) return { drops: [], moved: false,
+    cause: 'piston-immovable', ...hopperView(state) };
+  const drops = [{ id: HOPPER_ID, count: 1 },
+    ...hopperSlots(state.slots).filter(Boolean)];
+  state.broken = true;
+  state.slots = hopperSlots(null);
+  state.cooldown = 0;
+  return { drops, cause: 'break',
+    ...hopperView(state) };
+}
+
+// Observer use (wiki Observer page, Java model):
+// crafted from 6 cobblestone, 2 redstone dust and
+// 1 nether quartz, hardness 3.5, blast resistance
+// 3.5, pickaxe fastest, stack 64. The face watches
+// the block in front of it (any of the 6 directions,
+// up and down included) and the back is the output.
+// When the block in front changes state, the output
+// emits a full strength 15 pulse after a delay of
+// 1 redstone tick (2 game ticks) and the pulse lasts
+// 1 redstone tick (2 game ticks); these are the Java
+// model values kept as constants below. While a pulse
+// is pending or running, further changes in front are
+// ignored, so a fast flicker still gives one pulse.
+// Unlike a hopper the observer is not immovable:
+// pistons can push and pull it, and being moved
+// triggers a detection just like a change in front,
+// which is what makes flying machines clock. A
+// comparator reads nothing from it. Breaking drops
+// the observer itself. Redstone and world wiring are
+// caller inputs here: the caller reports the change
+// in front and reads observerSignal for the output.
+export const OBSERVER_ID = 'observer';
+export const OBSERVER_HARDNESS = 3.5;
+export const OBSERVER_BLAST_RESISTANCE = 3.5;
+export const OBSERVER_STACK = 64;
+export const OBSERVER_DELAY_TICKS = 2;
+export const OBSERVER_PULSE_TICKS = 2;
+export const OBSERVER_FACINGS = ['north', 'south',
+  'east', 'west', 'up', 'down'];
+export function createObserver(opts = {}) {
+  const facing = OBSERVER_FACINGS.includes(opts.facing)
+    ? opts.facing : 'north';
+  return { id: OBSERVER_ID, facing, powered: false,
+    pending: 0, pulseLeft: 0, detections: 0,
+    broken: false };
+}
+export function observerSignal(state) {
+  if (!state || state.broken) return 0;
+  return state.powered ? 15 : 0;
+}
+const observerView = (state) => ({
+  id: state?.broken ? null : OBSERVER_ID,
+  facing: state?.facing || 'north',
+  powered: !!state?.powered && !state?.broken,
+  signal: observerSignal(state),
+  pending: state?.pending ?? 0,
+  pulseLeft: state?.pulseLeft ?? 0,
+  detections: state?.detections ?? 0,
+  broken: !!state?.broken });
+// The block in front changed state. Schedules one
+// pulse after OBSERVER_DELAY_TICKS. opts.blockChanged
+// false means the caller checked and nothing changed,
+// so nothing is scheduled. Changes arriving while a
+// pulse is pending or running are ignored (cooldown).
+export function observerDetect(state, opts = {}) {
+  const fail = (reason) => ({ ok: false, reason,
+    detected: false, ...observerView(state) });
+  if (!state || state.broken) return fail('no-observer');
+  if (opts.blockChanged === false)
+    return fail('no-change');
+  if ((state.pending ?? 0) > 0
+    || (state.pulseLeft ?? 0) > 0 || state.powered)
+    return fail('cooldown');
+  state.pending = OBSERVER_DELAY_TICKS;
+  state.detections = (state.detections ?? 0) + 1;
+  return { ok: true, reason: 'detected',
+    detected: true, ...observerView(state) };
+}
+// Advance game ticks: count the delay down, then the
+// output turns on for OBSERVER_PULSE_TICKS ticks and
+// turns off again. Powered is true only in the pulse.
+export function tickObserver(state, ticks = 1) {
+  if (!state || state.broken)
+    return { ok: false, reason: 'no-observer',
+      ...observerView(state) };
+  let left = Math.max(0, Math.floor(ticks));
+  while (left-- > 0) {
+    if ((state.pulseLeft ?? 0) > 0) {
+      state.pulseLeft--;
+      if (state.pulseLeft === 0) state.powered = false;
+    } else if ((state.pending ?? 0) > 0) {
+      state.pending--;
+      if (state.pending === 0) {
+        state.powered = true;
+        state.pulseLeft = OBSERVER_PULSE_TICKS;
+      }
+    } else break;
+  }
+  return { ok: true,
+    reason: state.powered ? 'powered'
+      : (state.pending ?? 0) > 0 ? 'pending' : 'idle',
+    ...observerView(state) };
+}
+// Piston push or pull: the observer moves (it is not
+// immovable) and the move itself triggers a detection,
+// like a change in front. During cooldown the move
+// still happens, only the detection is ignored.
+// opts.facing may set the facing after the move; a
+// piston alone never rotates it.
+export function observerMove(state, opts = {}) {
+  if (!state || state.broken)
+    return { ok: false, reason: 'no-observer',
+      moved: false, detected: false,
+      ...observerView(state) };
+  if (OBSERVER_FACINGS.includes(opts.facing))
+    state.facing = opts.facing;
+  const r = observerDetect(state);
+  return { ok: true,
+    reason: r.detected ? 'moved' : 'moved-cooldown',
+    moved: true, detected: r.detected,
+    ...observerView(state) };
+}
+export function observerBreak(state, opts = {}) {
+  if (!state || state.broken) return { drops: [],
+    ...observerView(state) };
+  if (opts.piston) {
+    const r = observerMove(state, opts);
+    return { drops: [], cause: 'piston-move',
+      moved: r.moved, detected: r.detected,
+      ...observerView(state) };
+  }
+  state.broken = true;
+  state.powered = false;
+  state.pending = 0;
+  state.pulseLeft = 0;
+  return { drops: [{ id: OBSERVER_ID, count: 1 }],
+    cause: 'break', ...observerView(state) };
+}
+
+// Redstone lamp use (wiki Redstone Lamp page, Java
+// model): crafted from 4 redstone dust in a plus
+// around 1 glowstone, hardness 0.3, blast resistance
+// 0.3, any tool or hand drops it, stack 64. It is a
+// solid opaque block, blocks sky light and conducts
+// redstone power. Any signal strength 1 to 15 lights
+// it instantly at full block light 15, never dimmer;
+// adjacent dust pointing away from it does not
+// activate it. When power is removed it stays lit
+// for 2 redstone ticks (4 game ticks, 0.2 s) before
+// going dark, and repowering inside that window
+// cancels the switch-off. Pistons can push and pull
+// it. A comparator reads nothing. Breaking drops it.
+// Redstone and world wiring are caller inputs: the
+// caller reports the incoming signal and reads
+// redstoneLampLight for the emitted light.
+export const REDSTONE_LAMP_ID = 'redstone_lamp';
+export const REDSTONE_LAMP_HARDNESS = 0.3;
+export const REDSTONE_LAMP_BLAST_RESISTANCE = 0.3;
+export const REDSTONE_LAMP_STACK = 64;
+export const REDSTONE_LAMP_LIGHT = 15;
+export const REDSTONE_LAMP_OFF_DELAY_TICKS = 4;
+export const REDSTONE_LAMP_OPAQUE = true;
+export function createRedstoneLamp(opts = {}) {
+  const powered = (opts.signal ?? 0) > 0 || !!opts.powered;
+  return { id: REDSTONE_LAMP_ID, powered,
+    lit: powered, offPending: 0, broken: false };
+}
+export function redstoneLampLight(state) {
+  if (!state || state.broken || !state.lit) return 0;
+  return REDSTONE_LAMP_LIGHT;
+}
+export function redstoneLampSignal(state) { return 0; }
+const redstoneLampView = (state) => ({
+  id: state?.broken ? null : REDSTONE_LAMP_ID,
+  powered: !!state?.powered && !state?.broken,
+  lit: !!state?.lit && !state?.broken,
+  light: redstoneLampLight(state),
+  offPending: state?.offPending ?? 0,
+  broken: !!state?.broken });
+// Report the incoming redstone signal (0 to 15, or
+// opts.powered). Power lights instantly; losing it
+// only schedules the switch-off. Dust configured to
+// point away never activates the lamp.
+export function redstoneLampPower(state, opts = {}) {
+  const fail = (reason) => ({ ok: false, reason,
+    observerUpdate: false, ...redstoneLampView(state) });
+  if (!state || state.broken) return fail('no-lamp');
+  if (opts.dustPointsAway) return fail('dust-away');
+  const signal = Math.max(0, Math.min(15,
+    Math.floor(opts.signal ?? (opts.powered ? 15 : 0))));
+  const wasLit = !!state.lit;
+  if (signal > 0) {
+    state.powered = true;
+    state.lit = true;
+    state.offPending = 0;
+    return { ok: true, reason: 'lit', signal,
+      observerUpdate: !wasLit,
+      ...redstoneLampView(state) };
+  }
+  state.powered = false;
+  if (state.lit && !(state.offPending > 0))
+    state.offPending = REDSTONE_LAMP_OFF_DELAY_TICKS;
+  return { ok: true,
+    reason: state.lit ? 'off-pending' : 'dark',
+    signal, observerUpdate: false,
+    ...redstoneLampView(state) };
+}
+// Advance game ticks: only the switch-off delay runs
+// here, switch-on is instant in redstoneLampPower.
+export function tickRedstoneLamp(state, ticks = 1) {
+  if (!state || state.broken)
+    return { ok: false, reason: 'no-lamp',
+      observerUpdate: false,
+      ...redstoneLampView(state) };
+  let left = Math.max(0, Math.floor(ticks));
+  let observerUpdate = false;
+  while (left-- > 0 && (state.offPending ?? 0) > 0) {
+    state.offPending--;
+    if (state.offPending === 0 && !state.powered) {
+      state.lit = false;
+      observerUpdate = true;
+    }
+  }
+  return { ok: true,
+    reason: state.lit
+      ? ((state.offPending ?? 0) > 0
+        ? 'off-pending' : 'lit') : 'dark',
+    observerUpdate, ...redstoneLampView(state) };
+}
+export function redstoneLampBreak(state, opts = {}) {
+  if (!state || state.broken) return { drops: [],
+    ...redstoneLampView(state) };
+  if (opts.piston) return { drops: [],
+    cause: 'piston-move', moved: true,
+    ...redstoneLampView(state) };
+  state.broken = true;
+  state.powered = false;
+  state.lit = false;
+  state.offPending = 0;
+  return { drops: [{ id: REDSTONE_LAMP_ID, count: 1 }],
+    cause: 'break', ...redstoneLampView(state) };
+}
+
+// Piston use (wiki Piston page, Java model): crafted
+// from 3 planks across the top, 4 cobblestone, 1 iron
+// ingot in the centre and 1 redstone dust below it;
+// a slimeball on a piston makes the sticky variant.
+// Hardness 1.5, blast resistance 1.5, a pickaxe mines
+// it and drops it, stack 64, faces any of 6
+// directions. Caller-input line model like the lamp:
+// state.front lists the blocks in front in order
+// (ids, or {id, extended} cells, null or air is a
+// gap) and the caller reports the incoming signal.
+// A rising edge extends at once in this model and
+// pushes the contiguous line by one block: at most
+// 12 movable blocks, fragile blocks break instead of
+// moving and do not count, an immovable block
+// (obsidian, bedrock, an extended piston, block
+// entity holders and friends, see pistonPushClass)
+// or a 13th movable block stops the extension with
+// nothing moved. Losing power retracts; a sticky
+// piston pulls the one pullable block behind its
+// head back with it (glazed terracotta, immovable
+// and fragile blocks stay), a normal piston pulls
+// nothing, and a caller-reported 1 tick short pulse
+// makes a sticky piston leave its block behind.
+// Quasi-connectivity is on by default: power above
+// (opts.quasiSignal) counts, but only with a block
+// update (opts.blockUpdate), and a block update
+// while powered retries a failed extension.
+// Breaking drops the piston (sticky drops sticky),
+// breaking the extended head drops it too and
+// removes the base, a non-pickaxe tool drops
+// nothing, another piston can move a retracted
+// piston but never an extended one. Not modeled:
+// the 2 tick moving_piston animation, entities,
+// slime and honey structures (pistonStructure in
+// the redstone world below covers those), redstone
+// wiring and world placement are caller inputs.
+export const PISTON_ID = 'piston';
+export const STICKY_PISTON_ID = 'sticky_piston';
+export const PISTON_HEAD_ID = 'piston_head';
+export const PISTON_HARDNESS = 1.5;
+export const PISTON_BLAST_RESISTANCE = 1.5;
+export const PISTON_STACK = 64;
+export const PISTON_PUSH_LIMIT = 12;
+export const PISTON_FACINGS = ['north', 'south',
+  'east', 'west', 'up', 'down'];
+const pistonCell = (b) => !b || b === 'air' ? null
+  : typeof b === 'string' ? { id: b }
+  : { id: b.id || b.type, extended: !!b.extended };
+export function createPiston(opts = {}) {
+  return { id: opts.sticky ? STICKY_PISTON_ID
+      : PISTON_ID,
+    sticky: !!opts.sticky,
+    facing: PISTON_FACINGS.includes(opts.facing)
+      ? opts.facing : 'east',
+    powered: false, extended: false, broken: false,
+    quasiConnectivity: opts.quasiConnectivity !== false,
+    front: (opts.front || opts.blocks || [])
+      .map(pistonCell),
+    ticks: 0, extendedTicks: 0 };
+}
+const pistonView = (state) => ({
+  id: state?.broken ? null
+    : (state?.id || PISTON_ID),
+  sticky: !!state?.sticky,
+  facing: state?.facing || 'east',
+  powered: !!state?.powered && !state?.broken,
+  extended: !!state?.extended && !state?.broken,
+  front: (state?.front || [])
+    .map((b) => b ? b.id : null),
+  broken: !!state?.broken });
+function pistonExtend(state) {
+  const line = [];
+  for (const b of state.front) {
+    if (!b) break;
+    line.push(b);
+  }
+  let movable = 0;
+  const brokenBlocks = [];
+  for (const b of line) {
+    const cls = pistonPushClass(b.id, b);
+    if (cls === 'immovable')
+      return { ok: false, reason: 'immovable',
+        blocker: b.id, pushed: 0,
+        brokenBlocks: [] };
+    if (cls === 'break') brokenBlocks.push(b.id);
+    else movable++;
+  }
+  if (movable > PISTON_PUSH_LIMIT)
+    return { ok: false, reason: 'push-limit-12',
+      blocker: line[line.length - 1]?.id || null,
+      pushed: 0, brokenBlocks: [] };
+  const next = [{ id: PISTON_HEAD_ID }];
+  line.forEach((b, i) => {
+    if (pistonPushClass(b.id, b) === 'break') return;
+    next[i + 1] = b;
+  });
+  for (let i = line.length + 1;
+    i < state.front.length; i++)
+    next[i] = state.front[i];
+  while (next.length && !next[next.length - 1])
+    next.pop();
+  state.front = next;
+  state.extended = true;
+  state.extendedTicks = 0;
+  return { ok: true, reason: 'extended',
+    blocker: null, pushed: movable, brokenBlocks };
+}
+function pistonRetract(state, opts = {}) {
+  const behind = state.front[1] || null;
+  let pulled = null;
+  const next = state.front.slice();
+  next[0] = null;
+  if (state.sticky && !opts.shortPulse && behind
+      && pistonCanPull(behind.id, behind)) {
+    pulled = behind.id;
+    next[0] = behind;
+    next[1] = null;
+  }
+  while (next.length && !next[next.length - 1])
+    next.pop();
+  state.front = next;
+  state.extended = false;
+  state.extendedTicks = 0;
+  return { ok: true,
+    reason: pulled ? 'retracted-pulled'
+      : 'retracted',
+    pulled };
+}
+// Report the incoming signal (0 to 15, or
+// opts.powered). opts.front replaces the line in
+// front before acting, opts.quasiSignal is power
+// above the piston, opts.shortPulse marks a 1 tick
+// pulse on the falling edge.
+export function pistonPower(state, opts = {}) {
+  const fail = (reason) => ({ ok: false, reason,
+    observerUpdate: false, ...pistonView(state) });
+  if (!state || state.broken) return fail('no-piston');
+  if (opts.front || opts.blocks)
+    state.front = (opts.front || opts.blocks)
+      .map(pistonCell);
+  const clamp = (v) => Math.max(0, Math.min(15,
+    Math.floor(v ?? 0)));
+  const signal = clamp(opts.signal
+    ?? (opts.powered ? 15 : 0));
+  const quasi = state.quasiConnectivity
+    ? clamp(opts.quasiSignal
+      ?? (opts.quasiPowered ? 15 : 0)) : 0;
+  const powered = signal > 0
+    || (quasi > 0 && opts.blockUpdate !== false);
+  if (powered && !state.powered) {
+    state.powered = true;
+    const r = pistonExtend(state);
+    return { ...r, signal, quasiSignal: quasi,
+      observerUpdate: r.ok, ...pistonView(state) };
+  }
+  if (powered && state.powered && !state.extended
+      && opts.blockUpdate) {
+    const r = pistonExtend(state);
+    return { ...r, signal, quasiSignal: quasi,
+      observerUpdate: r.ok, ...pistonView(state) };
+  }
+  if (!powered && state.powered) {
+    state.powered = false;
+    if (!state.extended)
+      return { ok: true, reason: 'retracted',
+        pulled: null, signal, quasiSignal: quasi,
+        observerUpdate: false,
+        ...pistonView(state) };
+    const r = pistonRetract(state, opts);
+    return { ...r, signal, quasiSignal: quasi,
+      observerUpdate: true, ...pistonView(state) };
+  }
+  if (quasi > 0 && signal === 0 && !state.powered)
+    return { ok: false, reason: 'quasi-no-update',
+      signal, quasiSignal: quasi,
+      observerUpdate: false, ...pistonView(state) };
+  return { ok: true,
+    reason: state.extended ? 'held-extended'
+      : 'held-retracted',
+    signal, quasiSignal: quasi,
+    observerUpdate: false, ...pistonView(state) };
+}
+// Advance game ticks: extension and retraction are
+// instant in this caller-input model, ticks only age
+// the state (extendedTicks counts ticks spent
+// extended, for caller short pulse bookkeeping).
+export function tickPiston(state, ticks = 1) {
+  if (!state || state.broken)
+    return { ok: false, reason: 'no-piston',
+      observerUpdate: false, ...pistonView(state) };
+  const n = Math.max(0, Math.floor(ticks));
+  state.ticks = (state.ticks || 0) + n;
+  if (state.extended)
+    state.extendedTicks =
+      (state.extendedTicks || 0) + n;
+  return { ok: true,
+    reason: state.extended ? 'extended'
+      : 'retracted',
+    ticks: state.ticks,
+    extendedTicks: state.extendedTicks || 0,
+    observerUpdate: false, ...pistonView(state) };
+}
+export function pistonBreak(state, opts = {}) {
+  if (!state || state.broken) return { drops: [],
+    ...pistonView(state) };
+  if (opts.piston) {
+    if (state.extended) return { drops: [],
+      cause: 'piston-immovable', moved: false,
+      ...pistonView(state) };
+    return { drops: [], cause: 'piston-move',
+      moved: true, ...pistonView(state) };
+  }
+  if ((opts.head || opts.part === 'head')
+      && !state.extended)
+    return { drops: [], cause: 'no-head',
+      ...pistonView(state) };
+  const tool = opts.tool || '';
+  const noDrop = tool && !tool.includes('pickaxe');
+  const cause = (opts.head || opts.part === 'head')
+    ? 'head-break' : 'break';
+  state.broken = true;
+  state.powered = false;
+  state.extended = false;
+  state.front = state.front
+    .filter((b) => b && b.id !== PISTON_HEAD_ID);
+  return { drops: noDrop ? []
+      : [{ id: state.id, count: 1 }],
+    cause, ...pistonView(state) };
+}
+
+
+// Redstone repeater use (wiki Redstone Repeater
+// page, Java model): crafted from 3 stone across
+// the bottom, 2 redstone torches and 1 redstone
+// dust between them, hardness 0, blast resistance
+// 0, a pickaxe mines it and it drops itself, stack
+// 64, faces one of 4 horizontal directions and
+// needs a solid block below for support. Caller-
+// input diode model like the lamp: the caller
+// reports the signal at the back, and only the
+// front ever emits, refreshed to full strength 15
+// however weak the input was. Power from the sides
+// or the front is blocked and never turns it on.
+// The delay is 1 to 4 redstone ticks (2 to 8 game
+// ticks); right-click (repeaterUse) cycles it
+// 1, 2, 3, 4, 1. Turning on and off both wait the
+// delay, and an input pulse shorter than the delay
+// is extended: the output still turns on after the
+// delay and stays on for a full delay. Locking: a
+// powered repeater or comparator pointing into a
+// side (opts.lockSignal) locks the current output
+// state and clears any pending change; input
+// changes while locked are ignored, and unlocking
+// re-reads the current input and schedules the
+// change after the delay. It is fragile: a piston
+// push or pull drops it instead of moving it, and
+// losing the support below drops it too. Not
+// modeled: redstone wiring, world placement and
+// games placing repeaters are caller inputs (the
+// redstone world below wires repeaters in cells).
+export const REPEATER_ID = 'repeater';
+export const REPEATER_HARDNESS = 0;
+export const REPEATER_BLAST_RESISTANCE = 0;
+export const REPEATER_STACK = 64;
+export const REPEATER_OUTPUT = 15;
+export const REPEATER_DELAYS = [1, 2, 3, 4];
+export const REPEATER_MIN_DELAY = 1;
+export const REPEATER_MAX_DELAY = 4;
+export const REPEATER_FACINGS = ['north', 'south',
+  'east', 'west'];
+export function repeaterDelayTicks(delay) {
+  const d = Math.max(REPEATER_MIN_DELAY,
+    Math.min(REPEATER_MAX_DELAY,
+      Math.floor(delay ?? 1) || 1));
+  return d * 2;
+}
+export function createRepeater(opts = {}) {
+  const delay = Math.max(REPEATER_MIN_DELAY,
+    Math.min(REPEATER_MAX_DELAY,
+      Math.floor(opts.delay ?? 1) || 1));
+  const powered = !!opts.powered || !!opts.output;
+  const input = powered || !!opts.input
+    || (opts.signal ?? 0) > 0;
+  const state = { id: REPEATER_ID,
+    facing: REPEATER_FACINGS.includes(opts.facing)
+      ? opts.facing : 'east',
+    delay, input, powered,
+    locked: !!opts.locked,
+    support: opts.support !== false,
+    broken: false, ticks: 0,
+    outputSince: powered ? 0 : null, pending: [] };
+  if (input && !powered && !state.locked)
+    state.pending.push({ to: true,
+      at: repeaterDelayTicks(delay) });
+  return state;
+}
+export function repeaterSignal(state, opts = {}) {
+  if (!state || state.broken || !state.powered)
+    return 0;
+  const dir = opts.direction || opts.facing
+    || opts.side;
+  if (dir && dir !== state.facing) return 0;
+  return REPEATER_OUTPUT;
+}
+const repeaterView = (state) => ({
+  id: state?.broken ? null : REPEATER_ID,
+  facing: state?.facing || 'east',
+  delay: state?.delay ?? 1,
+  delayTicks: repeaterDelayTicks(state?.delay),
+  input: !!state?.input && !state?.broken,
+  powered: !!state?.powered && !state?.broken,
+  output: repeaterSignal(state),
+  locked: !!state?.locked && !state?.broken,
+  pending: (state?.pending || []).length,
+  nextIn: state?.pending?.length
+    ? Math.min(...state.pending.map((e) => e.at))
+      - (state.ticks || 0) : null,
+  support: state?.support !== false,
+  broken: !!state?.broken });
+function repeaterDrop(state, cause) {
+  state.broken = true;
+  state.powered = false;
+  state.input = false;
+  state.locked = false;
+  state.pending = [];
+  return { drops: [{ id: REPEATER_ID, count: 1 }],
+    cause, ...repeaterView(state) };
+}
+function repeaterScheduleOn(state) {
+  state.pending = state.pending
+    .filter((e) => e.to);
+  if (state.powered
+      || state.pending.some((e) => e.to)) return;
+  state.pending.push({ to: true,
+    at: state.ticks + repeaterDelayTicks(state.delay) });
+}
+function repeaterScheduleOff(state) {
+  if (state.pending.some((e) => !e.to)) return;
+  const d = repeaterDelayTicks(state.delay);
+  const on = state.pending.find((e) => e.to);
+  if (on) {
+    // Short pulse: still turn on, stay on a delay.
+    state.pending.push({ to: false, at: on.at + d });
+  } else if (state.powered) {
+    state.pending.push({ to: false,
+      at: Math.max(state.ticks + d,
+        (state.outputSince ?? state.ticks) + d) });
+  }
+}
+// Report the signal at the back (0 to 15, or
+// opts.powered / opts.input). opts.sideSignal and
+// opts.frontSignal are blocked by the diode and
+// never activate it. opts.lockSignal is a powered
+// repeater or comparator pointing into a side:
+// while it is on the output state is locked.
+// opts.support false drops the repeater.
+export function repeaterPower(state, opts = {}) {
+  const fail = (reason) => ({ ok: false, reason,
+    observerUpdate: false, ...repeaterView(state) });
+  if (!state || state.broken) return fail('no-repeater');
+  if (opts.support === false) {
+    state.support = false;
+    return { ok: false, reason: 'support-loss',
+      observerUpdate: true,
+      ...repeaterDrop(state, 'support-loss') };
+  }
+  const clamp = (v) => Math.max(0, Math.min(15,
+    Math.floor(v ?? 0)));
+  const signal = clamp(opts.signal
+    ?? (opts.powered || opts.input ? 15 : 0));
+  const input = signal > 0;
+  const wasInput = !!state.input;
+  state.input = input;
+  let lockChanged = false;
+  if ('lockSignal' in opts || 'locked' in opts) {
+    const locked = 'locked' in opts ? !!opts.locked
+      : clamp(opts.lockSignal) > 0;
+    lockChanged = locked !== !!state.locked;
+    state.locked = locked;
+    if (locked) state.pending = [];
+  }
+  if (state.locked)
+    return { ok: true,
+      reason: lockChanged ? 'locked' : 'held-locked',
+      signal, observerUpdate: lockChanged,
+      ...repeaterView(state) };
+  if (lockChanged) {
+    // Unlocked: re-read the current input.
+    if (input && !state.powered)
+      repeaterScheduleOn(state);
+    if (!input && state.powered)
+      repeaterScheduleOff(state);
+    return { ok: true, reason: 'unlocked', signal,
+      observerUpdate: true, ...repeaterView(state) };
+  }
+  if (input && !wasInput) repeaterScheduleOn(state);
+  if (!input && wasInput) repeaterScheduleOff(state);
+  const blocked = clamp(opts.sideSignal) > 0
+    || clamp(opts.frontSignal) > 0;
+  return { ok: true,
+    reason: state.pending.length ? 'pending'
+      : state.powered ? 'on' : 'off',
+    signal, diodeBlocked: blocked,
+    observerUpdate: false, ...repeaterView(state) };
+}
+// Right-click: cycle the delay 1, 2, 3, 4, 1
+// redstone ticks. A pending change keeps the
+// schedule it was made with.
+export function repeaterUse(state) {
+  if (!state || state.broken)
+    return { ok: false, reason: 'no-repeater',
+      observerUpdate: false, ...repeaterView(state) };
+  state.delay = state.delay >= REPEATER_MAX_DELAY
+    ? REPEATER_MIN_DELAY : state.delay + 1;
+  return { ok: true, reason: 'delay-' + state.delay,
+    observerUpdate: true, ...repeaterView(state) };
+}
+// Advance game ticks, applying scheduled output
+// changes in order (on and off both wait the delay,
+// short pulses come out a full delay long).
+export function tickRepeater(state, ticks = 1) {
+  if (!state || state.broken)
+    return { ok: false, reason: 'no-repeater',
+      observerUpdate: false, ...repeaterView(state) };
+  let left = Math.max(0, Math.floor(ticks));
+  let observerUpdate = false;
+  while (left-- > 0) {
+    state.ticks = (state.ticks || 0) + 1;
+    const due = state.pending
+      .filter((e) => e.at <= state.ticks)
+      .sort((a, b) => a.at - b.at);
+    state.pending = state.pending
+      .filter((e) => e.at > state.ticks);
+    for (const e of due) {
+      if (e.to !== state.powered) {
+        state.powered = e.to;
+        state.outputSince = e.to ? e.at : null;
+        observerUpdate = true;
+      }
+    }
+  }
+  return { ok: true,
+    reason: state.locked ? 'locked'
+      : state.pending.length ? 'pending'
+      : state.powered ? 'on' : 'off',
+    ticks: state.ticks, observerUpdate,
+    ...repeaterView(state) };
+}
+export function repeaterBreak(state, opts = {}) {
+  if (!state || state.broken) return { drops: [],
+    ...repeaterView(state) };
+  if (opts.piston)
+    return repeaterDrop(state, 'piston-drop');
+  if (opts.support === false || opts.supportLoss) {
+    state.support = false;
+    return repeaterDrop(state, 'support-loss');
+  }
+  return repeaterDrop(state, 'break');
+}
+
+
+// Redstone comparator use (wiki Redstone Comparator
+// page, Java model): crafted from 3 redstone torches,
+// 1 nether quartz and 3 stone, hardness 0, blast
+// resistance 0, a pickaxe mines it and it drops itself,
+// stack 64, faces one of 4 horizontal directions and
+// needs a solid block below for support. Caller-input
+// model like the repeater: the caller reports the rear
+// signal (opts.signal / rearSignal, or containerSignal
+// for a container behind it, read with the container
+// comparator values above) and the side signals
+// (opts.sideSignal, or leftSignal / rightSignal, the
+// stronger side wins). Compare mode (front torch off,
+// the default): the front emits the rear strength when
+// rear >= side, else 0. Subtract mode (front torch on,
+// right-click comparatorUse toggles): the front emits
+// rear - side, floored at 0. Only the front ever emits,
+// strength is preserved, never refreshed to 15. Output
+// changes wait 1 redstone tick (2 game ticks). Fragile:
+// a piston push or pull drops it instead of moving it,
+// and losing the support below drops it too. Not
+// modeled: redstone wiring, world placement, reading a
+// container itself and games placing comparators are
+// caller inputs.
+export const COMPARATOR_ID = 'comparator';
+export const COMPARATOR_HARDNESS = 0;
+export const COMPARATOR_BLAST_RESISTANCE = 0;
+export const COMPARATOR_STACK = 64;
+export const COMPARATOR_DELAY_TICKS = 2;
+export const COMPARATOR_MODES = ['compare', 'subtract'];
+export const COMPARATOR_FACINGS = ['north', 'south',
+  'east', 'west'];
+const comparatorClamp = (v) => Math.max(0, Math.min(15,
+  Math.floor(v ?? 0) || 0));
+export function comparatorOutputFor(rear, side, mode) {
+  const r = comparatorClamp(rear);
+  const s = comparatorClamp(side);
+  return mode === 'subtract'
+    ? Math.max(0, r - s) : (r >= s ? r : 0);
+}
+export function createComparator(opts = {}) {
+  const rear = comparatorClamp(opts.rearSignal
+    ?? opts.containerSignal ?? opts.signal ?? 0);
+  const left = comparatorClamp(opts.leftSignal
+    ?? opts.sideSignal ?? 0);
+  const right = comparatorClamp(opts.rightSignal
+    ?? opts.sideSignal ?? 0);
+  const mode = COMPARATOR_MODES.includes(opts.mode)
+    ? opts.mode : 'compare';
+  const output = comparatorClamp(opts.output ?? 0);
+  const state = { id: COMPARATOR_ID,
+    facing: COMPARATOR_FACINGS.includes(opts.facing)
+      ? opts.facing : 'east',
+    mode, rear, left, right, output,
+    support: opts.support !== false,
+    broken: false, ticks: 0, pending: [] };
+  const target = comparatorOutputFor(rear,
+    Math.max(left, right), mode);
+  if (target !== output)
+    state.pending.push({ to: target,
+      at: COMPARATOR_DELAY_TICKS });
+  return state;
+}
+export function comparatorSignal(state, opts = {}) {
+  if (!state || state.broken) return 0;
+  const dir = opts.direction || opts.facing
+    || opts.side;
+  if (dir && dir !== state.facing) return 0;
+  return comparatorClamp(state.output);
+}
+const comparatorView = (state) => ({
+  id: state?.broken ? null : COMPARATOR_ID,
+  facing: state?.facing || 'east',
+  mode: state?.mode || 'compare',
+  rear: state?.broken ? 0 : comparatorClamp(state?.rear),
+  side: state?.broken ? 0 : Math.max(
+    comparatorClamp(state?.left),
+    comparatorClamp(state?.right)),
+  output: comparatorSignal(state),
+  powered: comparatorSignal(state) > 0,
+  pending: (state?.pending || []).length,
+  nextIn: state?.pending?.length
+    ? Math.min(...state.pending.map((e) => e.at))
+      - (state.ticks || 0) : null,
+  support: state?.support !== false,
+  broken: !!state?.broken });
+function comparatorDrop(state, cause) {
+  state.broken = true;
+  state.output = 0;
+  state.pending = [];
+  return { drops: [{ id: COMPARATOR_ID, count: 1 }],
+    cause, ...comparatorView(state) };
+}
+function comparatorSchedule(state) {
+  const target = comparatorOutputFor(state.rear,
+    Math.max(state.left, state.right), state.mode);
+  state.pending = target === state.output ? []
+    : [{ to: target,
+        at: state.ticks + COMPARATOR_DELAY_TICKS }];
+  return target;
+}
+// Report rear and side signals (0 to 15 each, clamped).
+// Unreported inputs keep their last value, so a caller
+// can update one side at a time. opts.support false
+// drops the comparator.
+export function comparatorPower(state, opts = {}) {
+  const fail = (reason) => ({ ok: false, reason,
+    observerUpdate: false, ...comparatorView(state) });
+  if (!state || state.broken)
+    return fail('no-comparator');
+  if (opts.support === false) {
+    state.support = false;
+    return { ok: false, reason: 'support-loss',
+      observerUpdate: true,
+      ...comparatorDrop(state, 'support-loss') };
+  }
+  if ('signal' in opts || 'rearSignal' in opts
+      || 'containerSignal' in opts)
+    state.rear = comparatorClamp(opts.rearSignal
+      ?? opts.containerSignal ?? opts.signal);
+  if ('sideSignal' in opts) {
+    state.left = comparatorClamp(opts.sideSignal);
+    state.right = comparatorClamp(opts.sideSignal);
+  }
+  if ('leftSignal' in opts)
+    state.left = comparatorClamp(opts.leftSignal);
+  if ('rightSignal' in opts)
+    state.right = comparatorClamp(opts.rightSignal);
+  const target = comparatorSchedule(state);
+  return { ok: true,
+    reason: state.pending.length ? 'pending'
+      : state.output > 0 ? 'on' : 'off',
+    target, observerUpdate: false,
+    ...comparatorView(state) };
+}
+// Right-click: toggle compare / subtract mode. The new
+// output still waits the 1 redstone tick delay.
+export function comparatorUse(state) {
+  if (!state || state.broken)
+    return { ok: false, reason: 'no-comparator',
+      observerUpdate: false, ...comparatorView(state) };
+  state.mode = state.mode === 'compare'
+    ? 'subtract' : 'compare';
+  const target = comparatorSchedule(state);
+  return { ok: true, reason: state.mode, target,
+    observerUpdate: true, ...comparatorView(state) };
+}
+// Advance game ticks, applying the scheduled output
+// change once the 2 tick delay has passed.
+export function tickComparator(state, ticks = 1) {
+  if (!state || state.broken)
+    return { ok: false, reason: 'no-comparator',
+      observerUpdate: false, ...comparatorView(state) };
+  let left = Math.max(0, Math.floor(ticks));
+  let observerUpdate = false;
+  while (left-- > 0) {
+    state.ticks = (state.ticks || 0) + 1;
+    const due = state.pending
+      .filter((e) => e.at <= state.ticks);
+    state.pending = state.pending
+      .filter((e) => e.at > state.ticks);
+    for (const e of due) {
+      if (e.to !== state.output) {
+        state.output = e.to;
+        observerUpdate = true;
+      }
+    }
+  }
+  return { ok: true,
+    reason: state.pending.length ? 'pending'
+      : state.output > 0 ? 'on' : 'off',
+    ticks: state.ticks, observerUpdate,
+    ...comparatorView(state) };
+}
+export function comparatorBreak(state, opts = {}) {
+  if (!state || state.broken) return { drops: [],
+    ...comparatorView(state) };
+  if (opts.piston)
+    return comparatorDrop(state, 'piston-drop');
+  if (opts.support === false || opts.supportLoss) {
+    state.support = false;
+    return comparatorDrop(state, 'support-loss');
+  }
+  return comparatorDrop(state, 'break');
+}
+
+
+// Lever use (wiki Lever page, Java model): crafted
+// from 1 stick over 1 cobblestone, hardness 0.5,
+// blast resistance 0.5, any tool or hand mines it
+// and it drops itself, stack 64. Attaches to the
+// floor, a wall or the ceiling (face) with a
+// horizontal facing, needs that support block.
+// Right-click leverUse toggles it instantly, no
+// delay, and stays until toggled again: on emits
+// signal 15, off emits 0. On strongly powers the
+// block it is attached to and weakly powers the
+// other adjacent blocks, so dust next to it lights
+// but does not pass power through a weakly powered
+// block. Toggling is a block update an observer
+// sees. Fragile: a piston push or pull drops it
+// instead of moving it, and losing the support
+// drops it too. Projectiles do not toggle it.
+// Not modeled: redstone wiring, world placement
+// and games placing levers are caller inputs.
+export const LEVER_ID = 'lever';
+export const LEVER_HARDNESS = 0.5;
+export const LEVER_BLAST_RESISTANCE = 0.5;
+export const LEVER_STACK = 64;
+export const LEVER_SIGNAL = 15;
+export const LEVER_FACES = ['floor', 'wall',
+  'ceiling'];
+export const LEVER_FACINGS = ['north', 'south',
+  'east', 'west'];
+export function createLever(opts = {}) {
+  return { id: LEVER_ID,
+    face: LEVER_FACES.includes(opts.face)
+      ? opts.face : 'wall',
+    facing: LEVER_FACINGS.includes(opts.facing)
+      ? opts.facing : 'east',
+    on: !!opts.on,
+    support: opts.support !== false,
+    broken: false, toggles: 0 };
+}
+export function leverSignal(state, opts = {}) {
+  if (!state || state.broken || !state.on) return 0;
+  return LEVER_SIGNAL;
+}
+const leverView = (state) => ({
+  id: state?.broken ? null : LEVER_ID,
+  face: state?.face || 'wall',
+  facing: state?.facing || 'east',
+  on: !!state?.on && !state?.broken,
+  output: leverSignal(state),
+  strongSignal: leverSignal(state),
+  weakSignal: leverSignal(state),
+  powered: leverSignal(state) > 0,
+  toggles: state?.toggles || 0,
+  support: state?.support !== false,
+  broken: !!state?.broken });
+function leverDrop(state, cause) {
+  state.broken = true;
+  state.on = false;
+  return { drops: [{ id: LEVER_ID, count: 1 }],
+    cause, ...leverView(state) };
+}
+// Right-click: toggle on or off at once. Sneaking
+// with an item in hand places instead (caller
+// input, opts.sneaking with opts.placing).
+export function leverUse(state, opts = {}) {
+  const fail = (reason) => ({ ok: false, reason,
+    observerUpdate: false, ...leverView(state) });
+  if (!state || state.broken)
+    return fail('no-lever');
+  if (opts.support === false) {
+    state.support = false;
+    return { ok: false, reason: 'support-loss',
+      observerUpdate: true,
+      ...leverDrop(state, 'support-loss') };
+  }
+  if (opts.sneaking && opts.placing)
+    return fail('placing');
+  if (opts.projectile) return fail('projectile');
+  state.on = !state.on;
+  state.toggles = (state.toggles || 0) + 1;
+  return { ok: true,
+    reason: state.on ? 'on' : 'off',
+    observerUpdate: true, ...leverView(state) };
+}
+export function leverBreak(state, opts = {}) {
+  if (!state || state.broken) return { drops: [],
+    ...leverView(state) };
+  if (opts.piston)
+    return leverDrop(state, 'piston-drop');
+  if (opts.support === false || opts.supportLoss) {
+    state.support = false;
+    return leverDrop(state, 'support-loss');
+  }
+  return leverDrop(state, 'break');
+}
+
+// Button use (wiki Button page, Java model): stone
+// from 1 stone, wooden from 1 plank, polished
+// blackstone from 1 polished blackstone, hardness
+// 0.5, blast resistance 0.5, stack 64, pickaxe for
+// stone kinds and axe for wooden mine it fastest
+// and it drops itself. Attaches to floor, wall or
+// ceiling with a horizontal facing, needs that
+// support. Right-click presses: emits signal 15,
+// strongly powering the attached block and weakly
+// the other adjacent blocks, then releases itself
+// after 10 game ticks (stone kinds) or 15 game
+// ticks (wooden). Pressing again while pressed
+// does nothing and does not extend the pulse. An
+// arrow or trident stuck in a wooden button keeps
+// it pressed until the projectile is gone; stone
+// kinds ignore projectiles. Sneak-placing does not
+// press. Press and release are block updates an
+// observer sees. Fragile: piston push or pull and
+// losing the support drop it, breaking drops
+// itself. Not modeled: redstone wiring, world
+// placement and games placing buttons are caller
+// inputs.
+export const BUTTON_KINDS = {
+  stone: { id: 'stone_button', ticks: 10,
+    projectile: false, tool: 'pickaxe' },
+  wood: { id: 'oak_button', ticks: 15,
+    projectile: true, tool: 'axe' },
+  polished_blackstone: {
+    id: 'polished_blackstone_button', ticks: 10,
+    projectile: false, tool: 'pickaxe' } };
+export const BUTTON_HARDNESS = 0.5;
+export const BUTTON_BLAST_RESISTANCE = 0.5;
+export const BUTTON_STACK = 64;
+export const BUTTON_SIGNAL = 15;
+export const BUTTON_FACES = LEVER_FACES;
+export const BUTTON_FACINGS = LEVER_FACINGS;
+export function createButton(opts = {}) {
+  const kind = BUTTON_KINDS[opts.kind]
+    ? opts.kind : 'stone';
+  return { id: BUTTON_KINDS[kind].id, kind,
+    face: BUTTON_FACES.includes(opts.face)
+      ? opts.face : 'wall',
+    facing: BUTTON_FACINGS.includes(opts.facing)
+      ? opts.facing : 'east',
+    pressed: false, ticksLeft: 0, arrowStuck: false,
+    support: opts.support !== false,
+    broken: false, presses: 0 };
+}
+export function buttonSignal(state) {
+  if (!state || state.broken || !state.pressed)
+    return 0;
+  return BUTTON_SIGNAL;
+}
+const buttonView = (state) => ({
+  id: state?.broken ? null
+    : (state?.id || 'stone_button'),
+  kind: state?.kind || 'stone',
+  face: state?.face || 'wall',
+  facing: state?.facing || 'east',
+  pressed: !!state?.pressed && !state?.broken,
+  output: buttonSignal(state),
+  strongSignal: buttonSignal(state),
+  weakSignal: buttonSignal(state),
+  powered: buttonSignal(state) > 0,
+  ticksLeft: state?.ticksLeft || 0,
+  arrowStuck: !!state?.arrowStuck,
+  presses: state?.presses || 0,
+  support: state?.support !== false,
+  broken: !!state?.broken });
+function buttonDrop(state, cause) {
+  state.broken = true;
+  state.pressed = false;
+  state.ticksLeft = 0;
+  state.arrowStuck = false;
+  return { drops: [{ id: state.id, count: 1 }],
+    cause, ...buttonView(state) };
+}
+export function buttonUse(state, opts = {}) {
+  const fail = (reason) => ({ ok: false, reason,
+    observerUpdate: false, ...buttonView(state) });
+  if (!state || state.broken)
+    return fail('no-button');
+  if (opts.support === false) {
+    state.support = false;
+    return { ok: false, reason: 'support-loss',
+      observerUpdate: true,
+      ...buttonDrop(state, 'support-loss') };
+  }
+  if (opts.sneaking && opts.placing)
+    return fail('placing');
+  const def = BUTTON_KINDS[state.kind]
+    || BUTTON_KINDS.stone;
+  if (opts.projectile && !def.projectile)
+    return fail('projectile');
+  if (state.pressed) return fail('already-pressed');
+  state.pressed = true;
+  state.arrowStuck = !!opts.projectile;
+  state.ticksLeft = state.arrowStuck
+    ? 0 : def.ticks;
+  state.presses = (state.presses || 0) + 1;
+  return { ok: true,
+    reason: state.arrowStuck
+      ? 'arrow-pressed' : 'pressed',
+    observerUpdate: true, ...buttonView(state) };
+}
+// One game tick: count the pulse down and release
+// at zero. A stuck arrow holds a wooden button
+// until the caller reports it gone.
+export function tickButton(state, opts = {}) {
+  const idle = (reason) => ({ ok: false, reason,
+    observerUpdate: false, ...buttonView(state) });
+  if (!state || state.broken)
+    return idle('no-button');
+  if (!state.pressed) return idle('not-pressed');
+  if (state.arrowStuck) {
+    if (opts.arrowStuck !== false)
+      return idle('arrow-held');
+    state.arrowStuck = false;
+    state.pressed = false;
+    return { ok: true, reason: 'released',
+      observerUpdate: true, ...buttonView(state) };
+  }
+  state.ticksLeft -= 1;
+  if (state.ticksLeft > 0) return idle('ticking');
+  state.ticksLeft = 0;
+  state.pressed = false;
+  return { ok: true, reason: 'released',
+    observerUpdate: true, ...buttonView(state) };
+}
+export function buttonBreak(state, opts = {}) {
+  if (!state || state.broken) return { drops: [],
+    ...buttonView(state) };
+  if (opts.piston)
+    return buttonDrop(state, 'piston-drop');
+  if (opts.support === false || opts.supportLoss) {
+    state.support = false;
+    return buttonDrop(state, 'support-loss');
+  }
+  return buttonDrop(state, 'break');
+}
+
+// Pressure plate use (wiki Pressure Plate page,
+// Java model): crafted from 2 matching material
+// side by side (planks, stone, polished
+// blackstone, gold ingots for light weighted,
+// iron ingots for heavy weighted), hardness 0.5,
+// blast resistance 0.5, stacks to 64, sits only
+// on top of a support block, never side or
+// bottom. Non-solid, 1/16 block high inactive
+// and 1/32 active. Stone kinds activate only
+// for players, mobs and armor stands; wooden
+// and weighted kinds for all entities except
+// snowballs, spectators and markers. Stone and
+// wooden emit 15; light weighted emits the
+// entity count capped at 15; heavy weighted
+// emits ceil(count/10) capped at 15. While
+// active it weakly powers direct neighbors and
+// strongly powers the block below. After the
+// last entity leaves it releases after 20 game
+// ticks (stone/wooden) or 10 (weighted). Water
+// and lava do not break it. Fragile: piston
+// push or pull and losing support drop it,
+// breaking drops itself. Caller reports the
+// entities intersecting the plate each tick.
+// Not modeled: redstone wiring, world placement
+// and games placing plates are caller inputs.
+export const PRESSURE_PLATE_KINDS = {
+  stone: { id: 'stone_pressure_plate',
+    detects: 'living', releaseTicks: 20,
+    craft: ['stone', 2] },
+  wood: { id: 'oak_pressure_plate',
+    detects: 'all', releaseTicks: 20,
+    craft: ['planks', 2] },
+  polished_blackstone: {
+    id: 'polished_blackstone_pressure_plate',
+    detects: 'living', releaseTicks: 20,
+    craft: ['polished_blackstone', 2] },
+  light_weighted: {
+    id: 'light_weighted_pressure_plate',
+    detects: 'all', releaseTicks: 10,
+    craft: ['gold_ingot', 2] },
+  heavy_weighted: {
+    id: 'heavy_weighted_pressure_plate',
+    detects: 'all', releaseTicks: 10,
+    craft: ['iron_ingot', 2] } };
+export const PRESSURE_PLATE_HARDNESS = 0.5;
+export const PRESSURE_PLATE_BLAST_RESISTANCE = 0.5;
+export const PRESSURE_PLATE_STACK = 64;
+export const PRESSURE_PLATE_HEIGHT_OFF = 0.0625;
+export const PRESSURE_PLATE_HEIGHT_ON = 0.03125;
+const PLATE_LIVING = ['player', 'mob',
+  'armor_stand'];
+const PLATE_NEVER = ['snowball', 'spectator',
+  'marker'];
+export function createPressurePlate(opts = {}) {
+  const kind = PRESSURE_PLATE_KINDS[opts.kind]
+    ? opts.kind : 'stone';
+  return { id: PRESSURE_PLATE_KINDS[kind].id, kind,
+    pressed: false, signal: 0, entities: 0,
+    emptyTicks: 0,
+    support: opts.support !== false,
+    broken: false, activations: 0 };
+}
+export function pressurePlateSignal(state) {
+  if (!state || state.broken) return 0;
+  return state.signal || 0;
+}
+function plateEligible(state, opts) {
+  const def = PRESSURE_PLATE_KINDS[state.kind]
+    || PRESSURE_PLATE_KINDS.stone;
+  const list = Array.isArray(opts.entities)
+    ? opts.entities : null;
+  if (!list) return Math.max(0,
+    Math.floor(opts.count || 0));
+  return list.filter((e) => {
+    const t = typeof e === 'string' ? e : e?.type;
+    if (PLATE_NEVER.includes(t)) return false;
+    return def.detects === 'all'
+      || PLATE_LIVING.includes(t);
+  }).length;
+}
+function plateSignalFor(kind, n) {
+  if (n <= 0) return 0;
+  if (kind === 'light_weighted')
+    return Math.min(15, n);
+  if (kind === 'heavy_weighted')
+    return Math.min(15, Math.ceil(n / 10));
+  return 15;
+}
+const plateView = (state) => ({
+  id: state?.broken ? null
+    : (state?.id || 'stone_pressure_plate'),
+  kind: state?.kind || 'stone',
+  pressed: !!state?.pressed && !state?.broken,
+  output: pressurePlateSignal(state),
+  strongSignal: pressurePlateSignal(state),
+  weakSignal: pressurePlateSignal(state),
+  powered: pressurePlateSignal(state) > 0,
+  entities: state?.entities || 0,
+  emptyTicks: state?.emptyTicks || 0,
+  height: state?.pressed
+    ? PRESSURE_PLATE_HEIGHT_ON
+    : PRESSURE_PLATE_HEIGHT_OFF,
+  activations: state?.activations || 0,
+  support: state?.support !== false,
+  broken: !!state?.broken });
+function plateDrop(state, cause) {
+  state.broken = true;
+  state.pressed = false;
+  state.signal = 0;
+  state.entities = 0;
+  return { drops: [{ id: state.id, count: 1 }],
+    cause, ...plateView(state) };
+}
+export function pressurePlateUse(state, opts = {}) {
+  const fail = (reason) => ({ ok: false, reason,
+    observerUpdate: false, ...plateView(state) });
+  if (!state || state.broken)
+    return fail('no-plate');
+  if (opts.support === false) {
+    state.support = false;
+    return { ok: false, reason: 'support-loss',
+      observerUpdate: true,
+      ...plateDrop(state, 'support-loss') };
+  }
+  const n = plateEligible(state, opts);
+  if (n <= 0) return fail('no-entity');
+  const sig = plateSignalFor(state.kind, n);
+  const changed = sig !== state.signal;
+  if (!state.pressed)
+    state.activations = (state.activations || 0) + 1;
+  state.pressed = true;
+  state.signal = sig;
+  state.entities = n;
+  state.emptyTicks = 0;
+  return { ok: true, reason: 'pressed',
+    observerUpdate: changed, ...plateView(state) };
+}
+// One game tick with the caller entity report:
+// still occupied refreshes the signal, empty
+// counts toward the release delay.
+export function tickPressurePlate(state, opts = {}) {
+  const idle = (reason) => ({ ok: false, reason,
+    observerUpdate: false, ...plateView(state) });
+  if (!state || state.broken)
+    return idle('no-plate');
+  const n = plateEligible(state, opts);
+  if (n > 0) {
+    const r = pressurePlateUse(state,
+      { count: n });
+    return { ...r, reason: 'held' };
+  }
+  if (!state.pressed) return idle('not-pressed');
+  state.entities = 0;
+  state.emptyTicks += 1;
+  const def = PRESSURE_PLATE_KINDS[state.kind]
+    || PRESSURE_PLATE_KINDS.stone;
+  if (state.emptyTicks < def.releaseTicks)
+    return idle('releasing');
+  state.pressed = false;
+  state.signal = 0;
+  state.emptyTicks = 0;
+  return { ok: true, reason: 'released',
+    observerUpdate: true, ...plateView(state) };
+}
+export function pressurePlateBreak(state,
+    opts = {}) {
+  if (!state || state.broken) return { drops: [],
+    ...plateView(state) };
+  if (opts.water || opts.lava)
+    return { drops: [], cause: 'fluid-safe',
+      ...plateView(state) };
+  if (opts.piston)
+    return plateDrop(state, 'piston-drop');
+  if (opts.support === false || opts.supportLoss) {
+    state.support = false;
+    return plateDrop(state, 'support-loss');
+  }
+  return plateDrop(state, 'break');
+}
+
+
+
+// Redstone torch use (wiki Redstone Torch page,
+// Java model): crafted from 1 redstone dust
+// above 1 stick, yields 1, hardness 0, blast
+// resistance 0, stacks to 64, light 7 lit and
+// 0 unlit or burned out. Placed on top of a
+// block or on the side of a block, never on
+// the underside or ceiling, and needs that
+// support. A lit torch emits 15, strongly
+// powering the block above it and weakly the
+// adjacent blocks except its attachment
+// block, which it never powers. Inversion:
+// when the attachment block receives power
+// the torch turns off after 1 redstone tick
+// (2 game ticks), and when that power is
+// removed it turns back on after the same
+// delay; held input does not retoggle or
+// extend the delay. Burnout: toggling more
+// than 8 times within 60 game ticks (the 9th
+// toggle in the window) burns it out: it
+// stays unlit, fizz and smoke show, and input
+// is ignored until a block update reaches it;
+// that update relights it and clears the
+// toggle history if the attachment is
+// unpowered, and leaves it burned out while
+// the attachment is powered. Fragile: losing
+// support, a piston push or pull and water
+// drop it, lava destroys it with no drop,
+// breaking drops itself. Caller reports the
+// attachment power. Not modeled: redstone
+// wiring, world placement and games placing
+// torches are caller inputs.
+export const REDSTONE_TORCH_ID =
+  'redstone_torch';
+export const REDSTONE_TORCH_CRAFT =
+  ['redstone_dust', 'stick'];
+export const REDSTONE_TORCH_YIELD = 1;
+export const REDSTONE_TORCH_HARDNESS = 0;
+export const REDSTONE_TORCH_BLAST_RESISTANCE = 0;
+export const REDSTONE_TORCH_STACK = 64;
+export const REDSTONE_TORCH_SIGNAL = 15;
+export const REDSTONE_TORCH_LIGHT_LIT = 7;
+export const REDSTONE_TORCH_LIGHT_UNLIT = 0;
+export const REDSTONE_TORCH_DELAY_TICKS = 2;
+export const REDSTONE_TORCH_BURNOUT_TOGGLES = 8;
+export const REDSTONE_TORCH_BURNOUT_WINDOW = 60;
+export function createRedstoneTorch(opts = {}) {
+  const raw = opts.face || opts.placement
+    || 'top';
+  const face = raw === 'wall' ? 'side'
+    : raw === 'floor' ? 'top' : raw;
+  const placed = (face === 'top'
+    || face === 'side')
+    && opts.support !== false;
+  const powered = !!opts.attachmentPowered;
+  return { id: REDSTONE_TORCH_ID, face, placed,
+    support: opts.support !== false,
+    lit: placed && !powered,
+    attachmentPowered: powered,
+    burnedOut: false, fizz: false,
+    pendingTicks: 0, pendingLit: null,
+    tickCount: 0, toggleHistory: [],
+    totalToggles: 0, broken: false };
+}
+export function redstoneTorchSignal(state) {
+  if (!state || state.broken || !state.placed
+      || !state.lit || state.burnedOut)
+    return 0;
+  return REDSTONE_TORCH_SIGNAL;
+}
+const torchView = (state) => ({
+  id: state?.broken || !state?.placed ? null
+    : REDSTONE_TORCH_ID,
+  face: state?.face || 'top',
+  placed: !!state?.placed && !state?.broken,
+  lit: !!state?.lit && !!state?.placed
+    && !state?.broken && !state?.burnedOut,
+  burnedOut: !!state?.burnedOut,
+  fizz: !!state?.fizz, smoke: !!state?.fizz,
+  output: redstoneTorchSignal(state),
+  strongSignal: redstoneTorchSignal(state),
+  weakSignal: redstoneTorchSignal(state),
+  attachmentSignal: 0,
+  light: redstoneTorchSignal(state)
+    ? REDSTONE_TORCH_LIGHT_LIT
+    : REDSTONE_TORCH_LIGHT_UNLIT,
+  attachmentPowered:
+    !!state?.attachmentPowered,
+  pendingTicks: state?.pendingTicks || 0,
+  toggles: state?.toggleHistory?.length || 0,
+  totalToggles: state?.totalToggles || 0,
+  support: state?.support !== false,
+  broken: !!state?.broken });
+function torchDrop(state, cause, drop = true) {
+  const wasPlaced = state.placed;
+  state.broken = true;
+  state.lit = false;
+  state.pendingTicks = 0;
+  state.pendingLit = null;
+  return { drops: drop && wasPlaced
+      ? [{ id: REDSTONE_TORCH_ID, count: 1 }]
+      : [],
+    cause, ...torchView(state) };
+}
+export function redstoneTorchUse(state,
+    opts = {}) {
+  const fail = (reason) => ({ ok: false, reason,
+    observerUpdate: false, ...torchView(state) });
+  if (!state || state.broken)
+    return fail('no-torch');
+  if (!state.placed)
+    return fail(state.face === 'ceiling'
+      || state.face === 'underside'
+      || state.face === 'bottom'
+      ? 'ceiling-refused' : 'no-support');
+  if (opts.support === false
+      || opts.supportLoss) {
+    state.support = false;
+    return { ok: false, reason: 'support-loss',
+      observerUpdate: true,
+      ...torchDrop(state, 'support-loss') };
+  }
+  const powered = opts.attachmentPowered
+    ?? opts.powered ?? opts.input
+    ?? state.attachmentPowered;
+  state.attachmentPowered = !!powered;
+  if (state.burnedOut)
+    return fail('burned-out');
+  const desired = !state.attachmentPowered;
+  if (desired === state.lit) {
+    state.pendingTicks = 0;
+    state.pendingLit = null;
+    return { ok: true, reason: 'held',
+      observerUpdate: false,
+      ...torchView(state) };
+  }
+  if (state.pendingLit === desired
+      && state.pendingTicks > 0)
+    return { ok: true, reason: 'pending',
+      observerUpdate: false,
+      ...torchView(state) };
+  state.pendingLit = desired;
+  state.pendingTicks =
+    REDSTONE_TORCH_DELAY_TICKS;
+  return { ok: true, reason: 'scheduled',
+    observerUpdate: false, ...torchView(state) };
+}
+// One game tick. Caller may pass the current
+// attachment power; it is read first, then
+// the pending delay advances by one tick.
+export function tickRedstoneTorch(state,
+    opts = {}) {
+  const idle = (reason) => ({ ok: false, reason,
+    observerUpdate: false, ...torchView(state) });
+  if (!state || state.broken || !state.placed)
+    return idle('no-torch');
+  if (opts.attachmentPowered !== undefined
+      || opts.powered !== undefined
+      || opts.input !== undefined)
+    redstoneTorchUse(state, opts);
+  state.tickCount += 1;
+  state.toggleHistory =
+    state.toggleHistory.filter((t) =>
+      t > state.tickCount
+        - REDSTONE_TORCH_BURNOUT_WINDOW);
+  if (state.burnedOut) return idle('burned-out');
+  if (!state.pendingTicks
+      || state.pendingLit === null)
+    return idle('held');
+  state.pendingTicks -= 1;
+  if (state.pendingTicks > 0)
+    return idle('pending');
+  state.lit = state.pendingLit;
+  state.pendingLit = null;
+  state.totalToggles += 1;
+  state.toggleHistory.push(state.tickCount);
+  if (state.toggleHistory.length
+      > REDSTONE_TORCH_BURNOUT_TOGGLES) {
+    state.burnedOut = true;
+    state.fizz = true;
+    state.lit = false;
+    return { ok: true, reason: 'burned-out',
+      observerUpdate: true, ...torchView(state) };
+  }
+  return { ok: true,
+    reason: state.lit ? 'turned-on' : 'turned-off',
+    observerUpdate: true, ...torchView(state) };
+}
+// Block update: the only way back from
+// burnout. Relights when the attachment is
+// unpowered and clears the toggle history;
+// stays burned out while it is powered. On a
+// healthy torch it re-reads the input.
+export function redstoneTorchUpdate(state,
+    opts = {}) {
+  const fail = (reason) => ({ ok: false, reason,
+    observerUpdate: false, ...torchView(state) });
+  if (!state || state.broken || !state.placed)
+    return fail('no-torch');
+  const powered = opts.attachmentPowered
+    ?? opts.powered ?? opts.input
+    ?? state.attachmentPowered;
+  state.attachmentPowered = !!powered;
+  if (!state.burnedOut)
+    return redstoneTorchUse(state,
+      { attachmentPowered: powered });
+  if (state.attachmentPowered)
+    return fail('burned-out-powered');
+  state.burnedOut = false;
+  state.fizz = false;
+  state.toggleHistory = [];
+  state.pendingTicks = 0;
+  state.pendingLit = null;
+  state.lit = true;
+  return { ok: true, reason: 'recovered',
+    observerUpdate: true, ...torchView(state) };
+}
+export const redstoneTorchBlockUpdate =
+  redstoneTorchUpdate;
+export function redstoneTorchBreak(state,
+    opts = {}) {
+  if (!state || state.broken || !state.placed)
+    return { drops: [], ...torchView(state) };
+  if (opts.lava)
+    return torchDrop(state, 'lava-destroyed',
+      false);
+  if (opts.water)
+    return torchDrop(state, 'water-drop');
+  if (opts.piston)
+    return torchDrop(state, 'piston-drop');
+  if (opts.support === false || opts.supportLoss) {
+    state.support = false;
+    return torchDrop(state, 'support-loss');
+  }
+  return torchDrop(state, 'break');
+}
+
+// Tripwire hook (wiki Tripwire Hook page,
+// Java model): crafted from 1 iron ingot
+// above 1 stick above 1 any planks in a
+// column, yields 2, hardness 0, blast
+// resistance 0, stacks to 64, breaks
+// instantly with any tool or hand. Attaches
+// to the side of a block, horizontal facing
+// only, support required. A valid circuit
+// is two hooks facing each other at the
+// same level joined by a straight
+// horizontal line of 1 to 40 string; then
+// the hook is armed. While any entity
+// touches the string (touching the hook
+// itself does not count) both hooks emit
+// 15, strongly powering their attachment
+// blocks; the signal stops when the string
+// is clear. Breaking the string without
+// shears activates the hooks for 0.5 s
+// (10 game ticks) and disarms the circuit;
+// shears cut it silently with no signal.
+// Breaking a hook or its attachment sends
+// no signal. Fragile: support loss, piston
+// push or pull and water drop it, lava
+// destroys it with no drop, breaking drops
+// itself. Caller reports the circuit and
+// string contact. Not modeled: redstone
+// wiring, world placement and games
+// placing hooks are caller inputs.
+export const TRIPWIRE_HOOK_ID = 'tripwire_hook';
+export const TRIPWIRE_HOOK_CRAFT =
+  ['iron_ingot', 'stick', 'planks'];
+export const TRIPWIRE_HOOK_YIELD = 2;
+export const TRIPWIRE_HOOK_HARDNESS = 0;
+export const TRIPWIRE_HOOK_BLAST_RESISTANCE = 0;
+export const TRIPWIRE_HOOK_STACK = 64;
+export const TRIPWIRE_HOOK_SIGNAL = 15;
+export const TRIPWIRE_HOOK_MIN_STRING = 1;
+export const TRIPWIRE_HOOK_MAX_STRING = 40;
+export const TRIPWIRE_HOOK_BREAK_PULSE_TICKS = 10;
+const HOOK_FACINGS =
+  ['north', 'south', 'east', 'west'];
+export function createTripwireHook(opts = {}) {
+  const facing = HOOK_FACINGS.includes(opts.facing)
+    ? opts.facing : 'east';
+  const support = opts.support !== false;
+  return { id: TRIPWIRE_HOOK_ID, facing,
+    placed: support, support, armed: false,
+    triggered: false, stringLength: 0,
+    pulseTicks: 0, broken: false };
+}
+export function tripwireHookSignal(state) {
+  if (!state || state.broken || !state.placed
+      || !state.triggered)
+    return 0;
+  return TRIPWIRE_HOOK_SIGNAL;
+}
+const hookView = (state) => ({
+  id: state?.broken || !state?.placed ? null
+    : TRIPWIRE_HOOK_ID,
+  facing: state?.facing || 'east',
+  placed: !!state?.placed && !state?.broken,
+  armed: !!state?.armed && !state?.broken,
+  triggered: !!state?.triggered
+    && !state?.broken,
+  output: tripwireHookSignal(state),
+  strongSignal: tripwireHookSignal(state),
+  weakSignal: tripwireHookSignal(state),
+  stringLength: state?.stringLength || 0,
+  pulseTicks: state?.pulseTicks || 0,
+  support: state?.support !== false,
+  broken: !!state?.broken });
+function hookDrop(state, cause, drop = true) {
+  const wasPlaced = state.placed;
+  state.broken = true;
+  state.armed = false;
+  state.triggered = false;
+  state.pulseTicks = 0;
+  return { drops: drop && wasPlaced
+      ? [{ id: TRIPWIRE_HOOK_ID, count: 1 }]
+      : [],
+    cause, ...hookView(state) };
+}
+export function tripwireHookUse(state, opts = {}) {
+  const fail = (reason) => ({ ok: false, reason,
+    observerUpdate: false, ...hookView(state) });
+  if (!state || state.broken)
+    return fail('no-hook');
+  if (!state.placed) return fail('no-support');
+  if (opts.support === false
+      || opts.supportLoss) {
+    state.support = false;
+    return { ok: false, reason: 'support-loss',
+      observerUpdate: true,
+      ...hookDrop(state, 'support-loss') };
+  }
+  if (opts.stringBroken || opts.cutString) {
+    if (opts.shears) {
+      const was = state.triggered;
+      state.armed = false;
+      state.triggered = false;
+      state.pulseTicks = 0;
+      state.stringLength = 0;
+      return { ok: true,
+        reason: 'disarmed-shears',
+        observerUpdate: was, ...hookView(state) };
+    }
+    if (!state.armed) return fail('not-armed');
+    state.armed = false;
+    state.triggered = true;
+    state.pulseTicks =
+      TRIPWIRE_HOOK_BREAK_PULSE_TICKS;
+    state.stringLength = 0;
+    return { ok: true,
+      reason: 'string-broken-pulse',
+      observerUpdate: true, ...hookView(state) };
+  }
+  if (opts.stringLength !== undefined
+      || opts.connect) {
+    const len = opts.stringLength;
+    const valid = Number.isInteger(len)
+      && len >= TRIPWIRE_HOOK_MIN_STRING
+      && len <= TRIPWIRE_HOOK_MAX_STRING
+      && opts.oppositeFacing !== false
+      && opts.straight !== false
+      && opts.sameLevel !== false;
+    if (!valid) {
+      state.armed = false;
+      return fail('invalid-circuit');
+    }
+    state.armed = true;
+    state.stringLength = len;
+    return { ok: true, reason: 'armed',
+      observerUpdate: true, ...hookView(state) };
+  }
+  if (opts.disconnect) {
+    state.armed = false;
+    state.triggered = false;
+    state.stringLength = 0;
+    return { ok: true, reason: 'disconnected',
+      observerUpdate: true, ...hookView(state) };
+  }
+  const touching = opts.entityTouching
+    ?? opts.touching
+    ?? (opts.entities !== undefined
+      ? opts.entities > 0 : undefined);
+  if (touching !== undefined) {
+    if (!state.armed && !state.pulseTicks)
+      return fail('not-armed');
+    if (touching) {
+      const was = state.triggered;
+      state.triggered = true;
+      return { ok: true,
+        reason: was ? 'held' : 'triggered',
+        observerUpdate: !was,
+        ...hookView(state) };
+    }
+    if (state.pulseTicks > 0)
+      return { ok: true, reason: 'pulse-held',
+        observerUpdate: false,
+        ...hookView(state) };
+    const was = state.triggered;
+    state.triggered = false;
+    return { ok: true,
+      reason: was ? 'released' : 'clear',
+      observerUpdate: was, ...hookView(state) };
+  }
+  return { ok: true, reason: 'idle',
+    observerUpdate: false, ...hookView(state) };
+}
+// One game tick: only the string-break pulse
+// counts down; entity contact holds the
+// signal with no timer.
+export function tickTripwireHook(state) {
+  if (!state || state.broken || !state.placed)
+    return { ok: false, reason: 'no-hook',
+      observerUpdate: false, ...hookView(state) };
+  if (!state.pulseTicks)
+    return { ok: true,
+      reason: state.triggered ? 'held' : 'idle',
+      observerUpdate: false, ...hookView(state) };
+  state.pulseTicks -= 1;
+  if (state.pulseTicks > 0)
+    return { ok: true, reason: 'pulse',
+      observerUpdate: false, ...hookView(state) };
+  state.triggered = false;
+  return { ok: true, reason: 'pulse-ended',
+    observerUpdate: true, ...hookView(state) };
+}
+export function tripwireHookBreak(state,
+    opts = {}) {
+  if (!state || state.broken || !state.placed)
+    return { drops: [], ...hookView(state) };
+  if (opts.lava)
+    return hookDrop(state, 'lava-destroyed',
+      false);
+  if (opts.water)
+    return hookDrop(state, 'water-drop');
+  if (opts.piston)
+    return hookDrop(state, 'piston-drop');
+  if (opts.support === false || opts.supportLoss) {
+    state.support = false;
+    return hookDrop(state, 'support-loss');
+  }
+  return hookDrop(state, 'break');
+}
+
+// Powered rail use (wiki Powered Rail page,
+// Java model): 6 gold ingots in the side
+// columns, 1 stick centre, 1 redstone dust
+// below it, yields 6. Hardness 0.7, blast
+// resistance 0.7, stack 64, pickaxe is the
+// correct tool but any tool or hand drops
+// itself. Placed only on top of a full solid
+// block (or hopper, upside down slab or
+// stairs), never side or bottom, straight
+// or slanted, never curved. Redstone power
+// activates it and propagates through
+// connected powered rails up to 8 away from
+// the source, so one source lights up to 17
+// in a line. Active: a moving minecart with
+// speed over 0.01 gains 0.06 per tick along
+// its direction, capped at 8 blocks a
+// second per axis; a still cart is launched
+// away from a solid opaque block the rail
+// faces. Inactive: brakes a moving cart,
+// usually stopping it within one block even
+// downhill. Fragile: support loss and water
+// drop it, piston into no floor drops it,
+// lava destroys it with no drop. Caller
+// reports power, cart and facing block. Not
+// modeled: rail joining, cart physics loop,
+// wiring and games placing rails.
+export const POWERED_RAIL_ID = 'powered_rail';
+export const POWERED_RAIL_CRAFT =
+  ['gold_ingot', 'stick', 'redstone_dust'];
+export const POWERED_RAIL_CRAFT_COUNTS =
+  { gold_ingot: 6, stick: 1, redstone_dust: 1 };
+export const POWERED_RAIL_YIELD = 6;
+export const POWERED_RAIL_HARDNESS = 0.7;
+export const POWERED_RAIL_BLAST_RESISTANCE = 0.7;
+export const POWERED_RAIL_STACK = 64;
+export const POWERED_RAIL_PROPAGATION = 8;
+export const POWERED_RAIL_BOOST_PER_TICK = 0.06;
+export const POWERED_RAIL_MAX_SPEED = 8;
+export const POWERED_RAIL_MIN_BOOST_SPEED = 0.01;
+const RAIL_AXES = ['north-south', 'east-west'];
+export function createPoweredRail(opts = {}) {
+  const support = opts.support !== false;
+  return { id: POWERED_RAIL_ID,
+    axis: RAIL_AXES.includes(opts.axis)
+      ? opts.axis : 'east-west',
+    slanted: !!opts.slanted,
+    placed: support, support,
+    powered: false, broken: false };
+}
+export function poweredRailActive(state) {
+  return !!(state && !state.broken
+    && state.placed && state.powered);
+}
+const prailView = (state) => ({
+  id: state?.broken || !state?.placed ? null
+    : POWERED_RAIL_ID,
+  axis: state?.axis || 'east-west',
+  slanted: !!state?.slanted,
+  placed: !!state?.placed && !state?.broken,
+  powered: poweredRailActive(state),
+  active: poweredRailActive(state),
+  support: state?.support !== false,
+  broken: !!state?.broken });
+function prailDrop(state, cause, drop = true) {
+  const wasPlaced = state.placed;
+  state.broken = true;
+  state.powered = false;
+  return { drops: drop && wasPlaced
+      ? [{ id: POWERED_RAIL_ID, count: 1 }]
+      : [],
+    cause, ...prailView(state) };
+}
+export function poweredRailUse(state, opts = {}) {
+  const fail = (reason) => ({ ok: false, reason,
+    observerUpdate: false, ...prailView(state) });
+  if (!state || state.broken)
+    return fail('no-rail');
+  if (!state.placed) return fail('no-support');
+  if (opts.support === false
+      || opts.supportLoss) {
+    state.support = false;
+    return { ok: false, reason: 'support-loss',
+      observerUpdate: true,
+      ...prailDrop(state, 'support-loss') };
+  }
+  // Power: direct signal, or propagated from a
+  // connected powered rail within 8 of source.
+  if (opts.power !== undefined
+      || opts.signal !== undefined
+      || opts.propagatedFrom !== undefined) {
+    const direct = opts.power === true
+      || (opts.signal || 0) > 0;
+    const dist = opts.propagatedFrom;
+    const propagated = Number.isInteger(dist)
+      && dist >= 1
+      && dist <= POWERED_RAIL_PROPAGATION;
+    const was = state.powered;
+    state.powered = direct || propagated;
+    return { ok: true,
+      reason: state.powered
+        ? (direct ? 'powered' : 'propagated')
+        : 'unpowered',
+      observerUpdate: was !== state.powered,
+      ...prailView(state) };
+  }
+  // Cart passing over: boost or brake.
+  if (opts.cartSpeed !== undefined
+      || opts.cart) {
+    const speed = Math.abs(opts.cartSpeed || 0);
+    const dir = (opts.cartSpeed || 0) < 0 ? -1 : 1;
+    if (!state.powered) {
+      return { ok: true, reason: 'braked',
+        cartSpeed: 0, observerUpdate: false,
+        ...prailView(state) };
+    }
+    if (speed > POWERED_RAIL_MIN_BOOST_SPEED) {
+      const cap = POWERED_RAIL_MAX_SPEED / 20;
+      const next = Math.min(cap,
+        speed + POWERED_RAIL_BOOST_PER_TICK);
+      return { ok: true, reason: 'boosted',
+        cartSpeed: dir * next,
+        observerUpdate: false,
+        ...prailView(state) };
+    }
+    if (opts.facingBlock || state.slanted) {
+      const launchDir = state.slanted
+        ? (opts.downhillDir || 1)
+        : (opts.awayDir || 1);
+      return { ok: true, reason: 'launched',
+        cartSpeed: launchDir
+          * POWERED_RAIL_BOOST_PER_TICK,
+        observerUpdate: false,
+        ...prailView(state) };
+    }
+    return { ok: true, reason: 'still-no-block',
+      cartSpeed: 0, observerUpdate: false,
+      ...prailView(state) };
+  }
+  return { ok: true, reason: 'idle',
+    observerUpdate: false, ...prailView(state) };
+}
+export function poweredRailBreak(state,
+    opts = {}) {
+  if (!state || state.broken || !state.placed)
+    return { drops: [], ...prailView(state) };
+  if (opts.lava)
+    return prailDrop(state, 'lava-destroyed',
+      false);
+  if (opts.water)
+    return prailDrop(state, 'water-drop');
+  if (opts.piston)
+    return prailDrop(state, 'piston-drop');
+  if (opts.support === false || opts.supportLoss) {
+    state.support = false;
+    return prailDrop(state, 'support-loss');
+  }
+  return prailDrop(state, 'break');
+}
+
+// Detector rail (minecraft.wiki Detector
+// Rail, Java): 6 iron ingots around 1 stone
+// pressure plate over 1 redstone dust, yields
+// 6. Hardness 0.7, blast resistance 0.7,
+// stack 64, pickaxe correct but any tool or
+// hand drops itself. Top of a full solid
+// block only, straight or slanted, never
+// curved. A minecart on it activates it:
+// emits redstone 15 to adjacent blocks and
+// powers adjacent powered and activator
+// rails; no cart, signal 0. A comparator
+// facing away reads a container cart on it:
+// 0 when empty, else 1 plus 14 times the
+// fullness fraction, floored, capped 15.
+// Fragile: support loss, piston and water
+// drop it, lava destroys it with no drop.
+// Caller reports cart, fullness and support.
+// Not modeled: rail joining, cart physics
+// loop, wiring and games placing rails.
+export const DETECTOR_RAIL_ID = 'detector_rail';
+export const DETECTOR_RAIL_CRAFT =
+  ['iron_ingot', 'stone_pressure_plate',
+   'redstone_dust'];
+export const DETECTOR_RAIL_CRAFT_COUNTS =
+  { iron_ingot: 6, stone_pressure_plate: 1,
+    redstone_dust: 1 };
+export const DETECTOR_RAIL_YIELD = 6;
+export const DETECTOR_RAIL_HARDNESS = 0.7;
+export const DETECTOR_RAIL_BLAST_RESISTANCE = 0.7;
+export const DETECTOR_RAIL_STACK = 64;
+export const DETECTOR_RAIL_SIGNAL = 15;
+export function createDetectorRail(opts = {}) {
+  const support = opts.support !== false;
+  return { id: DETECTOR_RAIL_ID,
+    axis: RAIL_AXES.includes(opts.axis)
+      ? opts.axis : 'east-west',
+    slanted: !!opts.slanted,
+    placed: support, support,
+    cart: false, fullness: 0,
+    broken: false };
+}
+export function detectorRailSignal(state) {
+  return state && !state.broken
+    && state.placed && state.cart
+    ? DETECTOR_RAIL_SIGNAL : 0;
+}
+export function detectorRailComparator(state) {
+  if (!state || state.broken || !state.placed
+      || !state.cart || !(state.fullness > 0))
+    return 0;
+  const f = Math.min(1, state.fullness);
+  return Math.min(15, Math.floor(1 + 14 * f));
+}
+const drailView = (state) => ({
+  id: state?.broken || !state?.placed ? null
+    : DETECTOR_RAIL_ID,
+  axis: state?.axis || 'east-west',
+  slanted: !!state?.slanted,
+  placed: !!state?.placed && !state?.broken,
+  cart: !!state?.cart && !state?.broken,
+  signal: detectorRailSignal(state),
+  active: detectorRailSignal(state) > 0,
+  powersAdjacentRails:
+    detectorRailSignal(state) > 0,
+  comparator: detectorRailComparator(state),
+  support: state?.support !== false,
+  broken: !!state?.broken });
+function drailDrop(state, cause, drop = true) {
+  const wasPlaced = state.placed;
+  state.broken = true; state.cart = false;
+  return { drops: drop && wasPlaced
+      ? [{ id: DETECTOR_RAIL_ID, count: 1 }]
+      : [], cause, ...drailView(state) };
+}
+export function detectorRailUse(state, opts = {}) {
+  const fail = (reason) => ({ ok: false, reason,
+    observerUpdate: false, ...drailView(state) });
+  if (!state || state.broken)
+    return fail('no-rail');
+  if (!state.placed) return fail('no-support');
+  if (opts.support === false
+      || opts.supportLoss) {
+    state.support = false;
+    return { ok: false, reason: 'support-loss',
+      observerUpdate: true,
+      ...drailDrop(state, 'support-loss') };
+  }
+  if (opts.cart !== undefined
+      || opts.cartFullness !== undefined) {
+    const was = detectorRailSignal(state);
+    state.cart = opts.cart !== undefined
+      ? !!opts.cart : true;
+    if (opts.cartFullness !== undefined)
+      state.fullness = Math.max(0,
+        Math.min(1, opts.cartFullness || 0));
+    if (!state.cart) state.fullness = 0;
+    return { ok: true,
+      reason: state.cart ? 'cart-detected'
+        : 'cart-left',
+      observerUpdate:
+        was !== detectorRailSignal(state),
+      ...drailView(state) };
+  }
+  return { ok: true, reason: 'idle',
+    observerUpdate: false, ...drailView(state) };
+}
+export function detectorRailBreak(state,
+    opts = {}) {
+  if (!state || state.broken || !state.placed)
+    return { drops: [], ...drailView(state) };
+  if (opts.lava)
+    return drailDrop(state, 'lava-destroyed',
+      false);
+  if (opts.water)
+    return drailDrop(state, 'water-drop');
+  if (opts.piston)
+    return drailDrop(state, 'piston-drop');
+  if (opts.support === false || opts.supportLoss) {
+    state.support = false;
+    return drailDrop(state, 'support-loss');
+  }
+  return drailDrop(state, 'break');
+}
+
+// Activator rail (minecraft.wiki Activator
+// Rail, Java): 6 iron ingots in side columns,
+// stick, redstone torch, stick in the middle,
+// yields 6. Hardness 0.7, blast resistance
+// 0.7, stack 64, pickaxe correct but any tool
+// or hand drops itself. Top of a full solid
+// block (or hopper, upside down slab or
+// stairs) only, straight or slanted, never
+// curved. Redstone activates it instantly and
+// propagates through connected activator
+// rails up to 8 from the source. Active:
+// shakes and ejects riders from minecarts,
+// primes TNT minecarts (4 second fuse, power
+// grows with speed), disables hopper
+// minecarts until an inactive rail enables
+// them again, and runs command block
+// minecarts every 4 game ticks. Inactive:
+// only enables hopper minecarts. Fragile:
+// support loss, piston and water drop it,
+// lava destroys it with no drop. Caller
+// reports power, cart type and rider. Not
+// modeled: rail joining, cart physics loop,
+// explosion, wiring, games placing rails.
+export const ACTIVATOR_RAIL_ID = 'activator_rail';
+export const ACTIVATOR_RAIL_CRAFT =
+  ['iron_ingot', 'stick', 'redstone_torch'];
+export const ACTIVATOR_RAIL_CRAFT_COUNTS =
+  { iron_ingot: 6, stick: 2, redstone_torch: 1 };
+export const ACTIVATOR_RAIL_YIELD = 6;
+export const ACTIVATOR_RAIL_HARDNESS = 0.7;
+export const ACTIVATOR_RAIL_BLAST_RESISTANCE = 0.7;
+export const ACTIVATOR_RAIL_STACK = 64;
+export const ACTIVATOR_RAIL_PROPAGATION = 8;
+export const ACTIVATOR_RAIL_TNT_FUSE_TICKS = 80;
+export const ACTIVATOR_RAIL_COMMAND_TICKS = 4;
+export function createActivatorRail(opts = {}) {
+  const support = opts.support !== false;
+  return { id: ACTIVATOR_RAIL_ID,
+    axis: RAIL_AXES.includes(opts.axis)
+      ? opts.axis : 'east-west',
+    slanted: !!opts.slanted,
+    placed: support, support,
+    powered: false, broken: false };
+}
+export function activatorRailActive(state) {
+  return !!(state && !state.broken
+    && state.placed && state.powered);
+}
+const arailView = (state) => ({
+  id: state?.broken || !state?.placed ? null
+    : ACTIVATOR_RAIL_ID,
+  axis: state?.axis || 'east-west',
+  slanted: !!state?.slanted,
+  placed: !!state?.placed && !state?.broken,
+  powered: activatorRailActive(state),
+  active: activatorRailActive(state),
+  support: state?.support !== false,
+  broken: !!state?.broken });
+function arailDrop(state, cause, drop = true) {
+  const wasPlaced = state.placed;
+  state.broken = true; state.powered = false;
+  return { drops: drop && wasPlaced
+      ? [{ id: ACTIVATOR_RAIL_ID, count: 1 }]
+      : [], cause, ...arailView(state) };
+}
+export function activatorRailUse(state, opts = {}) {
+  const fail = (reason) => ({ ok: false, reason,
+    observerUpdate: false, ...arailView(state) });
+  if (!state || state.broken)
+    return fail('no-rail');
+  if (!state.placed) return fail('no-support');
+  if (opts.support === false
+      || opts.supportLoss) {
+    state.support = false;
+    return { ok: false, reason: 'support-loss',
+      observerUpdate: true,
+      ...arailDrop(state, 'support-loss') };
+  }
+  if (opts.power !== undefined
+      || opts.signal !== undefined
+      || opts.propagatedFrom !== undefined) {
+    const direct = opts.power === true
+      || (opts.signal || 0) > 0;
+    const dist = opts.propagatedFrom;
+    const propagated = Number.isInteger(dist)
+      && dist >= 1
+      && dist <= ACTIVATOR_RAIL_PROPAGATION;
+    const was = state.powered;
+    state.powered = direct || propagated;
+    return { ok: true,
+      reason: state.powered
+        ? (direct ? 'powered' : 'propagated')
+        : 'unpowered',
+      observerUpdate: was !== state.powered,
+      ...arailView(state) };
+  }
+  if (opts.cartType || opts.cart) {
+    const type = opts.cartType || 'minecart';
+    const active = activatorRailActive(state);
+    const base = { ok: true, cartType: type,
+      ejected: false, primed: false,
+      fuseTicks: 0, commandRuns: false,
+      commandIntervalTicks: 0,
+      hopperEnabled: opts.hopperEnabled !== false,
+      observerUpdate: false, ...arailView(state) };
+    if (!active) {
+      if (type === 'hopper_minecart')
+        return { ...base, reason: 'hopper-enabled',
+          hopperEnabled: true };
+      return { ...base, reason: 'inactive-pass' };
+    }
+    if (type === 'tnt_minecart')
+      return { ...base, reason: 'tnt-primed',
+        primed: true,
+        fuseTicks: ACTIVATOR_RAIL_TNT_FUSE_TICKS };
+    if (type === 'hopper_minecart')
+      return { ...base, reason: 'hopper-disabled',
+        hopperEnabled: false };
+    if (type === 'command_block_minecart')
+      return { ...base, reason: 'command-running',
+        commandRuns: true,
+        commandIntervalTicks:
+          ACTIVATOR_RAIL_COMMAND_TICKS };
+    if (opts.rider)
+      return { ...base, reason: 'rider-ejected',
+        ejected: true, shaking: true };
+    return { ...base, reason: 'active-pass',
+      shaking: true };
+  }
+  return { ok: true, reason: 'idle',
+    observerUpdate: false, ...arailView(state) };
+}
+export function activatorRailBreak(state,
+    opts = {}) {
+  if (!state || state.broken || !state.placed)
+    return { drops: [], ...arailView(state) };
+  if (opts.lava)
+    return arailDrop(state, 'lava-destroyed',
+      false);
+  if (opts.water)
+    return arailDrop(state, 'water-drop');
+  if (opts.piston)
+    return arailDrop(state, 'piston-drop');
+  if (opts.support === false || opts.supportLoss) {
+    state.support = false;
+    return arailDrop(state, 'support-loss');
+  }
+  return arailDrop(state, 'break');
+}
+
 // Armor: points and toughness, Java reduction formula.
 export const ARMOR_SETS = {
   leather: { points: [1,3,2,1], toughness: 0 }, chainmail: { points: [2,5,4,1], toughness: 0 },
@@ -1931,6 +8728,93 @@ export function advanceLingeringCloud(cloud, dtSeconds, entities = [],
   if (ticks > maxTicks) { ticks = maxTicks; cloud.frameAcc = 0; }
   else cloud.frameAcc -= ticks;
   return { ticks, ...tickLingeringCloud(cloud, ticks, entities) };
+}
+// Thrown potion projectile (0.24.0, wiki Projectile and Splash
+// Potion pages, Java model): a player throw starts at power 0.5
+// blocks per tick, aimed 20 degrees above the look pitch (wiki
+// pitch -20, positive pitch points down there; lookDirection here
+// is positive up, so the offset is added). Each axis gets a
+// triangular random nudge in [-0.0172275, 0.0172275] before the
+// power scale, then the thrower velocity is added, except its Y
+// component while the thrower stands on the ground. Flight ticks
+// in acceleration, drag, position order: gravity 0.05 blocks per
+// tick^2, drag keeps 0.99 of velocity, then the 0.25 block bottle
+// moves. Impact with a solid cell or an entity (hitbox inflated
+// 0.3) bursts it: splash applies splashPotionTargets at the
+// impact point, lingering leaves a createLingeringCloud there.
+export const POTION_THROW_POWER = 0.5;
+export const POTION_THROW_PITCH_DEG = 20; // above look pitch
+export const POTION_THROW_SPREAD = 0.0172275;
+export const POTION_GRAVITY = 0.05;
+export const POTION_DRAG = 0.99;
+export const POTION_SIZE = 0.25;
+export const POTION_ENTITY_INFLATE = 0.3;
+export function throwPotion(effect, opts = {}) {
+  const rng = opts.rng || Math.random;
+  const spread = opts.spread === false ? 0 : POTION_THROW_SPREAD;
+  const nudge = () => (rng() + rng() - 1) * spread;
+  const dir = lookDirection(opts.yaw || 0,
+    (opts.pitch || 0) + POTION_THROW_PITCH_DEG * Math.PI / 180);
+  const tv = opts.throwerVel || { x: 0, y: 0, z: 0 };
+  const vel = {
+    x: (dir.x + nudge()) * POTION_THROW_POWER + (tv.x || 0),
+    y: (dir.y + nudge()) * POTION_THROW_POWER +
+      (opts.onGround ? 0 : (tv.y || 0)),
+    z: (dir.z + nudge()) * POTION_THROW_POWER + (tv.z || 0) };
+  return { id: (opts.kind || 'splash') + '_potion',
+    kind: opts.kind || 'splash', effect: effect || null,
+    pos: { x: 0, y: 0, z: 0, ...(opts.pos || {}) }, vel,
+    ageTicks: 0, done: false, impact: null, frameAcc: 0 };
+}
+// Advance whole ticks. opts.isSolid(x, y, z) answers for integer
+// cells, opts.entities are splash targets checked for a direct
+// hit. Returns the impact (block or entity), splash hits or the
+// lingering cloud, and how many ticks actually ran.
+export function tickThrownPotion(potion, ticks = 1, opts = {}) {
+  let left = Math.max(0, Math.floor(Number(ticks) || 0));
+  let ran = 0, hits = [], cloud = null;
+  while (left-- > 0 && !potion.done) {
+    potion.vel.y -= POTION_GRAVITY;
+    potion.vel.x *= POTION_DRAG;
+    potion.vel.y *= POTION_DRAG;
+    potion.vel.z *= POTION_DRAG;
+    potion.pos.x += potion.vel.x;
+    potion.pos.y += potion.vel.y;
+    potion.pos.z += potion.vel.z;
+    potion.ageTicks += 1; ran += 1;
+    const cell = { x: Math.floor(potion.pos.x),
+      y: Math.floor(potion.pos.y), z: Math.floor(potion.pos.z) };
+    const direct = (opts.entities || []).find((e) =>
+      entityDistanceTo(potion.pos, e) <= POTION_ENTITY_INFLATE);
+    if (direct || opts.isSolid?.(cell.x, cell.y, cell.z)) {
+      potion.done = true;
+      potion.impact = direct
+        ? { type: 'entity', entity: direct, pos: { ...potion.pos } }
+        : { type: 'block', cell, pos: { ...potion.pos } };
+      if (potion.kind === 'lingering') {
+        cloud = createLingeringCloud(potion.effect, potion.pos);
+      } else {
+        const targets = (opts.entities || []).map((e) =>
+          e === direct ? { ...e, directHit: true, ref: e } : e);
+        hits = splashPotionTargets(potion.pos, targets,
+          potion.effect).map((h) =>
+            ({ ...h, entity: h.entity.ref || h.entity }));
+      }
+    }
+  }
+  return { impact: potion.impact, hits, cloud, ticks: ran,
+    ageTicks: potion.ageTicks, pos: { ...potion.pos },
+    vel: { ...potion.vel }, done: potion.done };
+}
+// Frame-loop wiring: dt seconds to 20 TPS game ticks, hitch capped.
+export function advanceThrownPotion(potion, dtSeconds, opts = {}) {
+  const dt = Number.isFinite(dtSeconds) && dtSeconds > 0 ? dtSeconds : 0;
+  potion.frameAcc = (potion.frameAcc || 0) + dt * 20;
+  const maxTicks = Math.max(1, opts.maxTicks ?? 5);
+  let ticks = Math.floor(potion.frameAcc + 1e-9);
+  if (ticks > maxTicks) { ticks = maxTicks; potion.frameAcc = 0; }
+  else potion.frameAcc -= ticks;
+  return { ticks, ...tickThrownPotion(potion, ticks, opts) };
 }
 // Tipped arrows (0.23.0, wiki Tipped Arrow page, Java model):
 // 8 plain arrows around 1 lingering potion craft 8 tipped arrows

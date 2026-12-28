@@ -6,7 +6,7 @@
 
 Webowe Bedwars 3D od Antler & Paw Labs. Zagraj: https://antlerpaw.github.io/bedwars/
 
-Zbudowane na [frameworku PawCraft](https://github.com/antlerpaw/pawcraft), wspólnym rdzeniu klonu Minecrafta dla gier Antler & Paw. Vendored `pawcraft.js` w tym repo jest kopią kanonicznego rdzenia PawCraft 0.17.0 bajt w bajt, synchronizowaną narzędziami frameworka, nigdy forkowaną per gra.
+Zbudowane na [frameworku PawCraft](https://github.com/antlerpaw/pawcraft), wspólnym rdzeniu klonu Minecrafta dla gier Antler & Paw. Vendored `pawcraft.js` w tym repo jest kopią kanonicznego rdzenia PawCraft 0.72.0 bajt w bajt, synchronizowaną narzędziami frameworka, nigdy forkowaną per gra.
 
 Bed Wars w stylu Hypixela. Broń swojego łóżka, najpierw rushuj sąsiada, buduj mosty do wysp diamentów po ulepszenia drużyny i na środek po szmaragdy, przebijaj się przez obronę do cudzych łóżek, odradzaj się w 5 sekund, dopóki łóżko żyje, albo raz, jeśli pęknie, gdy jesteś martwy.
 
@@ -58,6 +58,14 @@ Dwa sklepy Hypixela w prawdziwym UI ekwipunku Minecrafta: wycentrowany szary pan
 Wszystkie assety rysowane ręcznie w kodzie, zero grafiki generowanej AI: proceduralne tekstury canvas dla trawy, ziemi, kamienia, desek, liści, piasku i wełny drużyn, gradientowa kopuła nieba ze słońcem, dryfujące kanciaste chmury i gwiazdy w trybach nocnych, warstwowe wyspy z drzewami i kwiatami, szczegółowe łóżka z poduszkami i banerami, kryształy generatorów, awatary z porożami i mieczami, cząsteczki, pop-in bloków i cienie real time, które auto quality może wyłączyć na słabych telefonach.
 
 ## Nowości
+
+- 2026-12-28: PawCraft 0.72.0 zwendorowane bajt w bajt
+  (sha256 258bfd8c17be), skok core z ery 0.22.0 az do
+  activator rail use. Testy przechodza z
+  PAWCRAFT_VERSION 0.72.0. Uczciwa luka: nowe helpery
+  core nie sa jeszcze wpiete w mape ani UI Bedwars,
+  pelne 1:1 nie jest deklarowane.
+
 
 - 2026-12-27: PawCraft 0.22.0 zwendorowane bajt w bajt,
   obszary splash i lingering w core (splashPotionEffect,
