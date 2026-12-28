@@ -1,6 +1,7 @@
 c:BW LV
 c!BW +SZ
 c:BW K=Bedwars
+c:BW PC-0.73.0 K=vendor-byte-identical+sha94f7111cbc79,map-wiring-0,1:1-NIE
 c+BW K=bed+protect
 c-BW K=bedx
 c:BW K=respawn-5s+bed

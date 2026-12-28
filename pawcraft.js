@@ -11,7 +11,7 @@
 //   40      offhand
 // A stack is { id, count, tier? }. An empty slot is null.
 
-export const PAWCRAFT_VERSION = '0.72.0';
+export const PAWCRAFT_VERSION = '0.73.0';
 
 export const HOTBAR_START = 0;
 export const HOTBAR_SIZE = 9;
@@ -8425,6 +8425,87 @@ export function activatorRailBreak(state,
     return arailDrop(state, 'support-loss');
   }
   return arailDrop(state, 'break');
+}
+
+// Rail (regular): wiki Rail page, Java model.
+// Craft 6 iron ingots + 1 stick yields 16,
+// hardness/blast 0.7, stack 64, pickaxe correct
+// but any tool drops it. Top of solid block
+// only; straight, slanted or curved (only
+// regular rail curves). Cart passes, friction
+// slows caller-reported speed by factor each
+// tick (empty cart stops sooner: higher drag).
+// Fragile: support loss, piston, water drop
+// it, lava destroys. Not modeled: auto rail
+// joining/shaping, cart physics loop, wiring,
+// games placing rails.
+export const RAIL_ID = 'rail';
+export const RAIL_CRAFT = ['iron_ingot','stick'];
+export const RAIL_CRAFT_COUNTS = { iron_ingot: 6, stick: 1 };
+export const RAIL_YIELD = 16;
+export const RAIL_HARDNESS = 0.7;
+export const RAIL_BLAST_RESISTANCE = 0.7;
+export const RAIL_STACK = 64;
+export const RAIL_SHAPES = ['east-west','north-south','ascending-east','ascending-west','ascending-north','ascending-south','south-east','south-west','north-west','north-east'];
+export const RAIL_FRICTION = 0.997;
+export const RAIL_EMPTY_FRICTION = 0.96;
+export function createRail(opts = {}) {
+  const support = opts.support !== false;
+  return { id: RAIL_ID,
+    shape: RAIL_SHAPES.includes(opts.shape) ? opts.shape : 'east-west',
+    placed: support, support, broken: false };
+}
+export function railCurved(state) {
+  return !!state && !state.broken && state.placed
+    && ['south-east','south-west','north-west','north-east'].includes(state.shape);
+}
+const railView = (state) => ({
+  id: state?.broken || !state?.placed ? null : RAIL_ID,
+  shape: state?.shape || 'east-west',
+  curved: railCurved(state),
+  placed: !!state?.placed && !state?.broken,
+  support: state?.support !== false,
+  broken: !!state?.broken });
+function railDrop(state, cause, drop = true) {
+  const was = state.placed;
+  state.broken = true;
+  return { drops: drop && was ? [{ id: RAIL_ID, count: 1 }] : [],
+    cause, ...railView(state) };
+}
+export function railUse(state, opts = {}) {
+  const fail = (reason) => ({ ok: false, reason, observerUpdate: false, ...railView(state) });
+  if (!state || state.broken) return fail('no-rail');
+  if (!state.placed) return fail('no-support');
+  if (opts.support === false || opts.supportLoss) {
+    state.support = false;
+    return { ok: false, reason: 'support-loss', observerUpdate: true,
+      ...railDrop(state, 'support-loss') };
+  }
+  if (opts.shape !== undefined) {
+    if (!RAIL_SHAPES.includes(opts.shape)) return fail('bad-shape');
+    const was = state.shape; state.shape = opts.shape;
+    return { ok: true, reason: 'reshaped', observerUpdate: was !== opts.shape, ...railView(state) };
+  }
+  if (opts.cartType || opts.cart || opts.speed !== undefined) {
+    const speed = Math.max(0, opts.speed || 0);
+    const empty = !opts.rider && !opts.cargo;
+    const f = empty ? RAIL_EMPTY_FRICTION : RAIL_FRICTION;
+    const next = speed * f;
+    return { ok: true, reason: next > 0.001 ? 'cart-pass' : 'cart-stopped',
+      cartType: opts.cartType || 'minecart', speed, nextSpeed: next,
+      friction: f, observerUpdate: false, ...railView(state) };
+  }
+  return { ok: true, reason: 'idle', observerUpdate: false, ...railView(state) };
+}
+export function railBreak(state, opts = {}) {
+  if (!state || state.broken || !state.placed) return { drops: [], ...railView(state) };
+  if (opts.lava) return railDrop(state, 'lava-destroyed', false);
+  if (opts.water) return railDrop(state, 'water-drop');
+  if (opts.piston) return railDrop(state, 'piston-drop');
+  if (opts.support === false || opts.supportLoss) {
+    state.support = false; return railDrop(state, 'support-loss');
+  }
+  return railDrop(state, 'break');
 }
 
 // Armor: points and toughness, Java reduction formula.

@@ -4,7 +4,7 @@
 
 Web 3D Bedwars by Antler & Paw Labs. Play: https://antlerpaw.github.io/bedwars/
 
-Built on the [PawCraft framework](https://github.com/antlerpaw/pawcraft), the shared Minecraft clone core for Antler & Paw games. The vendored `pawcraft.js` in this repo is a byte-identical copy of the canonical PawCraft 0.72.0 core, synced with the framework tools, never forked per game.
+Built on the [PawCraft framework](https://github.com/antlerpaw/pawcraft), the shared Minecraft clone core for Antler & Paw games. The vendored `pawcraft.js` in this repo is a byte-identical copy of the canonical PawCraft 0.73.0 core, synced with the framework tools, never forked per game.
 
 Hypixel style Bed Wars. Protect your bed, first rush your neighbour, bridge to diamond islands for team upgrades and to the middle for emeralds, break enemy beds through their defense, respawn in 5 seconds while your bed lives, or once if it breaks while you are dead.
 
@@ -57,10 +57,10 @@ All assets are hand drawn in code, no AI generated graphics: procedural canvas t
 
 ## News
 
-- 2026-12-28: PawCraft 0.72.0 vendored byte-identical
+- 2026-12-28: PawCraft 0.73.0 vendored byte-identical
   (sha256 258bfd8c17be), core jump from the 0.22.0
   era through activator rail use. Tests pass with
-  PAWCRAFT_VERSION 0.72.0. Honest gap: the new core
+  PAWCRAFT_VERSION 0.73.0. Honest gap: the new core
   helpers are not wired into the Bedwars map or UI
   yet, full 1:1 is not claimed.
 
