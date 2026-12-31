@@ -97,7 +97,7 @@ assert.ok(html.includes('let joyVec={x:0,y:0}, sprintTouch=false'), 'joystick st
 console.log('bedwars tests passed');
 
 // Hypixel Bed Wars model
-import { RESPAWN_SECONDS, RESPAWN_INVULN_SECONDS, RESOURCE_IDS, applyDeathRules, ARMOR_POINTS, mitigatedDamage, SWORD_TIERS, ARMOR_TIERS, BLOCK_TYPES, breakTime, blastBreaks, ITEM_SHOP, SWORD_PRICES, ARMOR_PRICES, TEAM_UPGRADES, FORGE_MULTIPLIERS, EVENT_SCHEDULE, nextEvent, formatClock, generatorInterval, GENERATOR_CAPS } from '../logic.mjs';
+import { RESPAWN_SECONDS, RESPAWN_INVULN_SECONDS, RESOURCE_IDS, applyDeathRules, ARMOR_POINTS, mitigatedDamage, SWORD_TIERS, ARMOR_TIERS, BLOCK_TYPES, breakTime, blastBreaks, ITEM_SHOP, SWORD_PRICES, ARMOR_PRICES, TEAM_UPGRADES, FORGE_MULTIPLIERS, EVENT_SCHEDULE, nextEvent, formatClock, generatorInterval, GENERATOR_CAPS, scaledCost, canPurchase, cappedResourceCount } from '../logic.mjs';
 assert.equal(RESPAWN_SECONDS, 5, 'Hypixel respawn is 5 seconds');
 assert.equal(RESPAWN_INVULN_SECONDS, 1.5, 'respawn invulnerability is 1.5 seconds');
 assert.deepEqual(SWORD_TIERS, ['Wooden Sword', 'Stone Sword', 'Iron Sword', 'Diamond Sword']);
@@ -142,6 +142,18 @@ assert.equal(generatorInterval('iron'), 1, 'forge iron every second');
 assert.equal(generatorInterval('gold'), 6, 'forge gold every 6 seconds');
 assert.equal(generatorInterval('forgeEmerald'), 60, 'emerald forge once a minute');
 assert.deepEqual(GENERATOR_CAPS, { iron: 48, gold: 16, diamond: 4, emerald: 2, forgeEmerald: 3 }, 'generator pile caps');
+assert.equal(scaledCost(4, 1.25), 5, 'valid scaled shop prices round up');
+for (const [cost, mult] of [[-1,1],[0,1],[1,-1],[1,NaN],[Infinity,1],[Number.MAX_SAFE_INTEGER,2]])
+  assert.equal(scaledCost(cost, mult), null, 'reject invalid or overflowing price');
+assert.equal(canPurchase({alive:true,balance:5,cost:5}), true, 'exact balance can purchase');
+assert.equal(canPurchase({alive:true,balance:4,cost:5}), false, 'insufficient balance cannot purchase');
+assert.equal(canPurchase({alive:false,balance:99,cost:1}), false, 'dead player cannot purchase');
+assert.equal(canPurchase({alive:true,ended:true,balance:99,cost:1}), false, 'ended match cannot purchase');
+assert.equal(canPurchase({alive:true,balance:99,cost:-1}), false, 'negative cost cannot mint resources');
+assert.equal(canPurchase({alive:true,balance:99,cost:1,level:2,maxLevel:2}), false, 'maxed upgrade cannot be bought twice');
+assert.equal(cappedResourceCount(9999), 2304, 'replicated loot is capped');
+assert.equal(cappedResourceCount(-4), 0, 'negative replicated loot is ignored');
+assert.equal(cappedResourceCount(Infinity), 0, 'non-finite replicated loot is ignored');
 console.log('hypixel model tests passed');
 
 // Hypixel death rules, respawn kit and percentage combat
@@ -495,6 +507,11 @@ console.log('pawcraft 0.5.0 helpers ok');
     'aliveTeams.length===1',                      // last team standing wins
     'assignSlots(',                               // teams assigned, bots fill
   ]) assert.ok(html.includes(needle), 'missing #434 wiring: ' + needle);
+  assert.ok(html.includes('scaledCost(price.cost,mode.shop)'), 'shop rejects invalid and overflowing scaled costs');
+  assert.ok(html.includes('matchEnded=true') && html.includes('ended:matchEnded'), 'game end permanently blocks purchases');
+  assert.ok(html.includes('Number.isSafeInteger(cost)&&cost>0'), 'payment rejects invalid and negative costs');
+  assert.ok(html.includes('cappedResourceCount(d.resources[r])'), 'replicated loot has finite nonnegative cap');
+  assert.ok(html.includes('Math.min(.1,clock.getDelta())'), 'large frame delta is bounded');
   // every shop price is payable in a real resource, diamonds buy upgrades only
   for (const item of ITEM_SHOP) assert.ok(RESOURCE_IDS.includes(item.res) && item.res !== 'diamond', item.id + ' not diamond-priced');
   for (const up of TEAM_UPGRADES) assert.ok(up.costs.length >= 1 && up.costs.every(c => c > 0), up.id + ' diamond costs');

@@ -251,6 +251,23 @@ export function generatorInterval(kind, tier = 0) {
 // A full generator stops spawning until someone collects the pile.
 export const GENERATOR_CAPS = { iron: 48, gold: 16, diamond: 4, emerald: 2, forgeEmerald: 3 };
 
+// Economy inputs can be affected by match configuration and replicated state.
+// Reject invalid prices and clamp resource arithmetic before it reaches inventory.
+export function scaledCost(cost, multiplier = 1) {
+  if (!Number.isFinite(cost) || !Number.isFinite(multiplier) || cost <= 0 || multiplier <= 0) return null;
+  const result = Math.ceil(cost * multiplier);
+  return Number.isSafeInteger(result) && result > 0 ? result : null;
+}
+export function canPurchase({ alive, ended = false, balance, cost, level = 0, maxLevel = Infinity }) {
+  return alive === true && ended !== true && Number.isFinite(balance) && balance >= 0 &&
+    Number.isSafeInteger(cost) && cost > 0 && Number.isFinite(level) && level >= 0 &&
+    level < maxLevel && balance >= cost;
+}
+export function cappedResourceCount(count, cap = 2304) {
+  if (!Number.isFinite(count) || !Number.isFinite(cap) || cap < 0) return 0;
+  return Math.min(Math.floor(cap), Math.max(0, Math.floor(count)));
+}
+
 
 // Minecraft inventory, crafting and item entity core lives in the shared
 // PawCraft framework (vendored pawcraft.js, canonical antlerpaw/pawcraft,
