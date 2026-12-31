@@ -233,7 +233,7 @@ export function nextEvent(matchT) {
   return EVENT_SCHEDULE.find(e => e.t > matchT) || null;
 }
 export function formatClock(seconds) {
-  const s = Math.max(0, Math.ceil(seconds));
+  const s = Number.isFinite(seconds) ? Math.max(0, Math.ceil(seconds)) : 0; // pex i senis: zegar nigdy NaN
   return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
 }
 // Hypixel solo/doubles generator pacing. Diamond tiers are 30, 23 and
@@ -241,7 +241,7 @@ export function formatClock(seconds) {
 // home forge drops iron every second and gold every 6 seconds before
 // Forge multipliers, and an Emerald Forge adds an emerald a minute.
 export function generatorInterval(kind, tier = 0) {
-  const t = Math.min(2, Math.max(0, tier || 0));
+  const t = Number.isFinite(tier) ? Math.min(2, Math.max(0, Math.floor(tier))) : 0;
   if (kind === 'diamond') return [30, 23, 12][t];
   if (kind === 'emerald') return [65, 50, 35][t];
   if (kind === 'gold') return 6;
