@@ -325,7 +325,7 @@ Phone Bedrock controls: first person, eye button switches view, left joystick or
 import * as THREE from './vendor/three.module.js';
 import { MODES, modeById } from './modes.js';
 import { roomCode, matchGroup, assignSlots, COLORS, QUALITY_LEVELS, initialQuality, nextQuality, attackDamage, mitigatedDamage, applyDeathRules, shouldRespawn, isTerrainCell, resolvePlacementTarget, scaffoldTarget, portraitBlocked, RESPAWN_SECONDS, RESPAWN_INVULN_SECONDS, RESOURCE_IDS, SWORD_TIERS, ARMOR_TIERS, BLOCK_TYPES, breakTime, blastBreaks, ITEM_SHOP, SWORD_PRICES, ARMOR_PRICES, TOOL_PRICES, TEAM_UPGRADES, FORGE_NAMES, FORGE_MULTIPLIERS, EVENT_SCHEDULE, nextEvent, formatClock, generatorInterval, GENERATOR_CAPS, createInventory, addItem, canFit, countItem, removeItem,
-  canPurchase, scaledCost, cappedResourceCount, validateMatchPlayer, safeTickDelta,
+  canPurchase, scaledCost, cappedResourceCount, validateMatchPlayer, safeTickDelta, acceptsMatchSequence,
   clickSlot, shiftClick, gatherStack, dropSelected as pawDropSelected,
   selectedStack, makeStack, matchRecipe, craftFromGrid, createItemEntity,
   fillRecipeGrid, availableRecipeSets, takeCraftOutput as pawTakeCraftOutput,
@@ -2240,13 +2240,15 @@ function applyRemote(d){
   if(!checked.ok) return;
   d=checked.value;
   let p=players.get(d.id);
+  if(!acceptsMatchSequence(p?.netSeq,d.seq)) return;
   if(!p){
     p={id:d.id,team:d.team,color:d.color,bot:false,nick:d.nick,
       pos:new THREE.Vector3(d.x,d.y,d.z),vel:new THREE.Vector3(),hp:d.hp,alive:d.alive,
       deadT:0,eliminated:!d.alive&&d.bedAlive===false,mesh:makeAvatar(d.color),
-      aiT:0,target:null,stage:0,atkCd:0,invuln:0,faceYaw:0,respawnOnce:false,armorTier:0};
+      aiT:0,target:null,stage:0,atkCd:0,invuln:0,faceYaw:0,respawnOnce:false,armorTier:0,netSeq:-1};
     players.set(d.id,p);
   }
+  p.netSeq=d.seq;
   p.pos.set(d.x,d.y,d.z); p.hp=d.hp; p.alive=d.alive; p.nick=d.nick;
   if(typeof d.deadT==='number') p.deadT=d.deadT;
   if(typeof d.eliminated==='boolean') p.eliminated=d.eliminated;
@@ -2355,7 +2357,7 @@ function applyEvent(ev){
 }
 // ---------- main loop ----------
 const tmpF=new THREE.Vector3(),tmpR=new THREE.Vector3(),tmpMv=new THREE.Vector3(),tmpCam=new THREE.Vector3(),tmpEye=new THREE.Vector3(),tmpDir=new THREE.Vector3();
-let netT=0;
+let netT=0,stateSeq=0;
 function animate(){
   requestAnimationFrame(animate);
   const dt=safeTickDelta(clock.getDelta()); // pex i senis: zero or resumed frame cannot burst the simulation
@@ -2631,11 +2633,12 @@ function animate(){
     netT+=dt;
     if(net&&netT>.25){
       netT=0;
-      const list=[{id:net.selfId,nick:me.nick,team:me.team,color:me.color,
+      const seq=stateSeq++;
+      const list=[{id:net.selfId,seq,nick:me.nick,team:me.team,color:me.color,
         x:me.pos.x,y:me.pos.y,z:me.pos.z,hp:me.hp,alive:me.alive,deadT:me.deadT,eliminated:me.eliminated,
         bedAlive:beds[me.team]?.alive}];
       if(isHost) for(const p of players.values()) if(p.bot)
-        list.push({id:p.id,nick:p.nick,team:p.team,color:p.color,x:p.pos.x,y:p.pos.y,
+        list.push({id:p.id,seq,nick:p.nick,team:p.team,color:p.color,x:p.pos.x,y:p.pos.y,
           z:p.pos.z,hp:p.hp,alive:p.alive,deadT:p.deadT,eliminated:p.eliminated,bedAlive:beds[p.team]?.alive});
       net.sendStates(list);
     }

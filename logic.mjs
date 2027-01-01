@@ -338,6 +338,14 @@ export function safeTickDelta(dt, max = 0.1) {
   return Math.min(max, Math.max(0, dt));
 }
 
+// Network snapshots are sent periodically and can arrive late or more than
+// once. Only a strictly newer, bounded sequence may update a remote player.
+export function acceptsMatchSequence(lastSequence, incomingSequence) {
+  if (!Number.isSafeInteger(incomingSequence) || incomingSequence < 0) return false;
+  if (lastSequence === null || lastSequence === undefined) return true;
+  return Number.isSafeInteger(lastSequence) && lastSequence >= 0 && incomingSequence > lastSequence;
+}
+
 
 // Minecraft inventory, crafting and item entity core lives in the shared
 // PawCraft framework (vendored pawcraft.js, canonical antlerpaw/pawcraft,
