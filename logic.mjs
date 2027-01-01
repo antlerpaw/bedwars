@@ -268,6 +268,76 @@ export function cappedResourceCount(count, cap = 2304) {
   return Math.min(Math.floor(cap), Math.max(0, Math.floor(count)));
 }
 
+// Untrusted match snapshots are checked before they are applied. The helper
+// returns a fresh, normalized value so callers never mutate the network object.
+const MATCH_ITEM_IDS = new Set([
+  ...ITEM_SHOP.map(item => item.id), ...RESOURCE_IDS,
+  'stick', 'crafting_table', 'shield', 'wooden_sword', 'stone_sword',
+]);
+export const MATCH_STACK_LIMITS = Object.freeze({
+  wool: 64, clay: 64, glass: 64, endstone: 64, wood: 64, obsidian: 64,
+  tnt: 64, heal: 64, fireball: 64, iron: 64, gold: 64, diamond: 64,
+  emerald: 64, stick: 64, crafting_table: 64, pearl: 16,
+  sword: 1, pick: 1, axe: 1, shears: 1, kb: 1, armor: 1,
+  speed: 1, jump: 1, invis: 1, shield: 1,
+});
+export function validateMatchStack(stack, { itemIds = MATCH_ITEM_IDS, limits = MATCH_STACK_LIMITS } = {}) {
+  if (stack === null) return { ok: true, value: null };
+  if (!stack || typeof stack !== 'object' || Array.isArray(stack) ||
+      typeof stack.id !== 'string' || !itemIds.has(stack.id) ||
+      !Number.isSafeInteger(stack.count) || stack.count < 1) return { ok: false, value: null };
+  const cap = limits[stack.id] ?? 64;
+  if (!Number.isSafeInteger(cap) || cap < 1 || stack.count > cap) return { ok: false, value: null };
+  if (stack.tier !== undefined && (!Number.isSafeInteger(stack.tier) || stack.tier < 0 || stack.tier > 4))
+    return { ok: false, value: null };
+  return { ok: true, value: { ...stack } };
+}
+
+export function validateMatchPlayer(player, { modeIds, itemIds = MATCH_ITEM_IDS, limits = MATCH_STACK_LIMITS } = {}) {
+  if (!player || typeof player !== 'object' || Array.isArray(player)) return { ok: false, value: null };
+  const finite = ['x', 'y', 'z', 'hp', 'deadT'];
+  if (typeof player.id !== 'string' || !player.id || player.id.length > 128 ||
+      !Number.isInteger(player.team) || player.team < 0 || player.team >= MAX_TEAMS ||
+      finite.some(k => player[k] !== undefined && (!Number.isFinite(player[k]) || player[k] < 0 && ['hp', 'deadT'].includes(k))) ||
+      (player.alive !== undefined && typeof player.alive !== 'boolean') ||
+      (player.eliminated !== undefined && typeof player.eliminated !== 'boolean') ||
+      (player.bedAlive !== undefined && typeof player.bedAlive !== 'boolean') ||
+      (player.nick !== undefined && typeof player.nick !== 'string') ||
+      (player.mode !== undefined && modeIds && !modeIds.has(player.mode))) return { ok: false, value: null };
+  const value = { ...player };
+  if (player.inventory !== undefined) {
+    if (!Array.isArray(player.inventory) || player.inventory.length > 41) return { ok: false, value: null };
+    const checked = player.inventory.map(st => validateMatchStack(st, { itemIds, limits }));
+    if (checked.some(st => !st.ok)) return { ok: false, value: null };
+    value.inventory = checked.map(st => st.value);
+  }
+  return { ok: true, value };
+}
+
+export function validateMatchState(state, { modeIds, itemIds = MATCH_ITEM_IDS, limits = MATCH_STACK_LIMITS } = {}) {
+  if (!state || typeof state !== 'object' || Array.isArray(state) ||
+      !Number.isFinite(state.matchT) || state.matchT < 0 ||
+      (state.mode !== undefined && modeIds && !modeIds.has(state.mode)) ||
+      !Array.isArray(state.players) || !Array.isArray(state.beds) || state.beds.length > MAX_TEAMS)
+    return { ok: false, value: null };
+  const players = state.players.map(p => validateMatchPlayer(p, { modeIds, itemIds, limits }));
+  if (players.some(p => !p.ok)) return { ok: false, value: null };
+  const beds = state.beds.map(b => {
+    if (!b || typeof b !== 'object' || !Number.isInteger(b.team) || b.team < 0 || b.team >= MAX_TEAMS ||
+        typeof b.alive !== 'boolean' || (b.hp !== undefined && (!Number.isFinite(b.hp) || b.hp < 0))) return null;
+    return { ...b };
+  });
+  if (beds.some(b => b === null)) return { ok: false, value: null };
+  return { ok: true, value: { ...state, players: players.map(p => p.value), beds } };
+}
+
+// Frame time is a simulation input: zero is a true no-op and long pauses are
+// bounded so a resumed tab cannot advance match timers or generators in a burst.
+export function safeTickDelta(dt, max = 0.1) {
+  if (!Number.isFinite(dt) || !Number.isFinite(max) || max < 0) return 0;
+  return Math.min(max, Math.max(0, dt));
+}
+
 
 // Minecraft inventory, crafting and item entity core lives in the shared
 // PawCraft framework (vendored pawcraft.js, canonical antlerpaw/pawcraft,

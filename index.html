@@ -325,7 +325,7 @@ Phone Bedrock controls: first person, eye button switches view, left joystick or
 import * as THREE from './vendor/three.module.js';
 import { MODES, modeById } from './modes.js';
 import { roomCode, matchGroup, assignSlots, COLORS, QUALITY_LEVELS, initialQuality, nextQuality, attackDamage, mitigatedDamage, applyDeathRules, shouldRespawn, isTerrainCell, resolvePlacementTarget, scaffoldTarget, portraitBlocked, RESPAWN_SECONDS, RESPAWN_INVULN_SECONDS, RESOURCE_IDS, SWORD_TIERS, ARMOR_TIERS, BLOCK_TYPES, breakTime, blastBreaks, ITEM_SHOP, SWORD_PRICES, ARMOR_PRICES, TOOL_PRICES, TEAM_UPGRADES, FORGE_NAMES, FORGE_MULTIPLIERS, EVENT_SCHEDULE, nextEvent, formatClock, generatorInterval, GENERATOR_CAPS, createInventory, addItem, canFit, countItem, removeItem,
-  canPurchase, scaledCost, cappedResourceCount,
+  canPurchase, scaledCost, cappedResourceCount, validateMatchPlayer, safeTickDelta,
   clickSlot, shiftClick, gatherStack, dropSelected as pawDropSelected,
   selectedStack, makeStack, matchRecipe, craftFromGrid, createItemEntity,
   fillRecipeGrid, availableRecipeSets, takeCraftOutput as pawTakeCraftOutput,
@@ -2236,6 +2236,9 @@ $('btnPadMode').addEventListener('pointerdown',e=>{ e.preventDefault(); dpadMode
   $('btnPadMode').textContent=dpadMode?'JOYSTICK':'D-PAD';
   joyVec.x=0; joyVec.y=0; });
 function applyRemote(d){
+  const checked=validateMatchPlayer(d);
+  if(!checked.ok) return;
+  d=checked.value;
   let p=players.get(d.id);
   if(!p){
     p={id:d.id,team:d.team,color:d.color,bot:false,nick:d.nick,
@@ -2355,7 +2358,7 @@ const tmpF=new THREE.Vector3(),tmpR=new THREE.Vector3(),tmpMv=new THREE.Vector3(
 let netT=0;
 function animate(){
   requestAnimationFrame(animate);
-  const dt=Math.min(.1,clock.getDelta()); // low fps stays real time, not slow motion
+  const dt=safeTickDelta(clock.getDelta()); // pex i senis: zero or resumed frame cannot burst the simulation
   frameNo++; fpsFrames++;
   const fpsElapsed=(performance.now()-fpsStart)/1000;
   if(fpsElapsed>=1.5){

@@ -1,7 +1,7 @@
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { MODES, modeById } from '../modes.js';
-import { roomCode, pickHost, matchGroup, assignSlots, canRespawn, winner, QUALITY_LEVELS, initialQuality, nextQuality, attackDamage, shouldRespawn, isTerrainCell, resolvePlacementTarget, scaffoldTarget, portraitBlocked } from '../logic.mjs';
+import { roomCode, pickHost, matchGroup, assignSlots, canRespawn, winner, QUALITY_LEVELS, initialQuality, nextQuality, attackDamage, shouldRespawn, isTerrainCell, resolvePlacementTarget, scaffoldTarget, portraitBlocked, validateMatchStack, validateMatchPlayer, validateMatchState, safeTickDelta } from '../logic.mjs';
 assert.ok(MODES.length >= 24, 'at least 24 handcrafted modes');
 assert.equal(new Set(MODES.map(m=>m.id)).size, MODES.length, 'unique mode ids');
 for (const m of MODES) { assert.ok(m.name && m.desc && m.bots >= 1, m.id); assert.ok(!m.desc.includes('—')); }
@@ -89,6 +89,28 @@ assert.ok(html.includes('music.js') && html.includes('live2d.js'), 'Audacity mus
 assert.equal(portraitBlocked({coarse:true,width:420,height:751}), true, 'portrait phone blocked');
 assert.equal(portraitBlocked({coarse:true,width:751,height:420}), false, 'landscape phone allowed');
 assert.equal(portraitBlocked({coarse:false,width:420,height:751}), false, 'desktop portrait window allowed');
+{
+  const ids = new Set(MODES.map(m => m.id));
+  const good = { mode:'classic', matchT:12, players:[{id:'p1',team:0,x:-2,y:3,z:4,hp:20,alive:true}], beds:[{team:0,alive:true,hp:1}] };
+  assert.equal(validateMatchState(good,{modeIds:ids}).ok,true,'valid snapshot accepted and copied');
+  for (const bad of [
+    {...good,matchT:NaN}, {...good,matchT:-1}, {...good,mode:'unknown'},
+    {...good,players:[{...good.players[0],x:Infinity}]},
+    {...good,players:[{...good.players[0],team:-1}]},
+    {...good,players:[{...good.players[0],alive:'yes'}]},
+    {...good,beds:[{team:0,alive:true,hp:NaN}]},
+    {...good,players:[{...good.players[0],inventory:[{id:'not-an-item',count:1}]}]},
+    {...good,players:[{...good.players[0],inventory:[{id:'pearl',count:17}]}]},
+    {...good,players:[{...good.players[0],inventory:[{id:'sword',count:2}]}]},
+  ]) assert.equal(validateMatchState(bad,{modeIds:ids}).ok,false,'invalid snapshot rejected');
+  assert.equal(validateMatchStack({id:'wool',count:64}).ok,true,'valid full stack accepted');
+  assert.equal(validateMatchStack({id:'wool',count:65}).ok,false,'oversized stack rejected');
+  assert.equal(validateMatchPlayer({...good.players[0],deadT:-1}).ok,false,'negative death timer rejected');
+  assert.equal(safeTickDelta(0),0,'zero dt is an exact no-op');
+  assert.equal(safeTickDelta(-1),0,'negative dt is ignored');
+  assert.equal(safeTickDelta(NaN),0,'non-finite dt is ignored');
+  assert.equal(safeTickDelta(100),.1,'large dt is capped to one simulation frame');
+}
 assert.ok(html.includes('landscape only') && html.includes('portraitBlock'), 'portrait rotate screen, landscape only');
 assert.ok(html.includes('orientation:portrait') && html.includes('#portraitBlock{display:flex}'), 'portrait overlay covers the game');
 assert.ok(!html.includes('portrait is playable'), 'portrait is not playable anymore');
@@ -511,7 +533,7 @@ console.log('pawcraft 0.5.0 helpers ok');
   assert.ok(html.includes('matchEnded=true') && html.includes('ended:matchEnded'), 'game end permanently blocks purchases');
   assert.ok(html.includes('Number.isSafeInteger(cost)&&cost>0'), 'payment rejects invalid and negative costs');
   assert.ok(html.includes('cappedResourceCount(d.resources[r])'), 'replicated loot has finite nonnegative cap');
-  assert.ok(html.includes('Math.min(.1,clock.getDelta())'), 'large frame delta is bounded');
+  assert.ok(html.includes('safeTickDelta(clock.getDelta())'), 'large frame delta is bounded by shared tick policy');
   // every shop price is payable in a real resource, diamonds buy upgrades only
   for (const item of ITEM_SHOP) assert.ok(RESOURCE_IDS.includes(item.res) && item.res !== 'diamond', item.id + ' not diamond-priced');
   for (const up of TEAM_UPGRADES) assert.ok(up.costs.length >= 1 && up.costs.every(c => c > 0), up.id + ' diamond costs');
