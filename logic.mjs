@@ -339,12 +339,26 @@ export function validateMatchState(state, { modeIds, itemIds = MATCH_ITEM_IDS, l
     return { ok: false, value: null };
   const players = state.players.map(p => validateMatchPlayer(p, { modeIds, itemIds, limits }));
   if (players.some(p => !p.ok)) return { ok: false, value: null };
+  // A snapshot is a roster, not a bag of independent entities. Duplicate
+  // identities or multiple beds for one team make elimination and winner
+  // checks ambiguous, so reject the whole snapshot before it is applied.
+  const playerIds = new Set();
+  for (const { value: player } of players) {
+    if (playerIds.has(player.id)) return { ok: false, value: null };
+    playerIds.add(player.id);
+  }
   const beds = state.beds.map(b => {
     if (!b || typeof b !== 'object' || !Number.isInteger(b.team) || b.team < 0 || b.team >= MAX_TEAMS ||
         typeof b.alive !== 'boolean' || (b.hp !== undefined && (!Number.isFinite(b.hp) || b.hp < 0))) return null;
     return { ...b };
   });
   if (beds.some(b => b === null)) return { ok: false, value: null };
+  const bedTeams = new Set();
+  for (const bed of beds) {
+    if (bedTeams.has(bed.team)) return { ok: false, value: null };
+    bedTeams.add(bed.team);
+  }
+  if (players.some(({ value: player }) => !bedTeams.has(player.team))) return { ok: false, value: null };
   return { ok: true, value: { ...state, players: players.map(p => p.value), beds } };
 }
 

@@ -106,6 +106,7 @@ assert.equal(portraitBlocked({coarse:false,width:420,height:751}), false, 'deskt
   const ids = new Set(MODES.map(m => m.id));
   const good = { mode:'classic', matchT:12, players:[{id:'p1',team:0,x:-2,y:3,z:4,hp:20,alive:true}], beds:[{team:0,alive:true,hp:1}] };
   assert.equal(validateMatchState(good,{modeIds:ids}).ok,true,'valid snapshot accepted and copied');
+  assert.equal(validateMatchState({...good,players:[...good.players,{...good.players[0],id:'p2'}]},{modeIds:ids}).ok,true,'multiple players on a team are allowed');
   for (const axis of ['x','y','z']) {
     const partial = {...good.players[0]};
     delete partial[axis];
@@ -120,6 +121,9 @@ assert.equal(portraitBlocked({coarse:false,width:420,height:751}), false, 'deskt
     {...good,players:[{...good.players[0],inventory:[{id:'not-an-item',count:1}]}]},
     {...good,players:[{...good.players[0],inventory:[{id:'pearl',count:17}]}]},
     {...good,players:[{...good.players[0],inventory:[{id:'sword',count:2}]}]},
+    {...good,players:[...good.players,{...good.players[0]}]},
+    {...good,beds:[...good.beds,{team:0,alive:false}]},
+    {...good,players:[{...good.players[0],team:1}]},
   ]) assert.equal(validateMatchState(bad,{modeIds:ids}).ok,false,'invalid snapshot rejected');
   assert.equal(validateMatchStack({id:'wool',count:64}).ok,true,'valid full stack accepted');
   assert.equal(validateMatchStack({id:'wool',count:65}).ok,false,'oversized stack rejected');
