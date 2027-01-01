@@ -298,6 +298,9 @@ export function validateMatchPlayer(player, { modeIds, itemIds = MATCH_ITEM_IDS,
   const finite = ['x', 'y', 'z', 'hp', 'deadT'];
   if (typeof player.id !== 'string' || !player.id || player.id.length > 128 ||
       !Number.isInteger(player.team) || player.team < 0 || player.team >= MAX_TEAMS ||
+      // Remote snapshots are applied directly to a THREE.Vector3. Treat a
+      // partial position as invalid instead of letting undefined become NaN.
+      !['x', 'y', 'z'].every(k => Number.isFinite(player[k])) ||
       finite.some(k => player[k] !== undefined && (!Number.isFinite(player[k]) || player[k] < 0 && ['hp', 'deadT'].includes(k))) ||
       (player.alive !== undefined && typeof player.alive !== 'boolean') ||
       (player.eliminated !== undefined && typeof player.eliminated !== 'boolean') ||

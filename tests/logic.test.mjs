@@ -93,6 +93,11 @@ assert.equal(portraitBlocked({coarse:false,width:420,height:751}), false, 'deskt
   const ids = new Set(MODES.map(m => m.id));
   const good = { mode:'classic', matchT:12, players:[{id:'p1',team:0,x:-2,y:3,z:4,hp:20,alive:true}], beds:[{team:0,alive:true,hp:1}] };
   assert.equal(validateMatchState(good,{modeIds:ids}).ok,true,'valid snapshot accepted and copied');
+  for (const axis of ['x','y','z']) {
+    const partial = {...good.players[0]};
+    delete partial[axis];
+    assert.equal(validateMatchPlayer(partial).ok,false,`remote player missing ${axis} is rejected`);
+  }
   for (const bad of [
     {...good,matchT:NaN}, {...good,matchT:-1}, {...good,mode:'unknown'},
     {...good,players:[{...good.players[0],x:Infinity}]},
