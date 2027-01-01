@@ -1,7 +1,7 @@
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { MODES, modeById } from '../modes.js';
-import { roomCode, pickHost, matchGroup, validateQueueEntry, liveQueueEntries, QUEUE_ENTRY_TTL_MS, assignSlots, canRespawn, winner, QUALITY_LEVELS, initialQuality, nextQuality, attackDamage, shouldRespawn, isTerrainCell, resolvePlacementTarget, scaffoldTarget, portraitBlocked, validateMatchStack, validateMatchPlayer, validateMatchState, safeTickDelta, acceptsMatchSequence } from '../logic.mjs';
+import { roomCode, pickHost, matchGroup, validateQueueEntry, liveQueueEntries, QUEUE_ENTRY_TTL_MS, assignSlots, canRespawn, winner, QUALITY_LEVELS, initialQuality, nextQuality, attackDamage, shouldRespawn, isTerrainCell, resolvePlacementTarget, scaffoldTarget, portraitBlocked, validateMatchStack, validateMatchPlayer, validateMatchState, validateMatchHit, MAX_MATCH_HIT_DAMAGE, safeTickDelta, acceptsMatchSequence } from '../logic.mjs';
 assert.ok(MODES.length >= 24, 'at least 24 handcrafted modes');
 assert.equal(new Set(MODES.map(m=>m.id)).size, MODES.length, 'unique mode ids');
 for (const m of MODES) { assert.ok(m.name && m.desc && m.bots >= 1, m.id); assert.ok(!m.desc.includes('—')); }
@@ -139,8 +139,17 @@ assert.equal(portraitBlocked({coarse:false,width:420,height:751}), false, 'deskt
   for (const badSeq of [-1,1.5,NaN,Infinity,Number.MAX_SAFE_INTEGER+1,'6',null])
     assert.equal(acceptsMatchSequence(5,badSeq),false,'invalid sequence is rejected');
   assert.equal(acceptsMatchSequence(-1,0),false,'invalid stored sequence fails closed');
+  assert.equal(MAX_MATCH_HIT_DAMAGE,10,'hit ceiling covers diamond sword with Sharpness I');
+  assert.deepEqual(validateMatchHit({type:'hit',target:'p1',from:'peer_2',dmg:9.25}),
+    {ok:true,value:{target:'p1',from:'peer_2',dmg:9.25}},'valid remote sword hit is normalized');
+  for (const bad of [null, [], {target:'p1',from:'p2',dmg:0},
+    {target:'p1',from:'p1',dmg:1}, {target:'p1',from:'p2',dmg:10.01},
+    {target:'p1',from:'p2',dmg:Infinity}, {target:'',from:'p2',dmg:1},
+    {target:'p1',from:'x'.repeat(129),dmg:1}, {target:'p1',from:'p2',dmg:NaN}])
+    assert.equal(validateMatchHit(bad).ok,false,'invalid remote hit rejected');
 }
 assert.ok(html.includes('acceptsMatchSequence(p?.netSeq,d.seq)'), 'remote snapshots reject duplicates and out-of-order packets');
+assert.ok(html.includes('const hit=validateMatchHit(d); if(!hit.ok) return'), 'network hit events are validated before damage');
 assert.ok(html.includes('seq,nick:me.nick'), 'outgoing snapshots carry sequence numbers');
 assert.ok(html.includes('landscape only') && html.includes('portraitBlock'), 'portrait rotate screen, landscape only');
 assert.ok(html.includes('orientation:portrait') && html.includes('#portraitBlock{display:flex}'), 'portrait overlay covers the game');

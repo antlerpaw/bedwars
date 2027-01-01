@@ -326,7 +326,7 @@ Phone Bedrock controls: first person, eye button switches view, left joystick or
 import * as THREE from './vendor/three.module.js';
 import { MODES, modeById } from './modes.js';
 import { roomCode, matchGroup, validateQueueEntry, liveQueueEntries, assignSlots, COLORS, QUALITY_LEVELS, initialQuality, nextQuality, attackDamage, mitigatedDamage, applyDeathRules, shouldRespawn, isTerrainCell, resolvePlacementTarget, scaffoldTarget, portraitBlocked, RESPAWN_SECONDS, RESPAWN_INVULN_SECONDS, RESOURCE_IDS, SWORD_TIERS, ARMOR_TIERS, BLOCK_TYPES, breakTime, blastBreaks, ITEM_SHOP, SWORD_PRICES, ARMOR_PRICES, TOOL_PRICES, TEAM_UPGRADES, FORGE_NAMES, FORGE_MULTIPLIERS, EVENT_SCHEDULE, nextEvent, formatClock, generatorInterval, GENERATOR_CAPS, createInventory, addItem, canFit, countItem, removeItem,
-  canPurchase, scaledCost, cappedResourceCount, validateMatchPlayer, safeTickDelta, acceptsMatchSequence,
+  canPurchase, scaledCost, cappedResourceCount, validateMatchPlayer, validateMatchHit, safeTickDelta, acceptsMatchSequence,
   clickSlot, shiftClick, gatherStack, dropSelected as pawDropSelected,
   selectedStack, makeStack, matchRecipe, craftFromGrid, createItemEntity,
   fillRecipeGrid, availableRecipeSets, takeCraftOutput as pawTakeCraftOutput,
@@ -890,7 +890,8 @@ async function startGame(code){
       if(d.type==='block') placeBlock(d.x,d.y,d.z,d.color,false,d.btype||'wool');
       if(d.type==='break') removeBlock(d.key,false);
       if(d.type==='boom') explodeAt(d.x,d.y,d.z,false,d.power||3);
-      if(d.type==='hit'&&me){ if(d.target===selfId) damage(me,d.dmg,d.from);
+      if(d.type==='hit'&&me){ const hit=validateMatchHit(d); if(!hit.ok) return; d=hit.value;
+        if(d.target===selfId) damage(me,d.dmg,d.from);
         else if(isHost){ const t=players.get(d.target); if(t&&t.bot) damage(t,d.dmg,d.from); } }
       if(d.type==='bed') breakBed(d.team,false);
       if(d.type==='loot'&&d.target===selfId&&me&&d.resources){

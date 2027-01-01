@@ -377,6 +377,19 @@ export function acceptsMatchSequence(lastSequence, incomingSequence) {
   return Number.isSafeInteger(lastSequence) && lastSequence >= 0 && incomingSequence > lastSequence;
 }
 
+// Remote combat events are untrusted too. Keep damage within the game's
+// current maximum (diamond sword plus Sharpness I) and require distinct,
+// bounded player ids before the event reaches damage().
+export const MAX_MATCH_HIT_DAMAGE = 10;
+export function validateMatchHit(hit) {
+  if (!hit || typeof hit !== 'object' || Array.isArray(hit) ||
+      typeof hit.target !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(hit.target) ||
+      typeof hit.from !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(hit.from) ||
+      hit.target === hit.from || !Number.isFinite(hit.dmg) || hit.dmg <= 0 ||
+      hit.dmg > MAX_MATCH_HIT_DAMAGE) return { ok: false, value: null };
+  return { ok: true, value: { target: hit.target, from: hit.from, dmg: hit.dmg } };
+}
+
 
 // Minecraft inventory, crafting and item entity core lives in the shared
 // PawCraft framework (vendored pawcraft.js, canonical antlerpaw/pawcraft,
