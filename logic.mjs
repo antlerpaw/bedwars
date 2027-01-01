@@ -14,6 +14,20 @@ export function matchGroup(queue, mode) {
   const group = queue.filter(q => q.mode === mode);
   return { players: group, host: pickHost(group.map(q => q.peerId)), ready: group.length >= 2 };
 }
+// Public queue messages are untrusted and relays may replay old events.
+// Keep only well formed, recent entries and cap nicknames to game limits.
+export const QUEUE_ENTRY_TTL_MS = 12_000;
+export function validateQueueEntry(entry, now = Date.now()) {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
+  if (typeof entry.peerId !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(entry.peerId)) return null;
+  if (typeof entry.mode !== 'string' || !/^[a-z0-9-]{1,40}$/.test(entry.mode)) return null;
+  if (typeof entry.nick !== 'string' || !entry.nick.trim() || entry.nick.length > 16) return null;
+  if (!Number.isSafeInteger(entry.sentAt) || entry.sentAt < 0 || entry.sentAt > now + 5_000 || now - entry.sentAt > QUEUE_ENTRY_TTL_MS) return null;
+  return { peerId: entry.peerId, mode: entry.mode, nick: entry.nick.trim(), sentAt: entry.sentAt };
+}
+export function liveQueueEntries(entries, now = Date.now()) {
+  return entries.map(e => validateQueueEntry(e, now)).filter(Boolean);
+}
 // Assign team slots to humans in peerId order, bots fill the rest.
 export function assignSlots(humanIds, totalSlots) {
   const slots = [];

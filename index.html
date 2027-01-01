@@ -314,6 +314,7 @@ input,select{width:100%;padding:11px;margin:5px 0;border:2px solid #333;border-r
 <label>Mode</label><select id="mode"></select><div id="modedesc" class="sub"></div>
 <button class="big" id="quick">⚡ Quick Match (public queue)</button>
 <div id="queue"></div>
+<button class="big alt hidden" id="cancelQueue">Leave public queue</button>
 <button class="big alt" id="create">Create room code</button>
 <input id="code" maxlength="6" placeholder="ROOM CODE" style="text-transform:uppercase">
 <button class="big pink" id="join">Join room code</button>
@@ -324,7 +325,7 @@ Phone Bedrock controls: first person, eye button switches view, left joystick or
 <script type="module">
 import * as THREE from './vendor/three.module.js';
 import { MODES, modeById } from './modes.js';
-import { roomCode, matchGroup, assignSlots, COLORS, QUALITY_LEVELS, initialQuality, nextQuality, attackDamage, mitigatedDamage, applyDeathRules, shouldRespawn, isTerrainCell, resolvePlacementTarget, scaffoldTarget, portraitBlocked, RESPAWN_SECONDS, RESPAWN_INVULN_SECONDS, RESOURCE_IDS, SWORD_TIERS, ARMOR_TIERS, BLOCK_TYPES, breakTime, blastBreaks, ITEM_SHOP, SWORD_PRICES, ARMOR_PRICES, TOOL_PRICES, TEAM_UPGRADES, FORGE_NAMES, FORGE_MULTIPLIERS, EVENT_SCHEDULE, nextEvent, formatClock, generatorInterval, GENERATOR_CAPS, createInventory, addItem, canFit, countItem, removeItem,
+import { roomCode, matchGroup, validateQueueEntry, liveQueueEntries, assignSlots, COLORS, QUALITY_LEVELS, initialQuality, nextQuality, attackDamage, mitigatedDamage, applyDeathRules, shouldRespawn, isTerrainCell, resolvePlacementTarget, scaffoldTarget, portraitBlocked, RESPAWN_SECONDS, RESPAWN_INVULN_SECONDS, RESOURCE_IDS, SWORD_TIERS, ARMOR_TIERS, BLOCK_TYPES, breakTime, blastBreaks, ITEM_SHOP, SWORD_PRICES, ARMOR_PRICES, TOOL_PRICES, TEAM_UPGRADES, FORGE_NAMES, FORGE_MULTIPLIERS, EVENT_SCHEDULE, nextEvent, formatClock, generatorInterval, GENERATOR_CAPS, createInventory, addItem, canFit, countItem, removeItem,
   canPurchase, scaledCost, cappedResourceCount, validateMatchPlayer, safeTickDelta, acceptsMatchSequence,
   clickSlot, shiftClick, gatherStack, dropSelected as pawDropSelected,
   selectedStack, makeStack, matchRecipe, craftFromGrid, createItemEntity,
@@ -831,30 +832,41 @@ $('invBackdrop').addEventListener('pointerdown',e=>{
 });
 
 // ---------- matchmaking ----------
-let lobby=null, lobbyTimer=0;
+let lobby=null, lobbyTimer=0, queueRun=0, queuePending=false;
 $('quick').onclick=async()=>{
-  if(isPortraitBlocked()) return; // landscape only
+  if(isPortraitBlocked()||queuePending||lobbyTimer) return; // landscape only, one live queue per tab
+  queuePending=true;
+  const run=++queueRun;
   mode=modeById(sel.value); $('queue').textContent='In public queue for '+mode.name+'... waiting for another player. Solo button works any time.';
+  $('cancelQueue').classList.remove('hidden');
   const selfId='p'+Math.random().toString(36).slice(2,10);
-  const queue=new Map([[selfId,{peerId:selfId,nick:$('nick').value,mode:mode.id}]]);
+  const queue=new Map([[selfId,{peerId:selfId,nick:$('nick').value.trim().slice(0,16)||'puppy',mode:mode.id,sentAt:Date.now()}]]);
   const chan=await joinChannel('antlerpaw-bedwars-queue',d=>{
-    if(d.type==='queue'&&d.peerId!==selfId){ queue.set(d.peerId,d);
-      const g=matchGroup([...queue.values()],mode.id);
+    if(run!==queueRun||d?.type!=='queue') return;
+    const entry=validateQueueEntry(d,Date.now());
+    if(entry&&entry.peerId!==selfId){ queue.set(entry.peerId,entry);
+      const live=liveQueueEntries([...queue.values()],Date.now());
+      queue.clear(); live.forEach(e=>queue.set(e.peerId,e));
+      const g=matchGroup(live,mode.id);
       $('queue').textContent='Queue: '+g.players.length+' player(s) for '+mode.name;
       if(g.ready&&g.host===selfId){ const code=roomCode(); chan.send({type:'match',code,mode:mode.id}); lobby=chan; startGame(code); }
     }
-    if(d.type==='match'&&d.mode===mode.id){ lobby=chan; startGame(d.code); }
+    if(d?.type==='match'&&d.mode===mode.id&&typeof d.code==='string'&&/^[A-HJ-NP-Z2-9]{6}$/.test(d.code)){ lobby=chan; startGame(d.code); }
   });
+  if(run!==queueRun){ chan.close(); return; }
+  queuePending=false;
   lobby=chan;
-  const announce=()=>chan.send({type:'queue',peerId:selfId,nick:$('nick').value,mode:mode.id});
-  setTimeout(announce,800); lobbyTimer=setInterval(announce,2500);
+  const announce=()=>{ if(run!==queueRun) return; const sentAt=Date.now(); const live=liveQueueEntries([...queue.values()],sentAt); queue.clear(); live.forEach(e=>queue.set(e.peerId,e)); queue.set(selfId,{peerId:selfId,nick:$('nick').value.trim().slice(0,16)||'puppy',mode:mode.id,sentAt}); chan.send({type:'queue',peerId:selfId,nick:queue.get(selfId).nick,mode:mode.id,sentAt}); };
+  announce(); lobbyTimer=setInterval(announce,2500);
 };
+$('cancelQueue').onclick=()=>{ queueRun++; queuePending=false; clearInterval(lobbyTimer); lobbyTimer=0; if(lobby){try{lobby.close()}catch(e){} lobby=null;} $('queue').textContent=''; $('cancelQueue').classList.add('hidden'); };
 $('create').onclick=()=>startGame(roomCode());
 $('join').onclick=()=>{ const c=$('code').value.trim().toUpperCase(); if(c.length>=4) startGame(c); else msg('Enter a room code'); };
 $('solo').onclick=()=>startGame(null);
 if(qp.get('shot')) setTimeout(()=>startGame(null),60); // screenshot autostart
 async function startGame(code){
   if(started||isPortraitBlocked()) return; started=true; fpsFrames=0; fpsStart=performance.now(); mode=modeById(sel.value);
+  queueRun++; queuePending=false; clearInterval(lobbyTimer); lobbyTimer=0; $('cancelQueue').classList.add('hidden');
   try{ await screen.orientation?.lock?.('landscape'); }catch(e){} // best effort, rotate screen is the hard block
   $('menu').style.display='none';
   clearInterval(lobbyTimer);

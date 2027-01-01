@@ -1,7 +1,7 @@
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { MODES, modeById } from '../modes.js';
-import { roomCode, pickHost, matchGroup, assignSlots, canRespawn, winner, QUALITY_LEVELS, initialQuality, nextQuality, attackDamage, shouldRespawn, isTerrainCell, resolvePlacementTarget, scaffoldTarget, portraitBlocked, validateMatchStack, validateMatchPlayer, validateMatchState, safeTickDelta, acceptsMatchSequence } from '../logic.mjs';
+import { roomCode, pickHost, matchGroup, validateQueueEntry, liveQueueEntries, QUEUE_ENTRY_TTL_MS, assignSlots, canRespawn, winner, QUALITY_LEVELS, initialQuality, nextQuality, attackDamage, shouldRespawn, isTerrainCell, resolvePlacementTarget, scaffoldTarget, portraitBlocked, validateMatchStack, validateMatchPlayer, validateMatchState, safeTickDelta, acceptsMatchSequence } from '../logic.mjs';
 assert.ok(MODES.length >= 24, 'at least 24 handcrafted modes');
 assert.equal(new Set(MODES.map(m=>m.id)).size, MODES.length, 'unique mode ids');
 for (const m of MODES) { assert.ok(m.name && m.desc && m.bots >= 1, m.id); assert.ok(!m.desc.includes('—')); }
@@ -11,6 +11,17 @@ assert.equal(pickHost(['b','a','c']), 'a');
 const g = matchGroup([{peerId:'b',mode:'classic'},{peerId:'a',mode:'classic'},{peerId:'c',mode:'duel'}], 'classic');
 assert.equal(g.ready, true); assert.equal(g.host, 'a'); assert.equal(g.players.length, 2);
 assert.equal(matchGroup([{peerId:'a',mode:'classic'}], 'classic').ready, false);
+{
+  const now=50_000;
+  const entry={type:'queue',peerId:'peer_1',mode:'classic',nick:' puppy ',sentAt:now};
+  assert.deepEqual(validateQueueEntry(entry,now),{peerId:'peer_1',mode:'classic',nick:'puppy',sentAt:now},'valid queue entry is normalized');
+  for(const bad of [null,[],{...entry,peerId:''},{...entry,peerId:'x'.repeat(65)},
+    {...entry,mode:3},{...entry,nick:''},{...entry,nick:'x'.repeat(17)},
+    {...entry,sentAt:NaN},{...entry,sentAt:now+5001},{...entry,sentAt:now-QUEUE_ENTRY_TTL_MS-1}])
+    assert.equal(validateQueueEntry(bad,now),null,'malformed, future or stale queue entry rejected');
+  assert.equal(validateQueueEntry({...entry,sentAt:now-QUEUE_ENTRY_TTL_MS},now).peerId,'peer_1','entry at expiry boundary remains valid');
+  assert.deepEqual(liveQueueEntries([entry,{...entry,peerId:'old',sentAt:now-QUEUE_ENTRY_TTL_MS-1},null],now).map(e=>e.peerId),['peer_1'],'live queue pruning removes stale and malformed entries');
+}
 const slots = assignSlots(['p2','p1'], 4);
 assert.equal(slots.length, 4);
 assert.equal(slots[0].human, 'p1'); assert.equal(slots[1].human, 'p2');
@@ -30,6 +41,8 @@ assert.equal(nextQuality(3, 10), 3, 'potato is the floor');
 assert.equal(nextQuality(2, 60), 1, 'fast fps steps up');
 assert.equal(nextQuality(2, 40), 2, 'mid fps holds');
 assert.ok(html.includes('sendStates'), 'batched state sync');
+assert.ok(html.includes('id="cancelQueue"') && html.includes("$('cancelQueue').onclick"), 'quick match has a reachable leave queue action');
+assert.ok(html.includes('validateQueueEntry(d,Date.now())') && html.includes('liveQueueEntries'), 'public queue validates announcements and expires stale peers');
 assert.ok(!html.includes('preserveDrawingBuffer'), 'no preserveDrawingBuffer on mobile');
 assert.ok(html.includes('id="joy"'), 'virtual joystick exists');
 assert.ok(html.includes('btnJump') && html.includes('btnAtk') && html.includes('btnBlock') && html.includes('btnShop'), 'controller buttons exist');
