@@ -88,6 +88,34 @@ export function shouldRespawn(bedAlive, deadT, bedAliveAtDeath = false) {
 }
 export function winner(aliveTeams) { return aliveTeams.length === 1 ? aliveTeams[0] : null; }
 
+// History records are intentionally identity-free: { mode, result, eliminations, beds }.
+// Invalid records are rejected by the validator and ignored by aggregation.
+export function validateMatchHistoryEntry(entry, modeIds) {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
+  if (!Array.isArray(modeIds) || !modeIds.includes(entry.mode)) return null;
+  if (entry.result !== 'win' && entry.result !== 'loss') return null;
+  if (!Number.isSafeInteger(entry.eliminations) || entry.eliminations < 0) return null;
+  if (!Number.isSafeInteger(entry.beds) || entry.beds < 0) return null;
+  return { mode: entry.mode, result: entry.result, eliminations: entry.eliminations, beds: entry.beds };
+}
+export function aggregateMatchHistory(entries, modeIds) {
+  if (!Array.isArray(entries) || !Array.isArray(modeIds)) throw new TypeError('entries and modeIds must be arrays');
+  const totals = { matches: 0, wins: 0, losses: 0, eliminations: 0, beds: 0 };
+  const perMode = Object.fromEntries(modeIds.map(id => [id, { matches: 0, wins: 0, losses: 0, eliminations: 0, beds: 0, winrate: 0 }]));
+  for (const raw of entries) {
+    const entry = validateMatchHistoryEntry(raw, modeIds);
+    if (!entry) continue;
+    const row = perMode[entry.mode];
+    totals.matches++; row.matches++;
+    if (entry.result === 'win') { totals.wins++; row.wins++; }
+    else { totals.losses++; row.losses++; }
+    totals.eliminations += entry.eliminations; row.eliminations += entry.eliminations;
+    totals.beds += entry.beds; row.beds += entry.beds;
+  }
+  for (const row of Object.values(perMode)) row.winrate = row.matches ? row.wins / row.matches : 0;
+  return { ...totals, winrate: totals.matches ? totals.wins / totals.matches : 0, perMode };
+}
+
 // Island grass slab occupies the cell layer centered at y=-0.5 (top at y=0).
 // A wool block must never land inside that slab: beside the island it sits at
 // bridge level y=-0.5, on the island it sits on top of the grass at y=0.5.

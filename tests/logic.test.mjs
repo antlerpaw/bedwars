@@ -1,7 +1,7 @@
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { MODES, modeById } from '../modes.js';
-import { roomCode, pickHost, matchGroup, validateQueueEntry, liveQueueEntries, QUEUE_ENTRY_TTL_MS, assignSlots, canRespawn, winner, QUALITY_LEVELS, initialQuality, nextQuality, attackDamage, shouldRespawn, isTerrainCell, resolvePlacementTarget, scaffoldTarget, portraitBlocked, validateMatchStack, validateMatchPlayer, validateMatchState, validateMatchHit, MAX_MATCH_HIT_DAMAGE, safeTickDelta, acceptsMatchSequence } from '../logic.mjs';
+import { roomCode, pickHost, matchGroup, validateQueueEntry, liveQueueEntries, QUEUE_ENTRY_TTL_MS, assignSlots, canRespawn, winner, validateMatchHistoryEntry, aggregateMatchHistory, QUALITY_LEVELS, initialQuality, nextQuality, attackDamage, shouldRespawn, isTerrainCell, resolvePlacementTarget, scaffoldTarget, portraitBlocked, validateMatchStack, validateMatchPlayer, validateMatchState, validateMatchHit, MAX_MATCH_HIT_DAMAGE, safeTickDelta, acceptsMatchSequence } from '../logic.mjs';
 assert.ok(MODES.length >= 24, 'at least 24 handcrafted modes');
 assert.equal(new Set(MODES.map(m=>m.id)).size, MODES.length, 'unique mode ids');
 for (const m of MODES) { assert.ok(m.name && m.desc && m.bots >= 1, m.id); assert.ok(!m.desc.includes('—')); }
@@ -29,6 +29,15 @@ assert.equal(slots[2].bot, true); assert.equal(slots[3].bot, true);
 assert.equal(assignSlots(['a','b','c','d','e','f','g','h','i'], 4).length, 8);
 assert.equal(canRespawn(true), true); assert.equal(canRespawn(false), false);
 assert.equal(winner([2]), 2); assert.equal(winner([1,2]), null);
+{
+  const modes = ['classic', 'duel'];
+  const history = [{mode:'classic',result:'win',eliminations:4,beds:1}, {mode:'classic',result:'loss',eliminations:2,beds:0}, {mode:'duel',result:'win',eliminations:1,beds:2}, {mode:'unknown',result:'win',eliminations:99,beds:99}, {mode:'duel',result:'loss',eliminations:-1,beds:0}];
+  assert.deepEqual(validateMatchHistoryEntry(history[0], modes), history[0]);
+  for (const bad of [null, [], {...history[0],mode:'missing'}, {...history[0],result:'draw'}, {...history[0],eliminations:1.5}, {...history[0],eliminations:NaN}, {...history[0],beds:-1}, {...history[0],beds:Number.MAX_SAFE_INTEGER+1}]) assert.equal(validateMatchHistoryEntry(bad, modes), null, 'invalid history record rejected');
+  assert.deepEqual(aggregateMatchHistory(history, modes), {matches:3,wins:2,losses:1,eliminations:7,beds:3,winrate:2/3,perMode:{classic:{matches:2,wins:1,losses:1,eliminations:6,beds:1,winrate:0.5},duel:{matches:1,wins:1,losses:0,eliminations:1,beds:2,winrate:1}}});
+  assert.equal(aggregateMatchHistory([], modes).winrate, 0, 'empty history has zero winrate');
+  assert.throws(() => aggregateMatchHistory(null, modes), TypeError, 'invalid history collection rejected');
+}
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 assert.ok(html.includes("const msg=t=>{ $('msg').textContent=t; };"), 'msg helper defined, div id must not shadow it');
 assert.equal(initialQuality({coarse:true,width:420}), 2, 'phone starts low');
