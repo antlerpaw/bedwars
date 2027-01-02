@@ -1,7 +1,7 @@
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { MODES, modeById } from '../modes.js';
-import { roomCode, pickHost, matchGroup, validateQueueEntry, validateQueueMatch, liveQueueEntries, QUEUE_ENTRY_TTL_MS, assignSlots, canRespawn, winner, validateMatchHistoryEntry, aggregateMatchHistory, validateMatchSummary, exportMatchSummary, importMatchSummary, QUALITY_LEVELS, initialQuality, nextQuality, attackDamage, shouldRespawn, isTerrainCell, resolvePlacementTarget, scaffoldTarget, portraitBlocked, validateMatchStack, validateMatchPlayer, validateMatchState, validateMatchHit, MAX_MATCH_HIT_DAMAGE, safeTickDelta, acceptsMatchSequence } from '../logic.mjs';
+import { readQuickHistory, saveQuickResult, clearQuickHistory, roomCode, pickHost, matchGroup, validateQueueEntry, validateQueueMatch, liveQueueEntries, QUEUE_ENTRY_TTL_MS, assignSlots, canRespawn, winner, validateMatchHistoryEntry, aggregateMatchHistory, validateMatchSummary, exportMatchSummary, importMatchSummary, QUALITY_LEVELS, initialQuality, nextQuality, attackDamage, shouldRespawn, isTerrainCell, resolvePlacementTarget, scaffoldTarget, portraitBlocked, validateMatchStack, validateMatchPlayer, validateMatchState, validateMatchHit, MAX_MATCH_HIT_DAMAGE, safeTickDelta, acceptsMatchSequence } from '../logic.mjs';
 assert.ok(MODES.length >= 24, 'at least 24 handcrafted modes');
 assert.equal(new Set(MODES.map(m=>m.id)).size, MODES.length, 'unique mode ids');
 for (const m of MODES) { assert.ok(m.name && m.desc && m.bots >= 1, m.id); assert.ok(!m.desc.includes('—')); }
@@ -33,6 +33,30 @@ assert.equal(matchGroup([{peerId:'a',mode:'classic'}], 'classic').ready, false);
     {...match,players:['a','bad id']},{...match,code:'BAD!'}, {...match,mode:'duel'}])
     assert.equal(validateQueueMatch(bad,'b',mode,entries,now),null);
   assert.equal(validateQueueMatch(match,'b',mode,entries,now+QUEUE_ENTRY_TTL_MS+1),null,'stale queue entries cannot match');
+}
+{
+  const values = new Map();
+  const storage = {getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key)};
+  const modes = ['classic', 'duel'];
+  assert.deepEqual(readQuickHistory(storage, modes), []);
+  for (let i=0; i<12; i++) assert.equal(saveQuickResult(storage, modes, {mode:'classic', result:i%2?'win':'loss', playedAt:i, nick:'private'}), true);
+  const rows = readQuickHistory(storage, modes);
+  assert.equal(rows.length, 10);
+  assert.deepEqual(rows.map(row=>row.playedAt), [11,10,9,8,7,6,5,4,3,2]);
+  assert.deepEqual(rows[0], {mode:'classic', result:'win', playedAt:11});
+  assert.equal(saveQuickResult(storage, modes, {mode:'unknown',result:'win',playedAt:20}), false);
+  assert.equal(saveQuickResult(storage, modes, {mode:'duel',result:'draw',playedAt:20}), true);
+  assert.equal(readQuickHistory(storage, modes)[0].result, 'draw');
+  storage.setItem('bedwars.quickHistory', JSON.stringify([null, {mode:'classic',result:'win',playedAt:Infinity}, {mode:'duel',result:'draw',playedAt:1}]));
+  assert.deepEqual(readQuickHistory(storage, modes), [{mode:'duel',result:'draw',playedAt:1}]);
+  storage.setItem('bedwars.quickHistory', '{');
+  assert.deepEqual(readQuickHistory(storage, modes), []);
+  assert.equal(clearQuickHistory(storage), true);
+  assert.deepEqual(readQuickHistory(storage, modes), []);
+  const blocked = {getItem(){throw Error();}, setItem(){throw Error();}, removeItem(){throw Error();}};
+  assert.deepEqual(readQuickHistory(blocked, modes), []);
+  assert.equal(saveQuickResult(blocked, modes, {mode:'classic',result:'win',playedAt:1}), false);
+  assert.equal(clearQuickHistory(blocked), false);
 }
 const slots = assignSlots(['p2','p1'], 4);
 assert.equal(slots.length, 4);

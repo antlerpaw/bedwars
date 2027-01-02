@@ -314,6 +314,12 @@ input,select{width:100%;padding:11px;margin:5px 0;border:2px solid #333;border-r
 <label>Mode</label><select id="mode"></select><div id="modedesc" class="sub"></div>
 <button class="big" id="quick">⚡ Quick Match (public queue)</button>
 <div id="queue"></div>
+<section aria-labelledby="quickHistoryTitle">
+<h2 id="quickHistoryTitle">Recent Quick Matches</h2>
+<ul id="quickHistory"></ul>
+<button class="big alt" id="clearQuickHistory" type="button">Clear match history</button>
+<div id="quickHistoryStatus" class="sub" role="status"></div>
+</section>
 <button class="big alt hidden" id="cancelQueue">Leave public queue</button>
 <button class="big alt" id="create">Create room code</button>
 <input id="code" maxlength="6" placeholder="ROOM CODE" style="text-transform:uppercase">
@@ -325,7 +331,7 @@ Phone Bedrock controls: first person, eye button switches view, left joystick or
 <script type="module">
 import * as THREE from './vendor/three.module.js';
 import { MODES, modeById } from './modes.js';
-import { roomCode, matchGroup, validateQueueEntry, validateQueueMatch, liveQueueEntries, assignSlots, COLORS, QUALITY_LEVELS, initialQuality, nextQuality, attackDamage, mitigatedDamage, applyDeathRules, shouldRespawn, isTerrainCell, resolvePlacementTarget, scaffoldTarget, portraitBlocked, RESPAWN_SECONDS, RESPAWN_INVULN_SECONDS, RESOURCE_IDS, SWORD_TIERS, ARMOR_TIERS, BLOCK_TYPES, breakTime, blastBreaks, ITEM_SHOP, SWORD_PRICES, ARMOR_PRICES, TOOL_PRICES, TEAM_UPGRADES, FORGE_NAMES, FORGE_MULTIPLIERS, EVENT_SCHEDULE, nextEvent, formatClock, generatorInterval, GENERATOR_CAPS, createInventory, addItem, canFit, countItem, removeItem,
+import { readQuickHistory, saveQuickResult, clearQuickHistory, roomCode, matchGroup, validateQueueEntry, validateQueueMatch, liveQueueEntries, assignSlots, COLORS, QUALITY_LEVELS, initialQuality, nextQuality, attackDamage, mitigatedDamage, applyDeathRules, shouldRespawn, isTerrainCell, resolvePlacementTarget, scaffoldTarget, portraitBlocked, RESPAWN_SECONDS, RESPAWN_INVULN_SECONDS, RESOURCE_IDS, SWORD_TIERS, ARMOR_TIERS, BLOCK_TYPES, breakTime, blastBreaks, ITEM_SHOP, SWORD_PRICES, ARMOR_PRICES, TOOL_PRICES, TEAM_UPGRADES, FORGE_NAMES, FORGE_MULTIPLIERS, EVENT_SCHEDULE, nextEvent, formatClock, generatorInterval, GENERATOR_CAPS, createInventory, addItem, canFit, countItem, removeItem,
   canPurchase, scaledCost, cappedResourceCount, validateMatchPlayer, validateMatchHit, safeTickDelta, acceptsMatchSequence,
   clickSlot, shiftClick, gatherStack, dropSelected as pawDropSelected,
   selectedStack, makeStack, matchRecipe, craftFromGrid, createItemEntity,
@@ -832,6 +838,34 @@ $('invBackdrop').addEventListener('pointerdown',e=>{
 });
 
 // ---------- matchmaking ----------
+const quickModeIds=MODES.map(m=>m.id);
+// Accessing localStorage itself can fail in restricted browser contexts.
+const quickStorage={getItem:key=>localStorage.getItem(key),setItem:(key,value)=>localStorage.setItem(key,value),removeItem:key=>localStorage.removeItem(key)};
+function renderQuickHistory(){
+  const list=$('quickHistory'); list.replaceChildren();
+  const rows=readQuickHistory(quickStorage,quickModeIds);
+  if(!rows.length){ const item=document.createElement('li'); item.textContent='No recent Quick Matches.'; list.append(item); }
+  for(const row of rows){
+    const item=document.createElement('li');
+    item.textContent=modeById(row.mode).name+' · '+row.result.toUpperCase()+' · '+new Date(row.playedAt).toLocaleString();
+    list.append(item);
+  }
+  $('clearQuickHistory').disabled=!rows.length;
+}
+$('clearQuickHistory').onclick=()=>{
+  const cleared=clearQuickHistory(quickStorage);
+  $('quickHistoryStatus').textContent=cleared?'Match history cleared.':'Could not clear match history on this device.';
+  renderQuickHistory();
+};
+renderQuickHistory();
+let isQuickMatch=false, quickResultRecorded=false;
+function recordQuickResult(result){
+  if(!isQuickMatch||quickResultRecorded) return;
+  quickResultRecorded=true;
+  if(!saveQuickResult(quickStorage,quickModeIds,{mode:mode.id,result,playedAt:Date.now()}))
+    $('quickHistoryStatus').textContent='Could not save match history on this device.';
+}
+
 let lobby=null, lobbyTimer=0, queueRun=0, queuePending=false;
 $('quick').onclick=async()=>{
   if(isPortraitBlocked()||queuePending||lobbyTimer) return; // landscape only, one live queue per tab
@@ -845,7 +879,7 @@ $('quick').onclick=async()=>{
     if(run!==queueRun) return;
     if(d?.type==='match'){
       const match=validateQueueMatch(d,selfId,mode.id,[...queue.values()],Date.now());
-      if(match){ lobby=chan; startGame(match.code); }
+      if(match){ lobby=chan; startGame(match.code,true); }
       return;
     }
     if(d?.type!=='queue') return;
@@ -859,7 +893,7 @@ $('quick').onclick=async()=>{
       if(players.length===2&&players[0]===selfId){
         const code=roomCode();
         chan.send({type:'match',code,mode:mode.id,host:selfId,players});
-        lobby=chan; startGame(code);
+        lobby=chan; startGame(code,true);
       }
     }
   });
@@ -874,8 +908,8 @@ $('create').onclick=()=>startGame(roomCode());
 $('join').onclick=()=>{ const c=$('code').value.trim().toUpperCase(); if(c.length>=4) startGame(c); else msg('Enter a room code'); };
 $('solo').onclick=()=>startGame(null);
 if(qp.get('shot')) setTimeout(()=>startGame(null),60); // screenshot autostart
-async function startGame(code){
-  if(started||isPortraitBlocked()) return; started=true; fpsFrames=0; fpsStart=performance.now(); mode=modeById(sel.value);
+async function startGame(code,quickMatch=false){
+  if(started||isPortraitBlocked()) return; isQuickMatch=quickMatch; started=true; fpsFrames=0; fpsStart=performance.now(); mode=modeById(sel.value);
   queueRun++; queuePending=false; clearInterval(lobbyTimer); lobbyTimer=0; $('cancelQueue').classList.add('hidden');
   try{ await screen.orientation?.lock?.('landscape'); }catch(e){} // best effort, rotate screen is the hard block
   $('menu').style.display='none';
@@ -2375,7 +2409,7 @@ function applyEvent(ev){
     dragon={mesh:g,wl,wr,angle:0};
     feed('🐉 Sudden Death dragon is hunting everyone');
   }
-  if(ev.id==='end'){ matchEnded=true; msg('⏱ Game End. Draw, nobody took the last bed in time.'); }
+  if(ev.id==='end'){ recordQuickResult(me?.eliminated?'loss':'draw'); matchEnded=true; msg('⏱ Game End. Draw, nobody took the last bed in time.'); }
   updateHud();
 }
 // ---------- main loop ----------
@@ -2383,6 +2417,11 @@ const tmpF=new THREE.Vector3(),tmpR=new THREE.Vector3(),tmpMv=new THREE.Vector3(
 let netT=0,stateSeq=0;
 function animate(){
   requestAnimationFrame(animate);
+  if(isQuickMatch&&!quickResultRecorded&&me){
+    const remaining=[...new Set([...players.values()].filter(p=>!p.eliminated).map(p=>p.team))];
+    if(me.eliminated) recordQuickResult('loss');
+    else if(remaining.length===1&&remaining[0]===me.team) recordQuickResult('win');
+  }
   const dt=safeTickDelta(clock.getDelta()); // pex i senis: zero or resumed frame cannot burst the simulation
   frameNo++; fpsFrames++;
   const fpsElapsed=(performance.now()-fpsStart)/1000;

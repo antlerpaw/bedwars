@@ -42,6 +42,30 @@ export function validateQueueEntry(entry, now = Date.now()) {
 export function liveQueueEntries(entries, now = Date.now()) {
   return entries.map(e => validateQueueEntry(e, now)).filter(Boolean);
 }
+// Recent public matches contain no player or room identifiers.
+export const QUICK_HISTORY_LIMIT = 10;
+export function readQuickHistory(storage, modeIds) {
+  try {
+    const rows = JSON.parse(storage.getItem('bedwars.quickHistory') || '[]');
+    if (!Array.isArray(rows)) return [];
+    return rows.flatMap(row => {
+      if (!row || !modeIds.includes(row.mode) || !['win', 'loss', 'draw'].includes(row.result) ||
+          !Number.isSafeInteger(row.playedAt) || row.playedAt < 0 || row.playedAt > 8_640_000_000_000_000) return [];
+      return [{mode: row.mode, result: row.result, playedAt: row.playedAt}];
+    }).slice(0, QUICK_HISTORY_LIMIT);
+  } catch { return []; }
+}
+export function saveQuickResult(storage, modeIds, result) {
+  const row = readQuickHistory({getItem: () => JSON.stringify([result])}, modeIds)[0];
+  if (!row) return false;
+  try {
+    storage.setItem('bedwars.quickHistory', JSON.stringify([row, ...readQuickHistory(storage, modeIds)].slice(0, QUICK_HISTORY_LIMIT)));
+    return true;
+  } catch { return false; }
+}
+export function clearQuickHistory(storage) {
+  try { storage.removeItem('bedwars.quickHistory'); return true; } catch { return false; }
+}
 // Assign team slots to humans in peerId order, bots fill the rest.
 export function assignSlots(humanIds, totalSlots) {
   const slots = [];
