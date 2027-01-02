@@ -1,7 +1,7 @@
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { MODES, modeById } from '../modes.js';
-import { readQuickHistory, saveQuickResult, clearQuickHistory, roomCode, pickHost, matchGroup, validateQueueEntry, validateQueueMatch, liveQueueEntries, QUEUE_ENTRY_TTL_MS, assignSlots, canRespawn, winner, validateMatchHistoryEntry, aggregateMatchHistory, validateMatchSummary, exportMatchSummary, importMatchSummary, QUALITY_LEVELS, initialQuality, nextQuality, attackDamage, shouldRespawn, isTerrainCell, resolvePlacementTarget, scaffoldTarget, portraitBlocked, validateMatchStack, validateMatchPlayer, validateMatchState, validateMatchHit, MAX_MATCH_HIT_DAMAGE, safeTickDelta, acceptsMatchSequence } from '../logic.mjs';
+import { readQuickHistory, quickHistoryStats, saveQuickResult, clearQuickHistory, roomCode, pickHost, matchGroup, validateQueueEntry, validateQueueMatch, liveQueueEntries, QUEUE_ENTRY_TTL_MS, assignSlots, canRespawn, winner, validateMatchHistoryEntry, aggregateMatchHistory, validateMatchSummary, exportMatchSummary, importMatchSummary, QUALITY_LEVELS, initialQuality, nextQuality, attackDamage, shouldRespawn, isTerrainCell, resolvePlacementTarget, scaffoldTarget, portraitBlocked, validateMatchStack, validateMatchPlayer, validateMatchState, validateMatchHit, MAX_MATCH_HIT_DAMAGE, safeTickDelta, acceptsMatchSequence } from '../logic.mjs';
 assert.ok(MODES.length >= 24, 'at least 24 handcrafted modes');
 assert.equal(new Set(MODES.map(m=>m.id)).size, MODES.length, 'unique mode ids');
 for (const m of MODES) { assert.ok(m.name && m.desc && m.bots >= 1, m.id); assert.ok(!m.desc.includes('—')); }
@@ -57,6 +57,14 @@ assert.equal(matchGroup([{peerId:'a',mode:'classic'}], 'classic').ready, false);
   assert.deepEqual(readQuickHistory(blocked, modes), []);
   assert.equal(saveQuickResult(blocked, modes, {mode:'classic',result:'win',playedAt:1}), false);
   assert.equal(clearQuickHistory(blocked), false);
+}
+{
+  const rows = results => results.map(result => ({result}));
+  assert.deepEqual(quickHistoryStats([]), {wins:0,losses:0,streak:0,streakResult:null});
+  assert.deepEqual(quickHistoryStats(rows(['win','win','loss','draw','win'])), {wins:3,losses:1,streak:2,streakResult:'win'});
+  assert.deepEqual(quickHistoryStats(rows(['loss','loss','win'])), {wins:1,losses:2,streak:2,streakResult:'loss'});
+  assert.deepEqual(quickHistoryStats(rows(['draw','win'])), {wins:1,losses:0,streak:0,streakResult:null});
+  assert.deepEqual(quickHistoryStats(rows(['win','draw','win'])), {wins:2,losses:0,streak:1,streakResult:'win'});
 }
 const slots = assignSlots(['p2','p1'], 4);
 assert.equal(slots.length, 4);

@@ -55,6 +55,20 @@ export function readQuickHistory(storage, modeIds) {
     }).slice(0, QUICK_HISTORY_LIMIT);
   } catch { return []; }
 }
+// Rows are newest first; a draw ends the current win or loss streak.
+export function quickHistoryStats(rows) {
+  const wins = rows.filter(row => row.result === 'win').length;
+  const losses = rows.filter(row => row.result === 'loss').length;
+  const kind = rows[0]?.result;
+  let streak = 0;
+  if (kind === 'win' || kind === 'loss') {
+    for (const row of rows) {
+      if (row.result !== kind) break;
+      streak++;
+    }
+  }
+  return {wins, losses, streak, streakResult: streak ? kind : null};
+}
 export function saveQuickResult(storage, modeIds, result) {
   const row = readQuickHistory({getItem: () => JSON.stringify([result])}, modeIds)[0];
   if (!row) return false;

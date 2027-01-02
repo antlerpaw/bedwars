@@ -331,7 +331,7 @@ Phone Bedrock controls: first person, eye button switches view, left joystick or
 <script type="module">
 import * as THREE from './vendor/three.module.js';
 import { MODES, modeById } from './modes.js';
-import { readQuickHistory, saveQuickResult, clearQuickHistory, roomCode, matchGroup, validateQueueEntry, validateQueueMatch, liveQueueEntries, assignSlots, COLORS, QUALITY_LEVELS, initialQuality, nextQuality, attackDamage, mitigatedDamage, applyDeathRules, shouldRespawn, isTerrainCell, resolvePlacementTarget, scaffoldTarget, portraitBlocked, RESPAWN_SECONDS, RESPAWN_INVULN_SECONDS, RESOURCE_IDS, SWORD_TIERS, ARMOR_TIERS, BLOCK_TYPES, breakTime, blastBreaks, ITEM_SHOP, SWORD_PRICES, ARMOR_PRICES, TOOL_PRICES, TEAM_UPGRADES, FORGE_NAMES, FORGE_MULTIPLIERS, EVENT_SCHEDULE, nextEvent, formatClock, generatorInterval, GENERATOR_CAPS, createInventory, addItem, canFit, countItem, removeItem,
+import { readQuickHistory, quickHistoryStats, saveQuickResult, clearQuickHistory, roomCode, matchGroup, validateQueueEntry, validateQueueMatch, liveQueueEntries, assignSlots, COLORS, QUALITY_LEVELS, initialQuality, nextQuality, attackDamage, mitigatedDamage, applyDeathRules, shouldRespawn, isTerrainCell, resolvePlacementTarget, scaffoldTarget, portraitBlocked, RESPAWN_SECONDS, RESPAWN_INVULN_SECONDS, RESOURCE_IDS, SWORD_TIERS, ARMOR_TIERS, BLOCK_TYPES, breakTime, blastBreaks, ITEM_SHOP, SWORD_PRICES, ARMOR_PRICES, TOOL_PRICES, TEAM_UPGRADES, FORGE_NAMES, FORGE_MULTIPLIERS, EVENT_SCHEDULE, nextEvent, formatClock, generatorInterval, GENERATOR_CAPS, createInventory, addItem, canFit, countItem, removeItem,
   canPurchase, scaledCost, cappedResourceCount, validateMatchPlayer, validateMatchHit, safeTickDelta, acceptsMatchSequence,
   clickSlot, shiftClick, gatherStack, dropSelected as pawDropSelected,
   selectedStack, makeStack, matchRecipe, craftFromGrid, createItemEntity,
@@ -856,14 +856,19 @@ $('clearQuickHistory').onclick=()=>{
   const cleared=clearQuickHistory(quickStorage);
   $('quickHistoryStatus').textContent=cleared?'Match history cleared.':'Could not clear match history on this device.';
   renderQuickHistory();
+  refreshQuickStats();
 };
 renderQuickHistory();
 let isQuickMatch=false, quickResultRecorded=false;
+let quickStats=quickHistoryStats(readQuickHistory(quickStorage,quickModeIds));
+function refreshQuickStats(){ quickStats=quickHistoryStats(readQuickHistory(quickStorage,quickModeIds)); }
 function recordQuickResult(result){
   if(!isQuickMatch||quickResultRecorded) return;
   quickResultRecorded=true;
   if(!saveQuickResult(quickStorage,quickModeIds,{mode:mode.id,result,playedAt:Date.now()}))
     $('quickHistoryStatus').textContent='Could not save match history on this device.';
+  refreshQuickStats();
+  updateHud();
 }
 
 let lobby=null, lobbyTimer=0, queueRun=0, queuePending=false;
@@ -910,6 +915,7 @@ $('solo').onclick=()=>startGame(null);
 if(qp.get('shot')) setTimeout(()=>startGame(null),60); // screenshot autostart
 async function startGame(code,quickMatch=false){
   if(started||isPortraitBlocked()) return; isQuickMatch=quickMatch; started=true; fpsFrames=0; fpsStart=performance.now(); mode=modeById(sel.value);
+  refreshQuickStats();
   queueRun++; queuePending=false; clearInterval(lobbyTimer); lobbyTimer=0; $('cancelQueue').classList.add('hidden');
   try{ await screen.orientation?.lock?.('landscape'); }catch(e){} // best effort, rotate screen is the hard block
   $('menu').style.display='none';
@@ -2077,6 +2083,7 @@ function updateHud(){
     (bed&&bed.alive?'alive':'GONE')+' · '+(armorTier()>=0?['Leather','Chain','Iron','Diamond'][armorTier()]:'No armor')+(upgrades.prot?' Prot '+upgrades.prot:'')+
     (upgrades.sharp?' · Sharp':'')+(fx?' · '+fx:'')+' · '+fpsNow+'fps '+QUALITY_LEVELS[quality].name+
     '<br>'+(ev?('⏱ '+ev.label+' in '+formatClock(ev.t-matchT)):'⏱ Game end')+
+    '<br>Quick Match (last 10): '+quickStats.wins+' wins · '+quickStats.losses+' losses · streak '+(quickStats.streak?quickStats.streak+' '+quickStats.streakResult:'0')+
     '<br>'+[...players.values()].map(p=>(p.eliminated?'✖':beds[p.team]&&beds[p.team].alive?'🛏️':'⚠️')+' '+p.color+' '+p.nick).join(' · ');
   if($('top')._html!==topHtml){ $('top')._html=topHtml; $('top').innerHTML=topHtml; }
   if(!$('shop').classList.contains('hidden')) refreshShop();

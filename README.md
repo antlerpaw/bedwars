@@ -12,7 +12,7 @@ Hypixel style Bed Wars. Protect your bed, first rush your neighbour, bridge to d
 
 Real multiplayer with other players, over public Nostr relays (ephemeral events, kind 57333). Zero spending, no server, no account.
 
-- Quick Match: public queue, first two players in the same mode get matched into a room automatically.
+- Quick Match: public queue, first two players in the same mode get matched into a room automatically. The HUD shows wins, losses and the current win or loss streak from the last 10 locally saved Quick Matches. A draw ends the streak; clearing the history resets these stats.
 - Room code: create a 6 letter code, friends join with the code or the ?room=CODE link.
 - Nicknames shown in game, positions, blocks, beds and hits synchronized between players.
 - Bots fill empty team slots, so a match always starts. Solo vs bots also works offline.
