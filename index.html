@@ -325,7 +325,7 @@ Phone Bedrock controls: first person, eye button switches view, left joystick or
 <script type="module">
 import * as THREE from './vendor/three.module.js';
 import { MODES, modeById } from './modes.js';
-import { roomCode, matchGroup, validateQueueEntry, liveQueueEntries, assignSlots, COLORS, QUALITY_LEVELS, initialQuality, nextQuality, attackDamage, mitigatedDamage, applyDeathRules, shouldRespawn, isTerrainCell, resolvePlacementTarget, scaffoldTarget, portraitBlocked, RESPAWN_SECONDS, RESPAWN_INVULN_SECONDS, RESOURCE_IDS, SWORD_TIERS, ARMOR_TIERS, BLOCK_TYPES, breakTime, blastBreaks, ITEM_SHOP, SWORD_PRICES, ARMOR_PRICES, TOOL_PRICES, TEAM_UPGRADES, FORGE_NAMES, FORGE_MULTIPLIERS, EVENT_SCHEDULE, nextEvent, formatClock, generatorInterval, GENERATOR_CAPS, createInventory, addItem, canFit, countItem, removeItem,
+import { roomCode, matchGroup, validateQueueEntry, validateQueueMatch, liveQueueEntries, assignSlots, COLORS, QUALITY_LEVELS, initialQuality, nextQuality, attackDamage, mitigatedDamage, applyDeathRules, shouldRespawn, isTerrainCell, resolvePlacementTarget, scaffoldTarget, portraitBlocked, RESPAWN_SECONDS, RESPAWN_INVULN_SECONDS, RESOURCE_IDS, SWORD_TIERS, ARMOR_TIERS, BLOCK_TYPES, breakTime, blastBreaks, ITEM_SHOP, SWORD_PRICES, ARMOR_PRICES, TOOL_PRICES, TEAM_UPGRADES, FORGE_NAMES, FORGE_MULTIPLIERS, EVENT_SCHEDULE, nextEvent, formatClock, generatorInterval, GENERATOR_CAPS, createInventory, addItem, canFit, countItem, removeItem,
   canPurchase, scaledCost, cappedResourceCount, validateMatchPlayer, validateMatchHit, safeTickDelta, acceptsMatchSequence,
   clickSlot, shiftClick, gatherStack, dropSelected as pawDropSelected,
   selectedStack, makeStack, matchRecipe, craftFromGrid, createItemEntity,
@@ -842,16 +842,26 @@ $('quick').onclick=async()=>{
   const selfId='p'+Math.random().toString(36).slice(2,10);
   const queue=new Map([[selfId,{peerId:selfId,nick:$('nick').value.trim().slice(0,16)||'puppy',mode:mode.id,sentAt:Date.now()}]]);
   const chan=await joinChannel('antlerpaw-bedwars-queue',d=>{
-    if(run!==queueRun||d?.type!=='queue') return;
+    if(run!==queueRun) return;
+    if(d?.type==='match'){
+      const match=validateQueueMatch(d,selfId,mode.id,[...queue.values()],Date.now());
+      if(match){ lobby=chan; startGame(match.code); }
+      return;
+    }
+    if(d?.type!=='queue') return;
     const entry=validateQueueEntry(d,Date.now());
     if(entry&&entry.peerId!==selfId){ queue.set(entry.peerId,entry);
       const live=liveQueueEntries([...queue.values()],Date.now());
       queue.clear(); live.forEach(e=>queue.set(e.peerId,e));
       const g=matchGroup(live,mode.id);
       $('queue').textContent='Queue: '+g.players.length+' player(s) for '+mode.name;
-      if(g.ready&&g.host===selfId){ const code=roomCode(); chan.send({type:'match',code,mode:mode.id}); lobby=chan; startGame(code); }
+      const players=g.players.map(player=>player.peerId).sort().slice(0,2);
+      if(players.length===2&&players[0]===selfId){
+        const code=roomCode();
+        chan.send({type:'match',code,mode:mode.id,host:selfId,players});
+        lobby=chan; startGame(code);
+      }
     }
-    if(d?.type==='match'&&d.mode===mode.id&&typeof d.code==='string'&&/^[A-HJ-NP-Z2-9]{6}$/.test(d.code)){ lobby=chan; startGame(d.code); }
   });
   if(run!==queueRun){ chan.close(); return; }
   queuePending=false;

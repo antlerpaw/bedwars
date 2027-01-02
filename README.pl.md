@@ -10,6 +10,11 @@ Zbudowane na [frameworku PawCraft](https://github.com/antlerpaw/pawcraft), wspó
 
 Bed Wars w stylu Hypixela. Broń swojego łóżka, najpierw rushuj sąsiada, buduj mosty do wysp diamentów po ulepszenia drużyny i na środek po szmaragdy, przebijaj się przez obronę do cudzych łóżek, odradzaj się w 5 sekund, dopóki łóżko żyje, albo raz, jeśli pęknie, gdy jesteś martwy.
 
+Quick Match: wiadomość o przydziale pokoju wskazuje dwóch oczekujących graczy;
+pozostali nie dołączają do ich meczu. Przekaźniki publiczne działają bez
+centralnego koordynatora, więc jednoczesne zgłoszenia i utrata wiadomości mogą
+nadal wymagać ponownego wejścia do kolejki. pex i senis.
+
 ## Multiplayer i matchmaking
 
 Prawdziwy multiplayer z innymi graczami, przez publiczne relay'e Nostr (ephemeral events, kind 57333). Zero wydatków, bez serwera, bez konta.

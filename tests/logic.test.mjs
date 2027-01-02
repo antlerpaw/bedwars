@@ -1,7 +1,7 @@
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { MODES, modeById } from '../modes.js';
-import { roomCode, pickHost, matchGroup, validateQueueEntry, liveQueueEntries, QUEUE_ENTRY_TTL_MS, assignSlots, canRespawn, winner, validateMatchHistoryEntry, aggregateMatchHistory, validateMatchSummary, exportMatchSummary, importMatchSummary, QUALITY_LEVELS, initialQuality, nextQuality, attackDamage, shouldRespawn, isTerrainCell, resolvePlacementTarget, scaffoldTarget, portraitBlocked, validateMatchStack, validateMatchPlayer, validateMatchState, validateMatchHit, MAX_MATCH_HIT_DAMAGE, safeTickDelta, acceptsMatchSequence } from '../logic.mjs';
+import { roomCode, pickHost, matchGroup, validateQueueEntry, validateQueueMatch, liveQueueEntries, QUEUE_ENTRY_TTL_MS, assignSlots, canRespawn, winner, validateMatchHistoryEntry, aggregateMatchHistory, validateMatchSummary, exportMatchSummary, importMatchSummary, QUALITY_LEVELS, initialQuality, nextQuality, attackDamage, shouldRespawn, isTerrainCell, resolvePlacementTarget, scaffoldTarget, portraitBlocked, validateMatchStack, validateMatchPlayer, validateMatchState, validateMatchHit, MAX_MATCH_HIT_DAMAGE, safeTickDelta, acceptsMatchSequence } from '../logic.mjs';
 assert.ok(MODES.length >= 24, 'at least 24 handcrafted modes');
 assert.equal(new Set(MODES.map(m=>m.id)).size, MODES.length, 'unique mode ids');
 for (const m of MODES) { assert.ok(m.name && m.desc && m.bots >= 1, m.id); assert.ok(!m.desc.includes('—')); }
@@ -21,6 +21,18 @@ assert.equal(matchGroup([{peerId:'a',mode:'classic'}], 'classic').ready, false);
     assert.equal(validateQueueEntry(bad,now),null,'malformed, future or stale queue entry rejected');
   assert.equal(validateQueueEntry({...entry,sentAt:now-QUEUE_ENTRY_TTL_MS},now).peerId,'peer_1','entry at expiry boundary remains valid');
   assert.deepEqual(liveQueueEntries([entry,{...entry,peerId:'old',sentAt:now-QUEUE_ENTRY_TTL_MS-1},null],now).map(e=>e.peerId),['peer_1'],'live queue pruning removes stale and malformed entries');
+}
+{
+  const now=50_000, mode='classic';
+  const entries=['a','b','c'].map(peerId=>({peerId,nick:'puppy',mode,sentAt:now}));
+  const match={type:'match',mode,code:'ABC234',host:'a',players:['a','b']};
+  assert.deepEqual(validateQueueMatch(match,'b',mode,entries,now),{code:'ABC234',players:['a','b'],host:'a'});
+  assert.equal(validateQueueMatch(match,'c',mode,entries,now),null,'unselected peer stays in queue');
+  assert.ok(validateQueueMatch(match,'b',mode,[entries[1]],now),'host announcement need not arrive first');
+  for(const bad of [{...match,host:'b'},{...match,players:['a','a']},
+    {...match,players:['a','bad id']},{...match,code:'BAD!'}, {...match,mode:'duel'}])
+    assert.equal(validateQueueMatch(bad,'b',mode,entries,now),null);
+  assert.equal(validateQueueMatch(match,'b',mode,entries,now+QUEUE_ENTRY_TTL_MS+1),null,'stale queue entries cannot match');
 }
 const slots = assignSlots(['p2','p1'], 4);
 assert.equal(slots.length, 4);

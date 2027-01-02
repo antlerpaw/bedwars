@@ -14,6 +14,20 @@ export function matchGroup(queue, mode) {
   const group = queue.filter(q => q.mode === mode);
   return { players: group, host: pickHost(group.map(q => q.peerId)), ready: group.length >= 2 };
 }
+// A match announcement names exactly the two queued peers. Other players in
+// the same public mode must keep waiting instead of joining their room.
+export function validateQueueMatch(message, selfId, mode, entries, now = Date.now()) {
+  if (!message || message.type !== 'match' || message.mode !== mode ||
+      typeof message.code !== 'string' || !/^[A-HJ-NP-Z2-9]{6}$/.test(message.code) ||
+      !Array.isArray(message.players) || message.players.length !== 2 ||
+      new Set(message.players).size !== 2 || !message.players.includes(selfId) ||
+      !message.players.every(id => typeof id === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(id)) ||
+      !Array.isArray(entries)) return null;
+  const live = liveQueueEntries(entries, now).filter(entry => entry.mode === mode);
+  // The recipient may have joined after the host's last announcement.
+  if (!live.some(entry => entry.peerId === selfId) || message.host !== pickHost(message.players)) return null;
+  return { code: message.code, players: [...message.players], host: message.host };
+}
 // Public queue messages are untrusted and relays may replay old events.
 // Keep only well formed, recent entries and cap nicknames to game limits.
 export const QUEUE_ENTRY_TTL_MS = 12_000;
