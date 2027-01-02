@@ -157,3 +157,16 @@ Wszystkie assety rysowane ręcznie w kodzie, zero grafiki generowanej AI: proced
 ## Development
 
 Strona statyczna, vendored three.js w vendor/, vendored nostr-tools w vendor/ (zobacz vendor/nostr-tools-LICENSE.txt). Testy: npm test. Cała grafika to prymitywy rysowane w kodzie, zero grafiki generowanej AI.
+
+### JSON podsumowania meczu
+
+Logika w `logic.mjs` udostępnia `exportMatchSummary(summary, modeIds)` oraz
+`importMatchSummary(json, modeIds)`. Format wersji 1 zawiera `version` (1),
+`mode` (identyfikator z listy trybów), `result` (`win`, `loss` lub `draw`),
+`durationSeconds` (nieujemny skończony czas w sekundach), `eliminations` i
+`beds` (nieujemne bezpieczne liczby całkowite). Eksport zwraca JSON i zgłasza
+`TypeError` dla nieprawidłowego podsumowania; import zwraca sprawdzony obiekt
+albo `null` dla nieprawidłowego JSON lub danych. Obie funkcje zachowują tylko
+wymienione pola. Listę trybów można przekazać jako `MODES.map(m => m.id)`.
+Obecnie gra nie zbiera pełnego podsumowania po meczu, więc funkcje nie są
+jeszcze podłączone do interfejsu.

@@ -1,7 +1,7 @@
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { MODES, modeById } from '../modes.js';
-import { roomCode, pickHost, matchGroup, validateQueueEntry, liveQueueEntries, QUEUE_ENTRY_TTL_MS, assignSlots, canRespawn, winner, validateMatchHistoryEntry, aggregateMatchHistory, QUALITY_LEVELS, initialQuality, nextQuality, attackDamage, shouldRespawn, isTerrainCell, resolvePlacementTarget, scaffoldTarget, portraitBlocked, validateMatchStack, validateMatchPlayer, validateMatchState, validateMatchHit, MAX_MATCH_HIT_DAMAGE, safeTickDelta, acceptsMatchSequence } from '../logic.mjs';
+import { roomCode, pickHost, matchGroup, validateQueueEntry, liveQueueEntries, QUEUE_ENTRY_TTL_MS, assignSlots, canRespawn, winner, validateMatchHistoryEntry, aggregateMatchHistory, validateMatchSummary, exportMatchSummary, importMatchSummary, QUALITY_LEVELS, initialQuality, nextQuality, attackDamage, shouldRespawn, isTerrainCell, resolvePlacementTarget, scaffoldTarget, portraitBlocked, validateMatchStack, validateMatchPlayer, validateMatchState, validateMatchHit, MAX_MATCH_HIT_DAMAGE, safeTickDelta, acceptsMatchSequence } from '../logic.mjs';
 assert.ok(MODES.length >= 24, 'at least 24 handcrafted modes');
 assert.equal(new Set(MODES.map(m=>m.id)).size, MODES.length, 'unique mode ids');
 for (const m of MODES) { assert.ok(m.name && m.desc && m.bots >= 1, m.id); assert.ok(!m.desc.includes('—')); }
@@ -37,6 +37,27 @@ assert.equal(winner([2]), 2); assert.equal(winner([1,2]), null);
   assert.deepEqual(aggregateMatchHistory(history, modes), {matches:3,wins:2,losses:1,eliminations:7,beds:3,winrate:2/3,perMode:{classic:{matches:2,wins:1,losses:1,eliminations:6,beds:1,winrate:0.5},duel:{matches:1,wins:1,losses:0,eliminations:1,beds:2,winrate:1}}});
   assert.equal(aggregateMatchHistory([], modes).winrate, 0, 'empty history has zero winrate');
   assert.throws(() => aggregateMatchHistory(null, modes), TypeError, 'invalid history collection rejected');
+}
+{
+  const modes = MODES.map(m => m.id);
+  for (const result of ['win', 'loss', 'draw']) {
+    const summary = {version:1, mode:'classic', result, durationSeconds:123.5, eliminations:2, beds:1};
+    const json = exportMatchSummary({...summary, nickname:'private'}, modes);
+    assert.deepEqual(importMatchSummary(json, modes), summary, 'summary round-trips without identity fields');
+    assert.equal(json.includes('private'), false);
+  }
+  const good = {version:1, mode:'classic', result:'win', durationSeconds:0, eliminations:0, beds:0};
+  assert.deepEqual(validateMatchSummary(good, modes), good);
+  for (const bad of [null, [], {}, {...good,version:2}, {...good,mode:'unknown'},
+    {...good,result:'other'}, {...good,durationSeconds:-1}, {...good,durationSeconds:Infinity},
+    {...good,eliminations:1.5}, {...good,eliminations:-1}, {...good,beds:Number.MAX_SAFE_INTEGER+1},
+    {...good,beds:'1'}]) {
+    assert.equal(validateMatchSummary(bad, modes), null);
+    assert.throws(() => exportMatchSummary(bad, modes), TypeError);
+    assert.equal(importMatchSummary(JSON.stringify(bad), modes), null);
+  }
+  for (const bad of [null, 1, '', '{', 'null', '[]']) assert.equal(importMatchSummary(bad, modes), null);
+  assert.equal(importMatchSummary(exportMatchSummary(good, modes), []), null);
 }
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 assert.ok(html.includes("const msg=t=>{ $('msg').textContent=t; };"), 'msg helper defined, div id must not shadow it');

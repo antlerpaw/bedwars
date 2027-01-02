@@ -98,6 +98,29 @@ export function validateMatchHistoryEntry(entry, modeIds) {
   if (!Number.isSafeInteger(entry.beds) || entry.beds < 0) return null;
   return { mode: entry.mode, result: entry.result, eliminations: entry.eliminations, beds: entry.beds };
 }
+// Portable, identity-free summary of one completed match. Versioned so future
+// formats can be rejected rather than silently interpreted as this one.
+export function validateMatchSummary(summary, modeIds) {
+  if (!summary || typeof summary !== 'object' || Array.isArray(summary) ||
+      summary.version !== 1 || !Array.isArray(modeIds) ||
+      typeof summary.mode !== 'string' || !modeIds.includes(summary.mode) ||
+      !['win', 'loss', 'draw'].includes(summary.result) ||
+      !Number.isFinite(summary.durationSeconds) || summary.durationSeconds < 0 ||
+      !Number.isSafeInteger(summary.eliminations) || summary.eliminations < 0 ||
+      !Number.isSafeInteger(summary.beds) || summary.beds < 0) return null;
+  return { version: 1, mode: summary.mode, result: summary.result,
+    durationSeconds: summary.durationSeconds, eliminations: summary.eliminations, beds: summary.beds };
+}
+export function exportMatchSummary(summary, modeIds) {
+  const value = validateMatchSummary(summary, modeIds);
+  if (!value) throw new TypeError('Invalid match summary');
+  return JSON.stringify(value, null, 2);
+}
+export function importMatchSummary(json, modeIds) {
+  if (typeof json !== 'string') return null;
+  try { return validateMatchSummary(JSON.parse(json), modeIds); }
+  catch { return null; }
+}
 export function aggregateMatchHistory(entries, modeIds) {
   if (!Array.isArray(entries) || !Array.isArray(modeIds)) throw new TypeError('entries and modeIds must be arrays');
   const totals = { matches: 0, wins: 0, losses: 0, eliminations: 0, beds: 0 };
